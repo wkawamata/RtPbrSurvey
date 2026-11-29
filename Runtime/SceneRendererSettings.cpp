@@ -108,6 +108,7 @@ nlohmann::json SceneRendererSettingsToJson(const SceneRendererSettings& settings
         pathTracing["reconstructionBackend"] =
             Engine::PathTracingReconstructionBackendName(settings.pathTracing.reconstructionBackend);
     pathTracing["reconstructionDiagnostics"] = settings.pathTracing.reconstructionDiagnostics;
+    pathTracing["rrQualityMode"] = static_cast<int>(settings.pathTracing.rrQualityMode);
     pathTracing["rrContinuous"] = settings.pathTracing.rrContinuous;
     pathTracing["rrThinExperiment"] = settings.pathTracing.rrThinExperiment;
     pathTracing["rrSmoothVolumeExperiment"] = settings.pathTracing.rrSmoothVolumeExperiment;
@@ -371,6 +372,10 @@ bool SceneRendererSettingsFromJson(const nlohmann::json& value,
             parsed.pathTracing.nrdPreview = pathTracing.value("nrdPreview", parsed.pathTracing.nrdPreview);
             parsed.pathTracing.reconstructionDiagnostics =
                 pathTracing.value("reconstructionDiagnostics", parsed.pathTracing.reconstructionDiagnostics);
+            using Quality = Engine::TemporalUpscalerQualityMode;
+            const Quality rrQuality = EnumValue(pathTracing, "rrQualityMode", parsed.pathTracing.rrQualityMode);
+            parsed.pathTracing.rrQualityMode =
+                rrQuality >= Quality::Native && rrQuality <= Quality::UltraPerformance ? rrQuality : Quality::Native;
             parsed.pathTracing.rrContinuous = pathTracing.value("rrContinuous", parsed.pathTracing.rrContinuous);
             parsed.pathTracing.rrThinExperiment =
                 pathTracing.value("rrThinExperiment", parsed.pathTracing.rrThinExperiment);

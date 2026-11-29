@@ -321,6 +321,14 @@ bool RequiresMaterialCandidates()
 bool AcceptMaterialCandidate(uint instanceId, uint primitiveIndex, float2 barycentric, bool frontFace,
     bool cullBackFaces, bool allowThinBackface)
 {
+#if RTPBRSURVEY_THIN_DIRECT_SHADOWS
+    // A front face without alpha cutouts needs no material-dependent filtering.
+    if ((primarySamplingFlags & 8u) == 0 && (frontFace || !cullBackFaces))
+    {
+        return true;
+    }
+#endif
+
     uint i0, i1, i2;
     LoadPrimitiveVertexIndices(primitiveIndex, instanceId, i0, i1, i2);
     const uint materialId = LoadCommittedHitMaterialId(i0, i1, i2, barycentric, instanceId);
@@ -416,7 +424,10 @@ ThinShadowResult TraceThinDirectShadow(float3 worldPosition, float3 normal, Path
     [loop] for (uint step = 0; step <= 16u; ++step)
     {
         RayQuery<RAY_FLAG_NONE> query;
-        query.TraceRayInline(g_tlas, RAY_FLAG_FORCE_NON_OPAQUE, 0xff, ray);
+        // Without alpha cutouts, the acceleration structure can resolve the closest
+        // triangle directly. The committed material still controls light transmission.
+        const uint flags = (primarySamplingFlags & 8u) != 0 ? RAY_FLAG_FORCE_NON_OPAQUE : RAY_FLAG_NONE;
+        query.TraceRayInline(g_tlas, flags, 0xff, ray);
         ++result.queries;
         while (query.Proceed())
         {
