@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 #include "Scene.h"
@@ -579,12 +580,22 @@ void GltfObjectViewerScene::Load()
     if (m_assetDesc.path != nullptr)
     {
         GltfMeshData gltfMesh;
-        const bool loaded = LoadGltfMesh(ResolveGltfAssetPath(m_assetDesc.path), gltfMesh);
-        assert(loaded);
-        if (loaded)
+        std::vector<GltfImportDiagnostic> diagnostics;
+        const std::string path = ResolveGltfAssetPath(m_assetDesc.path);
+        if (!LoadGltfMesh(path, gltfMesh, &diagnostics))
         {
-            m_mesh = ConvertToSceneMesh(gltfMesh);
+            std::string message = "Failed to load glTF viewer model: " + path;
+            for (const GltfImportDiagnostic& diagnostic : diagnostics)
+            {
+                if (diagnostic.severity == GltfDiagnosticSeverity::Error)
+                {
+                    message += "\n" + diagnostic.location + ": " + diagnostic.message;
+                    break;
+                }
+            }
+            throw std::runtime_error(message);
         }
+        m_mesh = ConvertToSceneMesh(gltfMesh);
     }
     assert(!m_mesh.vertices.empty());
     m_scene.mesh = &m_mesh;
@@ -609,7 +620,8 @@ void GltfObjectViewerScene::Reset()
     const float effectiveRadius = (std::max)(radius * displayScale, minSourceRadius);
     const float fovRadians = DirectX::XMConvertToRadians(m_scene.camera.fov);
     const float distance = effectiveRadius / std::tan(fovRadians * 0.5f) * 2.5f;
-    m_scene.camera.pos = {0.0f, 0.0f, -distance};
+    XMStoreFloat3(&m_scene.camera.pos,
+                  DirectX::XMVectorScale(XMLoadFloat3(&m_assetDesc.viewerCameraOffset), distance));
 
     // Center instance at bounds center so the model is viewed around its origin
     m_scene.instances.resize(1);

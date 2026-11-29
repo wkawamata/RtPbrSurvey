@@ -629,7 +629,7 @@ void RtPbrSurveyApp::OnInit()
                                wideCandidateName.c_str(),
                                m_commandLineOptions.autoSelectGltfAssetName.c_str()) == 0;
                 });
-            if (scene == m_sampleScenes.end() ||
+            if (scene == m_sampleScenes.end() || !(*scene)->Available() ||
                 !IsGltfViewerSceneIndex(static_cast<int>(std::distance(m_sampleScenes.begin(), scene))))
             {
                 throw std::runtime_error("Requested glTF viewer asset is unavailable.");
@@ -734,6 +734,40 @@ void RtPbrSurveyApp::OnInit()
             m_automationOrbitDistance = (std::max)(
                 0.1f,
                 m_debugCamera.ObjectViewerDistance() * m_commandLineOptions.reflectionCameraDistanceScale);
+        }
+    }
+    else
+    {
+        const auto viewerEnd = m_sampleScenes.begin() + m_gltfViewerCount;
+        const auto bistro = std::find_if(
+            m_sampleScenes.begin(), viewerEnd,
+            [](const std::unique_ptr<Engine::SampleScene>& candidate)
+            {
+                return strcmp(candidate->Name(), "Bistro") == 0 && candidate->Available();
+            });
+        if (bistro != viewerEnd)
+        {
+            m_selectedSceneIndex = static_cast<int>(std::distance(m_sampleScenes.begin(), bistro));
+            try
+            {
+                OpenSelectedScene();
+            }
+            catch (const std::exception& error)
+            {
+                if (m_logFile != nullptr)
+                {
+                    fprintf(m_logFile, "[StartupScene] Bistro failed: %s\n", error.what());
+                    fflush(m_logFile);
+                }
+                throw;
+            }
+            m_debugUiVisible = m_commandLineOptions.enableDebugTexturePreview;
+            if (m_logFile != nullptr)
+            {
+                fprintf(m_logFile, "[StartupScene] %s vertices=%zu\n", LoadedScene().Name(),
+                        LoadedScene().GetMesh().vertices.size());
+                fflush(m_logFile);
+            }
         }
     }
 
@@ -3127,7 +3161,13 @@ void RtPbrSurveyApp::CreateSampleScenes()
 {
     m_sampleScenes.clear();
 
-    static const Engine::GltfAssetDesc gltfAssets[] = {
+    constexpr const char* bistroPath = "Assets\\Models\\Bistro\\glTF\\Bistro.gltf";
+    std::error_code bistroError;
+    const bool bistroAvailable = std::filesystem::is_regular_file(
+        std::filesystem::path(Platform::GetAssetFullPath(L"Models\\Bistro\\glTF\\Bistro.gltf")),
+        bistroError);
+
+    const Engine::GltfAssetDesc gltfAssets[] = {
         {"DamagedHelmet", "Assets\\Models\\DamagedHelmet\\glTF\\DamagedHelmet.gltf", -10.0f, 0.5f},
         {"Avocado", "Assets\\Models\\Avocado\\glTF\\Avocado.gltf", -10.0f, 0.35f},
         {"BoomBox", "Assets\\Models\\BoomBox\\glTF\\BoomBox.gltf", -6.0f, 1.0f},
@@ -3137,6 +3177,7 @@ void RtPbrSurveyApp::CreateSampleScenes()
         {"Suzanne", nullptr, -10.0f, 0.5f},
         {"BoxTextured", nullptr, -10.0f, 0.5f},
         {"CesiumMan", nullptr, -10.0f, 0.5f},
+        {"Bistro", bistroAvailable ? bistroPath : nullptr, -10.0f, 1.0f, {-0.18f, 0.25f, -0.33f}},
     };
     const int gltfAssetCount = ARRAYSIZE(gltfAssets);
 

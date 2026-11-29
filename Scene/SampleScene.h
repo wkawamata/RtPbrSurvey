@@ -20,6 +20,7 @@ struct GltfAssetDesc
     const char* path;       // nullptr if asset is not available
     float cameraDistance;   // negative = behind camera along -Z
     float meshScale;
+    DirectX::XMFLOAT3 viewerCameraOffset = {0.0f, 0.0f, -1.0f}; // Relative to the auto-fit distance
 };
 
 class SampleScene

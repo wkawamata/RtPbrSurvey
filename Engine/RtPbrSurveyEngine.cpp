@@ -4088,7 +4088,10 @@ void RtPbrSurveyEngine::CreateSceneTextureResources(std::vector<ComPtr<ID3D12Res
     m_sceneTextureCount = static_cast<UINT>(mesh.textures.size());
     const UINT semanticFallbackBaseIndex = m_sceneTextureCount;
     const UINT textureResourceCount = m_sceneTextureCount + Engine::kTextureSemanticCount;
-    assert(textureResourceCount <= kTextureDescriptorCapacity);
+    if (textureResourceCount > kTextureDescriptorCapacity)
+    {
+        throw std::out_of_range("Scene textures exceed the texture descriptor capacity.");
+    }
 
     // [0, m_sceneTextureCount)              : Scene textures (from glTF)
     // [m_sceneTextureCount, textureResourceCount) : Semantic fallback (5 types)

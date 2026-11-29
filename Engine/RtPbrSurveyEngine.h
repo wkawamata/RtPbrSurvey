@@ -830,7 +830,7 @@ private:
     using Op = PassKeyNames::Operation;
     using ConstName = PassKeyNames::Constants;
 
-    static constexpr UINT kTextureDescriptorCapacity = 256;
+    static constexpr UINT kTextureDescriptorCapacity = 512;
     static constexpr DXGI_FORMAT kBackBufferFormat = kSwapChainFormat;
 
     static constexpr UINT kInstanceBufferCount = kFrameCount;
