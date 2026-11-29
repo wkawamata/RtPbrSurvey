@@ -7909,7 +7909,8 @@ bool RtPbrSurveyEngine::SupportsPathTracingReconstructionSurfaces() const
 
 bool RtPbrSurveyEngine::SupportsPtRrSurfaces() const
 {
-    if (m_sceneHasAlphaMask || !m_importedVolumeStatus.empty() ||
+    // PT radiance and RR guides use the same committed hit after alpha testing.
+    if (!m_importedVolumeStatus.empty() ||
         (m_sceneHasThinTransmission && !m_pathTracingSettings.rrThinExperiment))
         return false;
     if (!m_sceneHasVolumeTransmission)

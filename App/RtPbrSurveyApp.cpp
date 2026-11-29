@@ -4308,6 +4308,12 @@ void RtPbrSurveyApp::ApplyPathTracingCommandLineOptions()
                                          : name == "rr" ? Engine::PathTracingReconstructionBackend::Rr
                                                         : Engine::PathTracingReconstructionBackend::Native;
         settings.nrdPreview = name == "nrd";
+        if (name == "rr" && strcmp(LoadedScene().Name(), "Bistro") == 0)
+        {
+            settings.debugOutput = RtPbrSurveyEngine::PathTracingDebugOutput::Radiance;
+            settings.denoiserDistanceDiagnostics = true;
+            settings.rrThinExperiment = true;
+        }
     }
     if (m_commandLineOptions.pathTracingSampleTarget > 0)
     {

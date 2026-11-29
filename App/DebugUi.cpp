@@ -1280,6 +1280,12 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
             pathTracingSettings.reconstructionBackend = ReconstructionBackend::Rr;
             pathTracingSettings.nrdPreview = false;
             pathTracingSettings.rrContinuous = true;
+            pathTracingSettings.debugOutput = RtPbrSurveyEngine::PathTracingDebugOutput::Radiance;
+            pathTracingSettings.denoiserDistanceDiagnostics = true;
+            if (strcmp(app.LoadedScene().Name(), "Bistro") == 0)
+            {
+                pathTracingSettings.rrThinExperiment = true;
+            }
             pathTracingSettingsChanged = true;
             enableDlssForPathTracingRr();
             app.m_commandLineOptions.nonblockingFrameAcquisition = true;
