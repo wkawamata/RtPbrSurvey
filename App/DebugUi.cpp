@@ -1407,6 +1407,8 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
                 ImGui::SetTooltip("OFF: Native uses per-pixel random primary; RR uses frame-wide projection jitter.");
             pathTracingSettingsChanged |=
                 ImGui::Checkbox("Denoiser Distance Diagnostics", &pathTracingSettings.denoiserDistanceDiagnostics);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Controls optional denoiser probes. PT + RR generates its required guides automatically.");
             const RtPbrSurveyEngine::PathTracingSettings defaults;
             int samplesPerFrame = static_cast<int>(pathTracingSettings.samplesPerFrame);
             if (ImGuiWidgets::SliderIntWithControls("Samples / Frame", &samplesPerFrame, 1, 16, 1,

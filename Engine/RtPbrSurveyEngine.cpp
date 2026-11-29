@@ -919,7 +919,6 @@ Engine::PathTracingReconstructionPresentation RtPbrSurveyEngine::ResolvePathTrac
             IsPtRrNativeRequested() && m_rayReconstructionSupport.IsAvailable() && m_ptRrLive != nullptr;
         const bool compatible = SupportsPtRrSurfaces() && m_pathTracingSettings.samplesPerFrame >= 1 && m_pathTracingSettings.samplesPerFrame <= 16 &&
                                 (m_pathTracingSettings.pixelCenterPrimary || IsPtRrFrameJitterEnabled()) &&
-                                m_pathTracingSettings.denoiserDistanceDiagnostics &&
                                 m_pathTracingSettings.debugOutput == PathTracingDebugOutput::Radiance &&
                                 m_ptRrLive != nullptr && (m_ptRrLive->Failure().empty() ||
                                     (m_rrChainedSchedule && m_ptRrLive->OutputReady()));
@@ -7637,7 +7636,10 @@ void RtPbrSurveyEngine::ExecuteClearPass(const RenderPass& pass)
 
 void RtPbrSurveyEngine::ExecutePathTracingHistoryClearPass(const RenderPass& pass)
 {
-    UNREFERENCED_PARAMETER(pass);
+    m_ptNrdOnlyGuidesCurrent = false;
+    m_ptRrDistanceGuidesCurrent = false;
+    const bool clearNrdOnlyGuides = std::any_of(pass.writes.begin(), pass.writes.end(),
+        [](const Engine::ResourceUsage& usage) { return IsPtNrdOnlyGuide(usage.name); });
     static constexpr float clearColor[4] = {};
     Engine::RecordPathTracingUavClear(
         m_commandList.Get(),
@@ -7722,9 +7724,11 @@ void RtPbrSurveyEngine::ExecutePathTracingHistoryClearPass(const RenderPass& pas
 #else
         const float* guideClear = clearColor;
 #endif
+        const std::string_view name = kPathTracingGuideTextureResourceNames[i];
+        if (!clearNrdOnlyGuides && IsPtNrdOnlyGuide(name))
+            continue;
         if (!m_pathTracingHistoryClearRequired)
         {
-            const std::string_view name = kPathTracingGuideTextureResourceNames[i];
             if (name.starts_with("PathTracing.RrOutput"))
                 continue;
             if ((!reconstructionPlan.runNrd && name.starts_with("PathTracing.Nrd")) ||
@@ -7770,26 +7774,61 @@ UINT RtPbrSurveyEngine::GetPathTracingGuideIndex(Engine::PathTracingInputSignal 
     return guides[static_cast<size_t>(signal)];
 }
 
+bool RtPbrSurveyEngine::IsPtNrdOnlyGuide(std::string_view name)
+{
+    for (UINT index : {PathTracingGuideStableRadiance,
+                       PathTracingGuideBackgroundRadiance,
+                       PathTracingGuidePhysicalDiffuse,
+                       PathTracingGuidePhysicalSpecular,
+                       PathTracingGuideDenoiserDiffuseDirection,
+                       PathTracingGuideDenoiserSpecularDirection,
+                       PathTracingGuideDenoiserDiffuseDistance})
+    {
+        if (name == kPathTracingGuideTextureResourceNames[index])
+            return true;
+    }
+    return false;
+}
+
+bool RtPbrSurveyEngine::ShouldWritePtNrdOnlyGuides(const Engine::PathTracingReconstructionPlan& plan) const
+{
+    if (plan.backend != Engine::PathTracingReconstructionBackend::Rr || plan.runNrd ||
+        m_pathTracingSettings.reconstructionDiagnostics)
+        return true;
+
+    for (UINT i = 0; i < kMaxDebugTextureOutputCount; ++i)
+    {
+        if ((m_debugTexturePreviewActiveSlotMask & (1u << i)) != 0 &&
+            IsPtNrdOnlyGuide(m_debugTexturePreviewSources[i]))
+            return true;
+    }
+    const auto* request = m_screenshotRequestQueue.PeekNextCapture();
+    return request && request->path.extension() == L".ptbuf" && IsPtNrdOnlyGuide(request->debugResourceName);
+}
+
 Engine::PathTracingInputResources RtPbrSurveyEngine::GetPathTracingReconstructionResources() const
 {
     Engine::PathTracingInputResources resources = {};
     for (size_t i = 0; i < resources.size(); ++i)
     {
-        if (i >= static_cast<size_t>(Engine::PathTracingInputSignal::PrimaryPosition) &&
-            i <= static_cast<size_t>(Engine::PathTracingInputSignal::SpecularDistance) &&
-            !m_pathTracingSettings.denoiserDistanceDiagnostics)
-        {
+        using Signal = Engine::PathTracingInputSignal;
+        const auto signal = static_cast<Signal>(i);
+        const UINT index = GetPathTracingGuideIndex(signal);
+        if (!m_ptNrdOnlyGuidesCurrent && IsPtNrdOnlyGuide(kPathTracingGuideTextureResourceNames[index]))
             continue;
-        }
-        resources[i] =
-            m_pathTracingGuideTextures[GetPathTracingGuideIndex(static_cast<Engine::PathTracingInputSignal>(i))].Get();
+        if (signal >= Signal::PrimaryPosition && signal <= Signal::SpecularDistance &&
+            !m_pathTracingSettings.denoiserDistanceDiagnostics &&
+            !(m_ptRrDistanceGuidesCurrent && (signal == Signal::PrimaryPosition || signal == Signal::SpecularDistance)))
+            continue;
+        resources[i] = m_pathTracingGuideTextures[index].Get();
     }
     return resources;
 }
 
 void RtPbrSurveyEngine::ExecutePathTracingPass(const RenderPass& pass)
 {
-    UNREFERENCED_PARAMETER(pass);
+    m_ptNrdOnlyGuidesCurrent = false;
+    m_ptRrDistanceGuidesCurrent = false;
     if (m_pathTracingPipeline == nullptr || m_frameResources[m_currentFrameIndex].emissiveTriangleBuffer == nullptr ||
         !m_importedVolumeStatus.empty())
     {
@@ -7870,6 +7909,11 @@ void RtPbrSurveyEngine::ExecutePathTracingPass(const RenderPass& pass)
     passDesc.alphaMaskActive = m_sceneHasAlphaMask;
     passDesc.volumeTransmissionActive = m_sceneHasVolumeTransmission;
     passDesc.doubleSidedActive = m_sceneHasDoubleSided;
+    passDesc.writeNrdOnlyGuides = std::any_of(pass.writes.begin(), pass.writes.end(),
+        [](const Engine::ResourceUsage& usage) { return IsPtNrdOnlyGuide(usage.name); });
+#ifdef RTPBRSURVEY_RR_CONVERSION_DIAGNOSTICS
+    passDesc.rrDistanceGuides = CanRunPtRrNative();
+#endif
     passDesc.denoiserDistanceDiagnostics = m_pathTracingSettings.denoiserDistanceDiagnostics;
     passDesc.sampleStartIndex = m_pathTracingRuntimeState.frameSampleIndex;
     passDesc.randomSeed = m_pathTracingSettings.randomSeed;
@@ -7879,6 +7923,8 @@ void RtPbrSurveyEngine::ExecutePathTracingPass(const RenderPass& pass)
     passDesc.width = m_renderWidth;
     passDesc.height = m_renderHeight;
     Engine::RecordPathTracingPass(m_commandList.Get(), passDesc);
+    m_ptNrdOnlyGuidesCurrent = passDesc.writeNrdOnlyGuides;
+    m_ptRrDistanceGuidesCurrent = passDesc.rrDistanceGuides;
 #if defined(RTPBRSURVEY_NRD_CONVERSION_DIAGNOSTICS) || defined(RTPBRSURVEY_RR_CONVERSION_DIAGNOSTICS)
     Engine::PathTracingReconstructionFrame produced;
     produced.frameId = ++m_pathTracingProductionFrameId;
@@ -8026,7 +8072,6 @@ void RtPbrSurveyEngine::ExecutePtRrValidationPass(const RenderPass& pass)
     UNREFERENCED_PARAMETER(pass);
 #ifdef RTPBRSURVEY_RR_CONVERSION_DIAGNOSTICS
     if (!SupportsPtRrSurfaces() || m_rrConversionHostGate != 0 ||
-        !m_pathTracingSettings.denoiserDistanceDiagnostics ||
         m_pathTracingSettings.debugOutput != PathTracingDebugOutput::Radiance)
         return;
     const auto& frame = m_pathTracingProduction.Inputs().frame;
@@ -8732,6 +8777,8 @@ void RtPbrSurveyEngine::ExecuteTemporalUpscalerPass(const RenderPass& pass)
 
 void RtPbrSurveyEngine::ExecuteDebugTexturePreviewPass(const RenderPass& pass)
 {
+    if (!m_ptNrdOnlyGuidesCurrent && !pass.reads.empty() && IsPtNrdOnlyGuide(pass.reads.front().name))
+        return;
     ID3D12Resource* output = !pass.writes.empty()
         ? m_renderGraphRuntime.Resources().Resolve(pass.writes.front().name)
         : nullptr;
@@ -8912,6 +8959,8 @@ void RtPbrSurveyEngine::ExecuteScreenshotPass(const RenderPass& pass)
                 if (m_renderingPath == RenderingPath::PathTracing &&
                     capture.request.debugResourceName == kPathTracingGuideTextureResourceNames[index])
                 {
+                    if (!m_ptNrdOnlyGuidesCurrent && IsPtNrdOnlyGuide(capture.request.debugResourceName))
+                        throw std::runtime_error("Requested PT guide was not written. Resume path tracing to capture it.");
                     source = m_pathTracingGuideTextures[index].Get();
                     diagnosticSource = kPathTracingGuideTextureResourceNames[index];
                     break;
@@ -9024,6 +9073,8 @@ void RtPbrSurveyEngine::ExecuteScreenshotPass(const RenderPass& pass)
                 {"primarySampling", IsPtRrFrameJitterEnabled() ? "frame-jitter" :
                                         m_pathTracingSettings.pixelCenterPrimary ? "pixel-center" : "random-per-pixel"},
                 {"denoiserDistanceDiagnostics", m_pathTracingSettings.denoiserDistanceDiagnostics},
+                {"rrDistanceGuidesProduced", m_ptRrDistanceGuidesCurrent},
+                {"nrdOnlyGuidesProduced", m_ptNrdOnlyGuidesCurrent},
                 {"thinTransmissionActive", m_sceneHasThinTransmission},
                 {"alphaMaskActive", m_sceneHasAlphaMask},
                 {"volumeTransmissionActive", m_sceneHasVolumeTransmission},
