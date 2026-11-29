@@ -101,7 +101,7 @@ void RtPbrSurveyEngine::AddFrameScenePasses(const Engine::PathTracingReconstruct
 #ifdef RTPBRSURVEY_NRD_SDK_DIAGNOSTICS
             m_nrdComposedOutputValid = false;
 #endif
-            AddPass(MakePathTracingPass());
+            AddPass(MakePathTracingPass(ShouldWritePtNrdOnlyGuides(reconstruction)));
 #ifdef RTPBRSURVEY_RR_CONVERSION_DIAGNOSTICS
             if (reconstruction.runRrConversion && m_rrConversionPipeline != nullptr)
             {
@@ -508,9 +508,13 @@ auto RtPbrSurveyEngine::MakePathTracingHistoryClearPass() -> RenderPass
             })
             .Operation(Op::PathTracingHistoryClear, &RtPbrSurveyEngine::ExecutePathTracingHistoryClearPass)
             .Build();
+    const auto plan = MakePathTracingReconstructionPlan();
+    if (!ShouldWritePtNrdOnlyGuides(plan))
+    {
+        std::erase_if(pass.writes, [](const Engine::ResourceUsage& usage) { return IsPtNrdOnlyGuide(usage.name); });
+    }
     if (!m_pathTracingHistoryClearRequired)
     {
-        const auto plan = MakePathTracingReconstructionPlan();
         std::erase_if(pass.writes,
                       [&plan](const Engine::ResourceUsage& usage)
                       {
@@ -522,7 +526,7 @@ auto RtPbrSurveyEngine::MakePathTracingHistoryClearPass() -> RenderPass
     return pass;
 }
 
-auto RtPbrSurveyEngine::MakePathTracingPass() -> RenderPass
+auto RtPbrSurveyEngine::MakePathTracingPass(bool writeNrdOnlyGuides) -> RenderPass
 {
     Engine::ResourceUsages reads = {
         {kSceneTlasResourceName, D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE},
@@ -540,7 +544,7 @@ auto RtPbrSurveyEngine::MakePathTracingPass() -> RenderPass
                          D3D12_RESOURCE_STATE_GENERIC_READ});
     }
 
-    return m_renderGraphRuntime.Authoring()
+    auto pass = m_renderGraphRuntime.Authoring()
         .CreatePass(L"PathTracingPass")
         .Reads(std::move(reads))
         .Writes({{kPathTracingAccumulationResourceName, D3D12_RESOURCE_STATE_UNORDERED_ACCESS},
@@ -587,6 +591,11 @@ auto RtPbrSurveyEngine::MakePathTracingPass() -> RenderPass
                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS}})
         .Operation(Op::PathTracing, &RtPbrSurveyEngine::ExecutePathTracingPass)
         .Build();
+    if (!writeNrdOnlyGuides)
+    {
+        std::erase_if(pass.writes, [](const Engine::ResourceUsage& usage) { return IsPtNrdOnlyGuide(usage.name); });
+    }
+    return pass;
 }
 
 auto RtPbrSurveyEngine::MakeRrConversionPass() -> RenderPass

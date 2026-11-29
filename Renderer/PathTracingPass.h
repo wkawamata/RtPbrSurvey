@@ -60,6 +60,8 @@ struct PathTracingPassDesc
     UINT samplesPerFrame = 1;
     bool pixelCenterPrimary = false;
     bool denoiserDistanceDiagnostics = false;
+    bool rrDistanceGuides = false;
+    bool writeNrdOnlyGuides = true;
     bool thinTransmissionActive = false;
     bool rrTransmissionPrimaryGuide = false;
     UINT primaryGlassMaxBounces = 0;

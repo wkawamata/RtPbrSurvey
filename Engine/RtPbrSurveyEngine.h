@@ -1424,6 +1424,8 @@ private:
     PathTracingSettings m_pathTracingSettings;
     PathTracingRuntimeState m_pathTracingRuntimeState;
     bool m_pathTracingHistoryClearRequired = true;
+    bool m_ptNrdOnlyGuidesCurrent = false;
+    bool m_ptRrDistanceGuidesCurrent = false;
     bool m_pathTracingFrameAdvance = true;
     bool m_pathTracingSampleCommitPending = false;
     uint64_t m_pathTracingProductionFrameId = 0;
@@ -2097,7 +2099,7 @@ private:
     DescriptorKey DescriptorId(const std::string& name);
     RenderPass MakeClearPass();
     RenderPass MakePathTracingHistoryClearPass();
-    RenderPass MakePathTracingPass();
+    RenderPass MakePathTracingPass(bool writeNrdOnlyGuides);
     RenderPass MakeNrdConversionPass();
     RenderPass MakeRrConversionPass();
     RenderPass MakePtRrValidationPass();
@@ -2212,6 +2214,8 @@ private:
     void ExecuteNrdRelaxPass(const RenderPass& pass);
     void ExecuteNrdCompositionPass(const RenderPass& pass);
     void ExecutePathTracingPass(const RenderPass& pass);
+    static bool IsPtNrdOnlyGuide(std::string_view name);
+    bool ShouldWritePtNrdOnlyGuides(const Engine::PathTracingReconstructionPlan& plan) const;
     Engine::PathTracingInputResources GetPathTracingReconstructionResources() const;
     static UINT GetPathTracingGuideIndex(Engine::PathTracingInputSignal signal);
     bool CanPreservePtRrCameraHistory(const CameraState& camera) const;
