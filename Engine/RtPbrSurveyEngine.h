@@ -316,6 +316,7 @@ public:
         Engine::PathTracingReconstructionBackend reconstructionBackend =
             Engine::PathTracingReconstructionBackend::Legacy;
         bool reconstructionDiagnostics = false;
+        Engine::TemporalUpscalerQualityMode rrQualityMode = Engine::TemporalUpscalerQualityMode::Native;
         bool rrContinuous = false;
         bool rrThinExperiment = false;
         bool rrSmoothVolumeExperiment = false;
@@ -1236,6 +1237,7 @@ private:
     {
         return Engine::ResolveSceneViewport(m_sceneViewport, m_width, m_height);
     }
+    Engine::TemporalUpscalerQualityMode m_ptRrRenderQuality = Engine::TemporalUpscalerQualityMode::Native;
     UINT m_renderWidth = 0;
     UINT m_renderHeight = 0;
     float m_aspectRatio = 0.0f;
@@ -2063,7 +2065,9 @@ private:
     void RegisterResourceResolvers();
     Engine::TemporalUpscalerFrameConstants MakeStreamlineFrameConstants() const;
     Engine::RayReconstructionFrameConstants MakeRayReconstructionFrameConstants() const;
-    void ResolveRenderDimensions(UINT outputWidth, UINT outputHeight, UINT& renderWidth, UINT& renderHeight) const;
+    Engine::TemporalUpscalerQualityMode RequestedPtRrRenderQuality() const;
+    void RequestResizeForPtRrQualityChange(Engine::TemporalUpscalerQualityMode previousQuality);
+    void ResolveRenderDimensions(UINT outputWidth, UINT outputHeight, UINT& renderWidth, UINT& renderHeight);
     void UpdateRenderDimensions();
     bool IsTemporalJitterEnabled() const;
     bool IsPtRrFrameJitterEnabled() const;

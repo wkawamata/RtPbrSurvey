@@ -149,6 +149,7 @@ public:
     void RecordInput(ID3D12GraphicsCommandList* commands,
                      D3D12_GPU_DESCRIPTOR_HANDLE statusSrv,
                      const PathTracingRrHistoryKey& key,
+                     TemporalUpscalerQualityMode qualityMode,
                      const RayReconstructionFrameConstants& constants,
                      const std::array<ID3D12Resource*, 8>& inputs,
                      ID3D12Resource* output,
@@ -205,6 +206,7 @@ private:
     std::string m_failure;
     PathTracingRrHistory m_history;
     PathTracingRrHistoryKey m_key;
+    TemporalUpscalerQualityMode m_qualityMode = TemporalUpscalerQualityMode::Native;
     PathTracingRrHistoryKey m_publishedKey;
     RayReconstructionFrameConstants m_constants;
     std::array<Microsoft::WRL::ComPtr<ID3D12Resource>, 8> m_inputs;

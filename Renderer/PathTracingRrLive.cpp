@@ -190,15 +190,15 @@ void PathTracingRrLive::Poll(uint64_t completedFence, uint64_t currentEpoch, boo
     const D3D12_RANGE noWrite = {};
     m_readback->Unmap(0, &noWrite);
     m_fence = 0;
-    const auto passed = [&](unsigned int offset)
+    const auto passed = [&](unsigned int offset, UINT width, UINT height)
     {
         const uint64_t serial = uint64_t(counts[offset + 2]) | (uint64_t(counts[offset + 3]) << 32);
         return serial == m_productionSerial && counts[offset] == 0 &&
-            counts[offset + 1] == uint64_t(m_key.renderWidth) * m_key.renderHeight;
+            counts[offset + 1] == uint64_t(width) * height;
     };
     RtPbrSurvey::g_rrFenceTrace.Record("rr_summary", counts[0], counts[1], counts[4], counts[5]);
-    const bool inputPassed = passed(0);
-    const bool outputPassed = m_phase != Phase::OutputPending || passed(4);
+    const bool inputPassed = passed(0, m_key.renderWidth, m_key.renderHeight);
+    const bool outputPassed = m_phase != Phase::OutputPending || passed(4, m_key.outputWidth, m_key.outputHeight);
     RtPbrSurvey::g_rrFenceTrace.Record("rr_summary_result", inputPassed ? 1 : 0, outputPassed ? 1 : 0,
                                      m_productionSerial, static_cast<uint64_t>(m_phase));
     if (!inputPassed || !outputPassed)
@@ -274,14 +274,16 @@ void PathTracingRrLive::RecordValidation(ID3D12GraphicsCommandList* commands,
     const bool stale = (!output && m_packetFault == RrRecoveryFault::StaleInput) ||
                        (output && m_packetFault == RrRecoveryFault::StaleOutput);
     const uint64_t serial = stale ? m_productionSerial - 1 : m_productionSerial;
-    const UINT constants[] = {m_key.renderWidth,
-                              m_key.renderHeight,
+    const UINT width = output ? m_key.outputWidth : m_key.renderWidth;
+    const UINT height = output ? m_key.outputHeight : m_key.renderHeight;
+    const UINT constants[] = {width,
+                              height,
                               output ? 1u : 0u,
                               static_cast<UINT>(serial),
                               static_cast<UINT>(serial >> 32),
                               static_cast<UINT>(m_packetFault)};
     commands->SetComputeRoot32BitConstants(2, 6, constants, 0);
-    commands->Dispatch((m_key.renderWidth + 7) / 8, (m_key.renderHeight + 7) / 8, 1);
+    commands->Dispatch((width + 7) / 8, (height + 7) / 8, 1);
     barrier = CD3DX12_RESOURCE_BARRIER::Transition(
         summary, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
     commands->ResourceBarrier(1, &barrier);
@@ -295,6 +297,7 @@ void PathTracingRrLive::RecordValidation(ID3D12GraphicsCommandList* commands,
 void PathTracingRrLive::RecordInput(ID3D12GraphicsCommandList* commands,
                                     D3D12_GPU_DESCRIPTOR_HANDLE statusSrv,
                                     const PathTracingRrHistoryKey& key,
+                                    TemporalUpscalerQualityMode qualityMode,
                                     const RayReconstructionFrameConstants& constants,
                                     const std::array<ID3D12Resource*, 8>& inputs,
                                     ID3D12Resource* output,
@@ -314,6 +317,7 @@ void PathTracingRrLive::RecordInput(ID3D12GraphicsCommandList* commands,
     m_packetLatency = {};
     m_packetLatency.frameId = key.frameId;
     m_key = key;
+    m_qualityMode = qualityMode;
     RtPbrSurvey::g_rrFenceTrace.Production(key.frameId, key.resetToken);
     RtPbrSurvey::g_rrFenceTrace.Record("rr_input", m_productionSerial, outputSlot, key.renderWidth, key.renderHeight);
     m_retryInput = false;
@@ -358,6 +362,9 @@ void PathTracingRrLive::RecordEvaluate(ID3D12GraphicsCommandList* commands,
     inputs.scalingOutputColor = m_output.Get();
     inputs.renderWidth = m_key.renderWidth;
     inputs.renderHeight = m_key.renderHeight;
+    inputs.outputWidth = m_key.outputWidth;
+    inputs.outputHeight = m_key.outputHeight;
+    inputs.qualityMode = m_qualityMode;
     inputs.historyReset = decision.reset;
     inputs.historyValid = !decision.reset;
     inputs.enableNativeEvaluation = true;
