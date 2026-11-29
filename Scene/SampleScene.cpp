@@ -604,8 +604,19 @@ void GltfObjectViewerScene::Load()
 
 void GltfObjectViewerScene::Reset()
 {
-    m_scene.camera.rot = {0.0f, 0.0f, 0.0f};
-    m_scene.camera.fov = 60.0f;
+    m_scene.instances.resize(1);
+    auto& instance = m_scene.instances[0];
+    instance.materialId = 0;
+
+    if (m_assetDesc.viewerCamera != nullptr)
+    {
+        m_scene.camera = *m_assetDesc.viewerCamera;
+        XMStoreFloat4x4(&instance.world, XMMatrixIdentity());
+        instance.prevWorld = instance.world;
+        return;
+    }
+
+    m_scene.camera = {};
 
     // Compute mesh bounds and derive auto camera distance
     const MeshBounds bounds = ComputeMeshBounds(m_mesh);
@@ -620,11 +631,9 @@ void GltfObjectViewerScene::Reset()
     const float effectiveRadius = (std::max)(radius * displayScale, minSourceRadius);
     const float fovRadians = DirectX::XMConvertToRadians(m_scene.camera.fov);
     const float distance = effectiveRadius / std::tan(fovRadians * 0.5f) * 2.5f;
-    XMStoreFloat3(&m_scene.camera.pos,
-                  DirectX::XMVectorScale(XMLoadFloat3(&m_assetDesc.viewerCameraOffset), distance));
+    m_scene.camera.pos = {0.0f, 0.0f, -distance};
 
     // Center instance at bounds center so the model is viewed around its origin
-    m_scene.instances.resize(1);
     DirectX::XMVECTOR vCenter = DirectX::XMVectorScale(
         DirectX::XMVectorAdd(XMLoadFloat3(&bounds.min), XMLoadFloat3(&bounds.max)), 0.5f);
     XMFLOAT3 center;
@@ -633,9 +642,8 @@ void GltfObjectViewerScene::Reset()
                                XMMatrixTranslation(-center.x * displayScale,
                                                    -center.y * displayScale,
                                                    -center.z * displayScale);
-    XMStoreFloat4x4(&m_scene.instances[0].world, XMMatrixTranspose(transform));
-    m_scene.instances[0].prevWorld = m_scene.instances[0].world;
-    m_scene.instances[0].materialId = 0;
+    XMStoreFloat4x4(&instance.world, XMMatrixTranspose(transform));
+    instance.prevWorld = instance.world;
 }
 
 void GltfObjectViewerScene::Update(float deltaTime, const SampleSceneUpdateContext& context)

@@ -3167,6 +3167,14 @@ void RtPbrSurveyApp::CreateSampleScenes()
         std::filesystem::path(Platform::GetAssetFullPath(L"Models\\Bistro\\glTF\\Bistro.gltf")),
         bistroError);
 
+    // RTXGI Bistro DefaultCamera pose, with glTF's Z axis reflected.
+    // The RTXGI Pathtracer uses a 45-degree vertical FOV and a 0.1 near plane.
+    static const Engine::CameraState bistroCamera = {
+        .pos = {-12.63f, 1.71f, -21.66f},
+        .gazePoint = {-12.63f, 1.71f, -20.66f},
+        .fov = 45.0f,
+    };
+
     const Engine::GltfAssetDesc gltfAssets[] = {
         {"DamagedHelmet", "Assets\\Models\\DamagedHelmet\\glTF\\DamagedHelmet.gltf", -10.0f, 0.5f},
         {"Avocado", "Assets\\Models\\Avocado\\glTF\\Avocado.gltf", -10.0f, 0.35f},
@@ -3177,7 +3185,7 @@ void RtPbrSurveyApp::CreateSampleScenes()
         {"Suzanne", nullptr, -10.0f, 0.5f},
         {"BoxTextured", nullptr, -10.0f, 0.5f},
         {"CesiumMan", nullptr, -10.0f, 0.5f},
-        {"Bistro", bistroAvailable ? bistroPath : nullptr, -10.0f, 1.0f, {-0.18f, 0.25f, -0.33f}},
+        {"Bistro", bistroAvailable ? bistroPath : nullptr, -10.0f, 1.0f, &bistroCamera},
     };
     const int gltfAssetCount = ARRAYSIZE(gltfAssets);
 
@@ -3241,7 +3249,7 @@ void RtPbrSurveyApp::LoadSceneCpuData(int sceneIndex)
     m_debugCamera.SetMode(cameraMode);
     if (cameraMode == CameraMode::Arcball)
     {
-        m_debugCamera.InitObjectViewerFromCamera();
+        m_debugCamera.InitObjectViewerFromCamera(m_loadedScene->GetScene().camera.gazePoint);
     }
     else
     {
