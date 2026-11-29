@@ -340,9 +340,32 @@ void RtPbrSurveyEngine::Initialize(UINT width, UINT height)
     InitializeFrameResources();
 }
 
-void RtPbrSurveyEngine::ResolveRenderDimensions(
-    UINT outputWidth, UINT outputHeight, UINT& renderWidth, UINT& renderHeight) const
+Engine::TemporalUpscalerQualityMode RtPbrSurveyEngine::RequestedPtRrRenderQuality() const
 {
+#ifdef RTPBRSURVEY_RR_CONVERSION_DIAGNOSTICS
+    if (IsPtRrNativeRequested() && m_rayReconstructionSupport.IsAvailable())
+    {
+        return m_pathTracingSettings.rrQualityMode;
+    }
+#endif
+    return Engine::TemporalUpscalerQualityMode::Native;
+}
+
+void RtPbrSurveyEngine::RequestResizeForPtRrQualityChange(Engine::TemporalUpscalerQualityMode previousQuality)
+{
+    if (m_width > 0 && m_height > 0 && previousQuality != RequestedPtRrRenderQuality())
+    {
+        const UINT resizeWidth = m_pendingResize ? m_pendingResizeWidth : m_width;
+        const UINT resizeHeight = m_pendingResize ? m_pendingResizeHeight : m_height;
+        RequestResize(resizeWidth, resizeHeight);
+    }
+}
+
+void RtPbrSurveyEngine::ResolveRenderDimensions(
+    UINT outputWidth, UINT outputHeight, UINT& renderWidth, UINT& renderHeight)
+{
+    using Quality = Engine::TemporalUpscalerQualityMode;
+    m_ptRrRenderQuality = Quality::Native;
     if (outputWidth == 0 || outputHeight == 0)
     {
         renderWidth = 0;
@@ -354,6 +377,14 @@ void RtPbrSurveyEngine::ResolveRenderDimensions(
     {
         renderWidth = outputWidth;
         renderHeight = outputHeight;
+        const Quality requested = RequestedPtRrRenderQuality();
+        if (requested != Quality::Native &&
+            Engine::QueryStreamlineRayReconstructionRenderSize(
+                {outputWidth, outputHeight, requested}, renderWidth, renderHeight) &&
+            (renderWidth < outputWidth || renderHeight < outputHeight))
+        {
+            m_ptRrRenderQuality = requested;
+        }
         return;
     }
 
@@ -391,7 +422,9 @@ void RtPbrSurveyEngine::UpdateRenderDimensions()
         return;
     }
 
-    m_aspectRatio = static_cast<float>(m_renderWidth) / static_cast<float>(m_renderHeight);
+    m_aspectRatio = m_renderingPath == RenderingPath::PathTracing
+        ? static_cast<float>(output.width) / static_cast<float>(output.height)
+        : static_cast<float>(m_renderWidth) / static_cast<float>(m_renderHeight);
 }
 
 bool RtPbrSurveyEngine::IsPtRrFrameJitterEnabled() const
@@ -759,6 +792,7 @@ void RtPbrSurveyEngine::SetTemporalUpscalerSettings(const Engine::TemporalUpscal
 
 void RtPbrSurveyEngine::SetRayReconstructionSettings(const Engine::RayReconstructionSettings& settings)
 {
+    const auto previousQuality = RequestedPtRrRenderQuality();
     if (m_rayReconstructionSettings.enabled != settings.enabled ||
         m_rayReconstructionSettings.experimentalNativeEvaluationEnabled !=
             settings.experimentalNativeEvaluationEnabled)
@@ -770,16 +804,19 @@ void RtPbrSurveyEngine::SetRayReconstructionSettings(const Engine::RayReconstruc
             InvalidatePathTracingHistory(PathTracingResetReason::Settings);
     }
     m_rayReconstructionSettings = settings;
+    RequestResizeForPtRrQualityChange(previousQuality);
 }
 
 void RtPbrSurveyEngine::SetPathTracingSettings(const PathTracingSettings& settings)
 {
+    const auto previousQuality = RequestedPtRrRenderQuality();
     PathTracingSettings validated = settings;
     const bool reconstructionChanged =
         Engine::EffectivePathTracingBackend(m_pathTracingSettings.reconstructionBackend,
                                             m_pathTracingSettings.nrdPreview) !=
             Engine::EffectivePathTracingBackend(validated.reconstructionBackend, validated.nrdPreview) ||
         m_pathTracingSettings.reconstructionDiagnostics != validated.reconstructionDiagnostics ||
+        m_pathTracingSettings.rrQualityMode != validated.rrQualityMode ||
         m_pathTracingSettings.rrContinuous != validated.rrContinuous ||
         m_pathTracingSettings.rrThinExperiment != validated.rrThinExperiment ||
         m_pathTracingSettings.rrSmoothVolumeExperiment != validated.rrSmoothVolumeExperiment ||
@@ -822,6 +859,7 @@ void RtPbrSurveyEngine::SetPathTracingSettings(const PathTracingSettings& settin
                                         static_cast<uint64_t>(validated.reconstructionBackend));
     }
     m_pathTracingSettings = validated;
+    RequestResizeForPtRrQualityChange(previousQuality);
     if (changed || reconstructionChanged)
     {
         InvalidatePathTracingHistory(PathTracingResetReason::Settings);
@@ -5264,6 +5302,10 @@ void RtPbrSurveyEngine::RegisterPathTracingResources()
                                ? DXGI_FORMAT_R32G32B32A32_FLOAT
                            : i == PathTracingGuideRrMotion ? DXGI_FORMAT_R32G32_FLOAT
                                                            : DXGI_FORMAT_R32_FLOAT;
+            if (i >= PathTracingGuideRrOutput)
+            {
+                guide.sizeClass = Engine::RenderTextureSizeClass::OutputSize;
+            }
         }
 #endif
         guide.flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
@@ -7897,7 +7939,9 @@ void RtPbrSurveyEngine::ExecutePathTracingPass(const RenderPass& pass)
 bool RtPbrSurveyEngine::IsPtRrNativeRequested() const
 {
     return m_renderingPath == RenderingPath::PathTracing &&
-           MakePathTracingReconstructionPlan().backend == Engine::PathTracingReconstructionBackend::Rr &&
+           Engine::EffectivePathTracingBackend(m_pathTracingSettings.reconstructionBackend,
+                                               m_pathTracingSettings.nrdPreview) ==
+               Engine::PathTracingReconstructionBackend::Rr &&
            m_rayReconstructionSettings.enabled && m_rayReconstructionSettings.experimentalNativeEvaluationEnabled;
 }
 
@@ -7997,8 +8041,10 @@ void RtPbrSurveyEngine::ExecutePtRrValidationPass(const RenderPass& pass)
     key.sampleStartIndex = frame.sampleStartIndex;
     key.samplesPerFrame = frame.samplesPerFrame;
     key.jitterPixels = frame.jitterPixels;
-    key.renderWidth = key.outputWidth = frame.renderWidth;
-    key.renderHeight = key.outputHeight = frame.renderHeight;
+    key.renderWidth = frame.renderWidth;
+    key.renderHeight = frame.renderHeight;
+    key.outputWidth = frame.outputWidth;
+    key.outputHeight = frame.outputHeight;
     XMFLOAT4X4 view, projection, combined;
     memcpy(&view, frame.worldToView.data(), sizeof(view));
     memcpy(&projection, frame.viewToClip.data(), sizeof(projection));
@@ -8030,6 +8076,7 @@ void RtPbrSurveyEngine::ExecutePtRrValidationPass(const RenderPass& pass)
     m_ptRrLive->RecordInput(m_commandList.Get(),
                             m_pathTracingGuideTextureSrvs[PathTracingGuideRrStatus].gpu,
                             key,
+                            m_ptRrRenderQuality,
                             constants,
                             inputs,
                             m_pathTracingGuideTextures[PathTracingGuideRrOutput + slot].Get(),

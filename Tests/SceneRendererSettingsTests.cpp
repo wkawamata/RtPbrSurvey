@@ -71,6 +71,7 @@ bool TestRoundTrip()
     source.pathTracing.pixelCenterPrimary = true;
     source.pathTracing.denoiserDistanceDiagnostics = true;
     source.pathTracing.nrdPreview = true;
+    source.pathTracing.rrQualityMode = Engine::TemporalUpscalerQualityMode::Performance;
     source.pathTracing.maxBounces = 7;
     source.pathTracing.primaryGlassBounceOverride = true;
     source.pathTracing.primaryGlassMaxBounces = 13;
@@ -145,6 +146,7 @@ bool TestRoundTrip()
                   restored.pathTracing.pixelCenterPrimary == source.pathTracing.pixelCenterPrimary &&
                   restored.pathTracing.denoiserDistanceDiagnostics == source.pathTracing.denoiserDistanceDiagnostics &&
                   restored.pathTracing.nrdPreview == source.pathTracing.nrdPreview &&
+                  restored.pathTracing.rrQualityMode == source.pathTracing.rrQualityMode &&
                   restored.pathTracing.maxBounces == source.pathTracing.maxBounces &&
                   restored.pathTracing.primaryGlassBounceOverride == source.pathTracing.primaryGlassBounceOverride &&
                   restored.pathTracing.primaryGlassMaxBounces == source.pathTracing.primaryGlassMaxBounces &&

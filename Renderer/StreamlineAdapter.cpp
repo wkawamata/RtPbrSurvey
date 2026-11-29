@@ -242,7 +242,9 @@ RayReconstructionInputReadiness ValidateRayReconstructionEvaluateInputs(
                     ? RayReconstructionReadinessReason::InvalidScalingOutputColorFormat
                     : RayReconstructionReadinessReason::InvalidReflectionResolvedRadianceFormat};
     }
-    if (!HasRenderSize(output, inputs.renderWidth, inputs.renderHeight))
+    const auto outputWidth = inputs.outputWidth ? inputs.outputWidth : inputs.renderWidth;
+    const auto outputHeight = inputs.outputHeight ? inputs.outputHeight : inputs.renderHeight;
+    if (!HasRenderSize(output, outputWidth, outputHeight))
     {
         return {false, RayReconstructionReadinessReason::InvalidRenderSize};
     }
@@ -790,8 +792,8 @@ RayReconstructionEvaluateResult EvaluateStreamlineRayReconstructionWithSdk(
     const sl::ViewportHandle viewport = 0;
     sl::DLSSDOptions options = {};
     options.mode = ToStreamlineDlssMode(inputs.qualityMode);
-    options.outputWidth = inputs.renderWidth;
-    options.outputHeight = inputs.renderHeight;
+    options.outputWidth = inputs.outputWidth ? inputs.outputWidth : inputs.renderWidth;
+    options.outputHeight = inputs.outputHeight ? inputs.outputHeight : inputs.renderHeight;
     options.colorBuffersHDR = sl::Boolean::eTrue;
     options.normalRoughnessMode = sl::DLSSDNormalRoughnessMode::eUnpacked;
     options.worldToCameraView = ToStreamlineMatrix(inputs.frameConstants.worldToCameraView);
@@ -824,6 +826,10 @@ RayReconstructionEvaluateResult EvaluateStreamlineRayReconstructionWithSdk(
     renderExtent.width = inputs.renderWidth;
     renderExtent.height = inputs.renderHeight;
 
+    sl::Extent outputExtent = {};
+    outputExtent.width = options.outputWidth;
+    outputExtent.height = options.outputHeight;
+
     sl::Resource denoisedSpecular(
         sl::ResourceType::eTex2d,
         inputs.pathTracingDiagnostic ? inputs.scalingOutputColor : inputs.reflectionResolvedRadiance,
@@ -842,7 +848,7 @@ RayReconstructionEvaluateResult EvaluateStreamlineRayReconstructionWithSdk(
         sl::ResourceType::eTex2d, inputs.specularHitDistance, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     const sl::ResourceTag tags[] = {
         {&scalingInputColor, sl::kBufferTypeScalingInputColor, sl::ResourceLifecycle::eOnlyValidNow, &renderExtent},
-        {&denoisedSpecular, sl::kBufferTypeScalingOutputColor, sl::ResourceLifecycle::eOnlyValidNow, &renderExtent},
+        {&denoisedSpecular, sl::kBufferTypeScalingOutputColor, sl::ResourceLifecycle::eOnlyValidNow, &outputExtent},
         {&depth,
          inputs.pathTracingDiagnostic ? sl::kBufferTypeLinearDepth : sl::kBufferTypeDepth,
          sl::ResourceLifecycle::eOnlyValidNow,
@@ -1163,6 +1169,41 @@ QueryStreamlineDlssOptimalSettings(const StreamlineDlssOptimalSettingsInputs& in
     return QueryStreamlineDlssOptimalSettingsWithSdk(inputs);
 #else
     return QueryStreamlineDlssOptimalSettingsWithoutSdk(inputs);
+#endif
+}
+
+bool QueryStreamlineRayReconstructionRenderSize(const StreamlineDlssOptimalSettingsInputs& inputs,
+                                                 std::uint32_t& renderWidth,
+                                                 std::uint32_t& renderHeight)
+{
+#if defined(RTPBRSURVEY_HAS_STREAMLINE_SDK)
+    if (!g_streamlineAdapterState.initialized ||
+        g_streamlineAdapterState.rayReconstructionStatus != RayReconstructionSupportStatus::Available)
+    {
+        return false;
+    }
+
+    sl::DLSSDOptions options = {};
+    options.mode = ToStreamlineDlssMode(inputs.qualityMode);
+    options.outputWidth = inputs.outputWidth;
+    options.outputHeight = inputs.outputHeight;
+    SetStreamlineDlssdPreset(options, inputs.qualityMode, inputs.preset);
+
+    sl::DLSSDOptimalSettings settings = {};
+    if (slDLSSDGetOptimalSettings(options, settings) != sl::Result::eOk ||
+        settings.optimalRenderWidth == 0 || settings.optimalRenderHeight == 0 ||
+        settings.optimalRenderWidth > inputs.outputWidth || settings.optimalRenderHeight > inputs.outputHeight)
+    {
+        return false;
+    }
+    renderWidth = settings.optimalRenderWidth;
+    renderHeight = settings.optimalRenderHeight;
+    return true;
+#else
+    UNREFERENCED_PARAMETER(inputs);
+    UNREFERENCED_PARAMETER(renderWidth);
+    UNREFERENCED_PARAMETER(renderHeight);
+    return false;
 #endif
 }
 
