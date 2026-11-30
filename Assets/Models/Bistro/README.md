@@ -1,6 +1,6 @@
 # Amazon Lumberyard Bistro
 
-Bistro opens by default when the model is installed and no explicit scene is selected on the command line. The scene is also available as **glTF Viewer > Bistro** and **glTF Grid Benchmark > Bistro**.
+Select **glTF Viewer > Bistro** or **glTF Grid Benchmark > Bistro** from the scene menu. To open Bistro directly, launch with `-AutoSelectGltfAsset Bistro`.
 
 ## Using the bundled model
 
@@ -11,7 +11,7 @@ git lfs install
 git lfs pull --include="Assets/Models/Bistro/glTF/**"
 ```
 
-The normal build copies the assets beside the executable. If Bistro is unavailable, startup opens the scene menu.
+The normal build copies the assets beside the executable.
 
 ## Regenerating the model
 
@@ -22,7 +22,7 @@ python -m pip install Pillow
 python Tools/prepare_bistro.py C:/work/RTXGI/Assets/Media/Bistro
 ```
 
-The script writes `Assets/Models/Bistro/glTF/Bistro.gltf` and its dependencies. The default texture limit is 1024 pixels per side. Use `--max-texture-size 2048` to prepare higher-resolution textures for comparison. Build RtPbrSurvey after preparing the model so that the normal asset-copy step installs it beside the executable. If Bistro is unavailable, startup opens the scene menu.
+The script writes `Assets/Models/Bistro/glTF/Bistro.gltf` and its dependencies. The default texture limit is 1024 pixels per side. Use `--max-texture-size 2048` to prepare higher-resolution textures for comparison. Build RtPbrSurvey after preparing the model so that the normal asset-copy step installs it beside the executable.
 
 ## License and attribution
 

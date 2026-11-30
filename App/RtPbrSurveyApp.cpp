@@ -736,41 +736,6 @@ void RtPbrSurveyApp::OnInit()
                 m_debugCamera.ObjectViewerDistance() * m_commandLineOptions.reflectionCameraDistanceScale);
         }
     }
-    else
-    {
-        const auto viewerEnd = m_sampleScenes.begin() + m_gltfViewerCount;
-        const auto bistro = std::find_if(
-            m_sampleScenes.begin(), viewerEnd,
-            [](const std::unique_ptr<Engine::SampleScene>& candidate)
-            {
-                return strcmp(candidate->Name(), "Bistro") == 0 && candidate->Available();
-            });
-        if (bistro != viewerEnd)
-        {
-            m_selectedSceneIndex = static_cast<int>(std::distance(m_sampleScenes.begin(), bistro));
-            try
-            {
-                OpenSelectedScene();
-            }
-            catch (const std::exception& error)
-            {
-                if (m_logFile != nullptr)
-                {
-                    fprintf(m_logFile, "[StartupScene] Bistro failed: %s\n", error.what());
-                    fflush(m_logFile);
-                }
-                throw;
-            }
-            m_debugUiVisible = m_commandLineOptions.enableDebugTexturePreview;
-            if (m_logFile != nullptr)
-            {
-                fprintf(m_logFile, "[StartupScene] %s vertices=%zu\n", LoadedScene().Name(),
-                        LoadedScene().GetMesh().vertices.size());
-                fflush(m_logFile);
-            }
-        }
-    }
-
     if (!m_commandLineOptions.benchmarkReportPath.empty())
     {
         m_isPlaying = false;
