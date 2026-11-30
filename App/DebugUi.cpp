@@ -2671,11 +2671,12 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
         // Collapsible section for Reset / Save as Default
         if (ImGui::TreeNode("Reset / Save as Default"))
         {
+            ImGui::TextWrapped("Defaults: %s", app.m_sceneConfig.DefaultsPath().c_str());
             if (ImGui::Button("Save as Default"))
             {
-                app.m_sceneConfig.SaveAsDefault(
+                const bool saved = app.m_sceneConfig.SaveAsDefault(
                     app.m_loadedSceneIndex, app, app.m_sceneRenderer.EngineForDebugTools(), app.LoadedScene());
-                statusMsg = "Saved as default.";
+                statusMsg = saved ? "Saved as default." : "Could not write the defaults file.";
                 statusFrames = 120;
             }
 

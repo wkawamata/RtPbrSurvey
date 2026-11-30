@@ -490,26 +490,24 @@ void RtPbrSurveyApp::OnInit()
 
     // Initialize scene config paths
     {
-        // EXE dir: "C:\work\RtPbrSurvey-work\bin\x64\Debug\"
-        std::wstring exeDir = Platform::GetApplicationAssetsPath();
-        // Project root: navigate up 3 levels from exeDir
-        //   bin\x64\Debug\ -> bin\x64\ -> bin\ -> (project root)
-        char defaultsPathA[MAX_PATH];
+        const std::filesystem::path exeDir(Platform::GetApplicationAssetsPath());
+        const auto relativeDefaults = std::filesystem::path(L"Assets/Config/scene_config_default.json");
+        std::filesystem::path defaultsPath = exeDir / relativeDefaults;
+        // Development builds can live at different depths inside the checkout.
+        for (auto dir = exeDir; !dir.empty(); dir = dir.parent_path())
         {
-            WCHAR exeCopy[MAX_PATH];
-            wcscpy_s(exeCopy, exeDir.c_str());
-            // Remove trailing backslash
-            size_t len = wcslen(exeCopy);
-            if (len > 0 && exeCopy[len - 1] == L'\\') exeCopy[len - 1] = L'\0';
-            // Walk up 3 times (bin\x64\Debug\ -> project root)
-            for (int i = 0; i < 3; ++i)
+            std::error_code error;
+            if (std::filesystem::is_regular_file(dir / L"RtPbrSurvey.vcxproj", error) &&
+                std::filesystem::is_regular_file(dir / relativeDefaults, error))
             {
-                WCHAR* slash = wcsrchr(exeCopy, L'\\');
-                if (slash) *slash = L'\0';
+                defaultsPath = dir / relativeDefaults;
+                break;
             }
-            wcscat_s(exeCopy, L"\\Assets\\Config\\scene_config_default.json");
-            WideCharToMultiByte(CP_UTF8, 0, exeCopy, -1, defaultsPathA, MAX_PATH, nullptr, nullptr);
+            if (dir == dir.parent_path())
+                break;
         }
+        const auto defaultsPathUtf8 = defaultsPath.make_preferred().u8string();
+        const std::string defaultsPathA(defaultsPathUtf8.begin(), defaultsPathUtf8.end());
 
         char appDataPath[MAX_PATH];
         DWORD appDataLen = GetEnvironmentVariableA("APPDATA", appDataPath, MAX_PATH);
