@@ -1307,6 +1307,7 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
             if (strcmp(app.LoadedScene().Name(), "Bistro") == 0)
             {
                 pathTracingSettings.rrThinExperiment = true;
+                pathTracingSettings.rrTransmissionMotionExperiment = true;
             }
             pathTracingSettingsChanged = true;
             enableDlssForPathTracingRr();
