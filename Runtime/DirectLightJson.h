@@ -24,7 +24,8 @@ inline nlohmann::json DirectLightsToJson(const std::vector<DirectLight>& lights)
                           {"direction", {light.direction.x, light.direction.y, light.direction.z}},
                           {"range", light.range},
                           {"innerCone", light.innerCone},
-                          {"outerCone", light.outerCone}});
+                          {"outerCone", light.outerCone},
+                          {"angularDiameterDegrees", light.angularDiameterDegrees}});
     }
     return result;
 }
@@ -75,6 +76,7 @@ inline std::vector<DirectLight> DirectLightsFromJson(const nlohmann::json& value
         light.range = entry.at("range").get<float>();
         light.innerCone = entry.at("innerCone").get<float>();
         light.outerCone = entry.at("outerCone").get<float>();
+        light.angularDiameterDegrees = entry.value("angularDiameterDegrees", 0.0f);
         lights.push_back(std::move(light));
     }
     ValidateDirectLights(lights);

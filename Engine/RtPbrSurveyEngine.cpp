@@ -242,7 +242,7 @@ static_assert(offsetof(Engine::InstanceData, meshId) == 132,
               "CPU and HLSL InstanceData meshId layouts must match.");
 static_assert(sizeof(Engine::SceneMesh::Range) == 16,
               "Hybrid reflection reads SceneMesh::Range as four uint values.");
-static_assert(sizeof(Engine::Material) == 140, "Material.hlsli must match Engine::Material structured buffer layout.");
+static_assert(sizeof(Engine::Material) == 160, "Material.hlsli must match Engine::Material structured buffer layout.");
 static_assert(offsetof(Engine::Material, baseColorFactor) == 60,
               "CPU and HLSL base color factor offsets must match.");
 static_assert(offsetof(Engine::Material, uvScale) == 44, "Material UV scale offset must match Material.hlsli.");
@@ -4307,6 +4307,19 @@ void RtPbrSurveyEngine::CreateSceneMaterialResources()
                 m.emissiveFactor[2] = gltfMaterial.emissiveFactor.z;
                 m.normalTextureScale = gltfMaterial.normalTextureScale;
                 m.alphaCutoff = gltfMaterial.alphaCutoff;
+                if (gltfMaterial.specularGlossiness)
+                {
+                    m.flags |= Engine::kMaterialFlagSpecularGlossiness;
+                    m.specularFactor[0] = gltfMaterial.specularFactor.x;
+                    m.specularFactor[1] = gltfMaterial.specularFactor.y;
+                    m.specularFactor[2] = gltfMaterial.specularFactor.z;
+                    m.glossinessFactor = gltfMaterial.glossinessFactor;
+                    if (gltfMaterial.specularGlossinessTexIndex >= 0)
+                    {
+                        m.specularGlossinessTexIndex =
+                            resolveTextureIndex(gltfMaterial.specularGlossinessTexIndex, Engine::TextureSemantic::BaseColor);
+                    }
+                }
                 if (gltfMaterial.volumeTransmission)
                 {
                     m.flags |= Engine::kMaterialFlagVolumeTransmission;

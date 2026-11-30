@@ -80,11 +80,14 @@ SceneMesh ConvertToSceneMesh(const GltfMeshData& mesh)
         sceneMaterial.emissiveTexIndex = material.emissiveTexIndex;
         sceneMaterial.occlusionTexIndex = material.occlusionTexIndex;
         sceneMaterial.normalTexIndex = material.normalTexIndex;
+        sceneMaterial.baseColorFactor = {material.baseColorFactor[0], material.baseColorFactor[1],
+                                         material.baseColorFactor[2], material.baseColorFactor[3]};
         sceneMaterial.roughnessFactor = material.roughnessFactor;
         sceneMaterial.metallicFactor = material.metallicFactor;
         sceneMaterial.occlusionStrength = material.occlusionStrength;
         sceneMaterial.ambientOcclusionFactor = 1.0f;
         sceneMaterial.emissiveScale = 1.0f;
+        sceneMaterial.emissiveFactor = {material.emissiveFactor[0], material.emissiveFactor[1], material.emissiveFactor[2]};
         sceneMaterial.thinTransmission = material.thinTransmission;
         sceneMaterial.transmissionFactor = material.transmissionFactor;
         sceneMaterial.transmissionTint = {material.transmissionTint[0], material.transmissionTint[1],
@@ -95,6 +98,10 @@ SceneMesh ConvertToSceneMesh(const GltfMeshData& mesh)
         sceneMaterial.alphaMask = material.alphaMask;
         sceneMaterial.doubleSided = material.doubleSided;
         sceneMaterial.alphaCutoff = material.alphaCutoff;
+        sceneMaterial.specularGlossiness = material.specularGlossiness;
+        sceneMaterial.specularFactor = material.specularFactor;
+        sceneMaterial.glossinessFactor = material.glossinessFactor;
+        sceneMaterial.specularGlossinessTexIndex = material.specularGlossinessTexIndex;
         sceneMesh.materials.push_back(std::move(sceneMaterial));
     }
 

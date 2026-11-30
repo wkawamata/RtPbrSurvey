@@ -454,6 +454,29 @@ SceneConfig SceneConfigManager::CaptureCodeDefaults(const RtPbrSurveyApp& app,
     defaults.displayInstanceCount = loadedSceneState.displayInstanceCount;
     defaults.selectedMaterialIndex = loadedSceneState.selectedMaterialIndex;
     defaults.isPlaying = loadedSceneState.isPlaying;
+    if (sceneName == "Bistro")
+    {
+        // RTXGI Bistro sun. Reflect the glTF Z axis for RtPbrSurvey's world space.
+        auto& sun = defaults.renderer.lighting.lights.front();
+        sun.name = "Sun";
+        sun.direction = {-0.049f, -0.87f, -0.48f};
+        sun.intensity = 20.0f;
+        sun.angularDiameterDegrees = 0.8f;
+
+        // RTXGI uses constant sky radiance for both camera and bounced rays.
+        // Equal ground and sky colors with the procedural sun disabled produce a constant cubemap.
+        defaults.environment.source = static_cast<int>(Engine::EnvironmentSource::ProceduralSun);
+        defaults.environment.skyColor = {0.5f, 0.75f, 1.0f};
+        defaults.environment.groundColor = defaults.environment.skyColor;
+        defaults.environment.backgroundIntensity = 8.0f;
+        defaults.environment.lightIntensity = 0.0f;
+        defaults.renderer.lighting.iblIntensity = 1.0f;
+
+        // RTXGI Pathtracer at manual 0 EV with its ACES RRT/ODT fit.
+        defaults.renderer.toneMap.exposure = 1.0f;
+        defaults.renderer.toneMap.operatorIndex = 3;
+        defaults.renderer.pathTracing.emissiveSamplingMode = 2;
+    }
     return defaults;
 }
 

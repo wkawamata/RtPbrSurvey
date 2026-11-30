@@ -91,6 +91,10 @@ bool SceneBuilder::LoadGltfMesh(const std::string& path)
         material.transmissionIor = gltfMaterial.transmissionIor;
         material.transmissionTexIndex = gltfMaterial.transmissionTexIndex;
         material.transmissionTintTexIndex = gltfMaterial.transmissionTintTexIndex;
+        material.specularGlossiness = gltfMaterial.specularGlossiness;
+        material.specularFactor = gltfMaterial.specularFactor;
+        material.glossinessFactor = gltfMaterial.glossinessFactor;
+        material.specularGlossinessTexIndex = gltfMaterial.specularGlossinessTexIndex;
         material.alphaMask = gltfMaterial.alphaMask;
         material.doubleSided = gltfMaterial.doubleSided;
         material.alphaCutoff = gltfMaterial.alphaCutoff;
@@ -215,6 +219,10 @@ std::optional<SceneMeshId> SceneBuilder::AddGltfMeshData(GltfMeshData gltfMesh)
         material.transmissionIor = gltfMaterial.transmissionIor;
         material.transmissionTexIndex = remapTextureIndex(gltfMaterial.transmissionTexIndex);
         material.transmissionTintTexIndex = remapTextureIndex(gltfMaterial.transmissionTintTexIndex);
+        material.specularGlossiness = gltfMaterial.specularGlossiness;
+        material.specularFactor = gltfMaterial.specularFactor;
+        material.glossinessFactor = gltfMaterial.glossinessFactor;
+        material.specularGlossinessTexIndex = remapTextureIndex(gltfMaterial.specularGlossinessTexIndex);
         material.alphaMask = gltfMaterial.alphaMask;
         material.doubleSided = gltfMaterial.doubleSided;
         material.alphaCutoff = gltfMaterial.alphaCutoff;

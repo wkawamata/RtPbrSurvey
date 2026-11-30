@@ -98,10 +98,22 @@ EmissiveTriangleTable BuildEmissiveTriangleTable(const Scene& scene,
     {
         emitting.push_back(CanEmit(material, mesh));
     }
+    // Legacy glTF Viewer meshes use the same implicit range as the BLAS.
+    if (mesh.ranges.empty() &&
+        (mesh.vertices.size() > UINT32_MAX || mesh.indices.size() > UINT32_MAX))
+    {
+        throw std::overflow_error("Emitter geometry exceeds the implicit mesh range.");
+    }
+    const SceneMesh::Range implicitRange = mesh.ranges.empty()
+        ? SceneMesh::Range{0, static_cast<uint32_t>(mesh.vertices.size()), 0, static_cast<uint32_t>(mesh.indices.size())}
+        : SceneMesh::Range{};
+    const std::span<const SceneMesh::Range> ranges = mesh.ranges.empty()
+        ? std::span<const SceneMesh::Range>(&implicitRange, 1)
+        : std::span<const SceneMesh::Range>(mesh.ranges);
     for (size_t instanceIndex = 0; instanceIndex < scene.instances.size(); ++instanceIndex)
     {
         const InstanceData& instance = scene.instances[instanceIndex];
-        if (instance.meshId >= mesh.ranges.size())
+        if (instance.meshId >= ranges.size())
         {
             throw std::out_of_range("Emitter mesh ID is outside the mesh range list.");
         }
@@ -127,7 +139,7 @@ EmissiveTriangleTable BuildEmissiveTriangleTable(const Scene& scene,
         {
             throw std::invalid_argument("Emitter extraction supports only positive nonsingular instance transforms.");
         }
-        const SceneMesh::Range& range = mesh.ranges[instance.meshId];
+        const SceneMesh::Range& range = ranges[instance.meshId];
         if (range.firstVertex > mesh.vertices.size() || range.vertexCount > mesh.vertices.size() - range.firstVertex ||
             range.firstIndex > mesh.indices.size() || range.indexCount > mesh.indices.size() - range.firstIndex)
         {
@@ -188,12 +200,12 @@ EmissiveTriangleTable BuildEmissiveTriangleTable(const Scene& scene,
     {
         throw std::invalid_argument("Total emitter area must be finite.");
     }
-    double cumulative = 0.0;
+    double cumulativeArea = 0.0;
     for (EmissiveTriangle& triangle : result.triangles)
     {
         triangle.selectionPdf = triangle.area / result.totalArea;
-        cumulative += triangle.selectionPdf;
-        triangle.cumulativeProbability = cumulative;
+        cumulativeArea += triangle.area;
+        triangle.cumulativeProbability = cumulativeArea / result.totalArea;
     }
     if (!result.triangles.empty())
     {
@@ -206,6 +218,10 @@ std::vector<EmissiveTriangleGpu> SerializeEmissiveTriangleTable(const EmissiveTr
 {
     std::vector<EmissiveTriangleGpu> result;
     result.reserve(table.triangles.size());
+    // NextRandom emits a uniform 24-bit lattice. Round each upper bound up so
+    // the stored PDF is the probability of selecting that interval on the GPU.
+    constexpr double sampleCount = 16777216.0;
+    double previousCdf = 0.0;
     float previous = 0.0f;
     for (size_t index = 0; index < table.triangles.size(); ++index)
     {
@@ -215,21 +231,21 @@ std::vector<EmissiveTriangleGpu> SerializeEmissiveTriangleTable(const EmissiveTr
         triangle.position1 = source.positions[1];
         triangle.position2 = source.positions[2];
         triangle.area = static_cast<float>(source.area);
-        triangle.cumulativeProbability = static_cast<float>(source.cumulativeProbability);
-        if (index + 1 == table.triangles.size())
-        {
-            if (source.cumulativeProbability != 1.0)
-            {
-                throw std::invalid_argument("Emitter CDF must terminate at one.");
-            }
-            triangle.cumulativeProbability = 1.0f;
-        }
-        triangle.selectionPdf = triangle.cumulativeProbability - previous;
         if (!std::isfinite(triangle.area) || triangle.area <= 0.0f ||
-            !std::isfinite(triangle.cumulativeProbability) || triangle.cumulativeProbability > 1.0f ||
-            triangle.selectionPdf <= 0.0f)
+            !std::isfinite(source.cumulativeProbability) || source.cumulativeProbability < previousCdf ||
+            source.cumulativeProbability > 1.0 ||
+            (index + 1 == table.triangles.size() && source.cumulativeProbability != 1.0))
         {
-            throw std::invalid_argument("Emitter area/CDF is not representable by the GPU float distribution.");
+            throw std::invalid_argument("Emitter area or CDF is invalid for GPU sampling.");
+        }
+        previousCdf = source.cumulativeProbability;
+        triangle.cumulativeProbability = static_cast<float>(
+            std::ceil(source.cumulativeProbability * sampleCount) / sampleCount);
+        triangle.selectionPdf = triangle.cumulativeProbability - previous;
+        if (triangle.selectionPdf == 0.0f)
+        {
+            // With no selectable random value this emitter is handled by BSDF hits.
+            continue;
         }
         triangle.uvs = source.uvs;
         triangle.instanceId = source.instanceId;

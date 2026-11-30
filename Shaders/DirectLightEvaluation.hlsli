@@ -11,7 +11,8 @@ struct LightGpuData
     float innerCos;
     float outerCos;
     uint enabled;
-    uint2 padding;
+    float angularRadiusTangent;
+    uint padding;
 };
 
 struct DirectLightSample
