@@ -19,5 +19,4 @@ Tests/HybridReflection/results/
 # DLSS Ray Reconstruction validation artifacts
 Tests/DlssRayReconstruction/captures-temporal/
 Tests/DlssRayReconstruction/captures-input-contract/
-/Assets/Models/Bistro/glTF/
 /Assets/Models/Bistro/bistro-*/

@@ -6,3 +6,6 @@
 *.c      eol=crlf
 *.hpp    eol=crlf
 *.inl    eol=crlf
+
+/Assets/Models/Bistro/glTF/*.bin filter=lfs diff=lfs merge=lfs -text
+/Assets/Models/Bistro/glTF/*.png filter=lfs diff=lfs merge=lfs -text
