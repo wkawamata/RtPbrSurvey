@@ -1132,7 +1132,7 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
             ImGui::TextUnformatted("GPU Total: 0.000000 ms");
     };
 
-    if (ImGui::CollapsingHeader("Basic Settings###Scene", ImGuiTreeNodeFlags_DefaultOpen))
+    if (ImGui::CollapsingHeader("Basic Settings###Scene"))
     {
         bool vsync = app.m_sceneRenderer.EngineForDebugTools().VSyncEnabled();
         if (ImGui::Checkbox("VSync##BasicSettings", &vsync))
@@ -1155,7 +1155,7 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
         ImGuiWidgets::SliderFloatWithControls("Mesh Scale", &app.m_meshScale, 0.1f, 2.0f, 0.05f, 0.5f);
         ImGui::ColorEdit4("Background Color", app.m_backBufferClearColor.data());
     }
-    if (ImGui::CollapsingHeader("Camera", ImGuiTreeNodeFlags_DefaultOpen))
+    if (ImGui::CollapsingHeader("Camera"))
     {
         ImGui::BeginDisabled(app.IsCaptureOrbitActive());
         int cameraMode = static_cast<int>(app.DebugCamera().GetMode());
@@ -1213,13 +1213,13 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
         }
         ImGui::EndDisabled();
     }
-    if (ImGui::CollapsingHeader("Direct Lighting###PBR Lighting", ImGuiTreeNodeFlags_DefaultOpen))
+    if (ImGui::CollapsingHeader("Direct Lighting###PBR Lighting"))
     {
         RtPbrSurvey::DrawDirectLightControls(app.m_lightingParams,
             app.m_renderingPath != RtPbrSurveyEngine::RenderingPath::PathTracing);
         ImGui::Checkbox("Emissive", &app.m_lightingParams.emissiveEnabled);
     }
-    if (ImGui::CollapsingHeader("Image Based Lighting (IBL)", ImGuiTreeNodeFlags_DefaultOpen))
+    if (ImGui::CollapsingHeader("Image Based Lighting (IBL)"))
     {
         RtPbrSurvey::EnvironmentMappingUiState environmentUi;
         environmentUi.settings = app.m_environmentSettings;
@@ -1256,7 +1256,7 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
         }
     };
 
-    if (ImGui::CollapsingHeader("Rendering", ImGuiTreeNodeFlags_DefaultOpen))
+    if (ImGui::CollapsingHeader("Rendering"))
     {
         DrawWireframeOverlay(app.m_sceneRenderer.EngineForDebugTools(), true);
         using ReconstructionBackend = Engine::PathTracingReconstructionBackend;
@@ -1671,7 +1671,7 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
     }
 
     if (app.m_renderingPath == RenderingPath::PathTracing &&
-        ImGui::CollapsingHeader("Path Tracing Ray Settings", ImGuiTreeNodeFlags_DefaultOpen))
+        ImGui::CollapsingHeader("Path Tracing Ray Settings"))
     {
         RtPbrSurvey::SceneRendererDebugUi::DrawPathTracingRaySettings(app.m_sceneRenderer);
     }
@@ -1683,7 +1683,7 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
 
     const auto drawHybridReflectionUi = [&]()
     {
-        if (ImGui::CollapsingHeader("Hybrid Reflection", ImGuiTreeNodeFlags_DefaultOpen))
+        if (ImGui::CollapsingHeader("Hybrid Reflection"))
         {
             auto reflectionSettings = app.m_sceneRenderer.GetHybridReflectionSettings();
             bool changed = RtPbrSurvey::SceneRendererDebugUi::DrawSpecularIblOcclusion(reflectionSettings);
@@ -1906,7 +1906,7 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
 
     if (!sceneMesh.materials.empty())
     {
-        if (ImGui::CollapsingHeader("Material Controls", ImGuiTreeNodeFlags_DefaultOpen))
+        if (ImGui::CollapsingHeader("Material Controls"))
         {
             const auto* savedScene = dynamic_cast<const Engine::SceneDocumentRuntimeScene*>(&app.LoadedScene());
             if (savedScene != nullptr && savedScene->Document().turntable)
@@ -1994,7 +1994,7 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
     }
 
     if (app.m_renderingPath != RenderingPath::PathTracing &&
-        ImGui::CollapsingHeader("RayQuery Shadow", ImGuiTreeNodeFlags_DefaultOpen))
+        ImGui::CollapsingHeader("RayQuery Shadow"))
     {
         auto shadowSettings = app.m_sceneRenderer.GetShadowSettings();
         bool changed = false;
@@ -2534,7 +2534,7 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
         }
     }
 
-    if (ImGui::CollapsingHeader("Tone Mapping", ImGuiTreeNodeFlags_DefaultOpen))
+    if (ImGui::CollapsingHeader("Tone Mapping"))
     {
         const bool hdr10Output = app.m_sceneRenderer.EngineForDebugTools().IsHdr10OutputActive();
         ImGui::TextUnformatted(hdr10Output ? "Output: HDR10 (PQ / Rec.2020)" : "Output: SDR (Rec.709)");
@@ -2561,7 +2561,7 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
     }
 
     if (app.m_renderingPath == RenderingPath::Deferred &&
-        ImGui::CollapsingHeader("Pixel Pick (Ctrl+Click)", ImGuiTreeNodeFlags_DefaultOpen))
+        ImGui::CollapsingHeader("Pixel Pick (Ctrl+Click)"))
     {
         const auto& pick = app.m_sceneRenderer.GetPixelPickResult();
         if (pick.valid)
@@ -2610,7 +2610,7 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
     }
 
     if (app.m_renderingPath != RenderingPath::PathTracing &&
-        ImGui::CollapsingHeader("Specular Debug Lines", ImGuiTreeNodeFlags_DefaultOpen))
+        ImGui::CollapsingHeader("Specular Debug Lines"))
     {
         auto debugLines = app.m_sceneRenderer.GetSpecularDebugLineSettings();
 
