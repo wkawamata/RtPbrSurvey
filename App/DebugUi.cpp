@@ -1411,6 +1411,10 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
                 ImGui::Checkbox("Pixel Center Primary", &pathTracingSettings.pixelCenterPrimary);
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("OFF: Native uses per-pixel random primary; RR uses frame-wide projection jitter.");
+            pathTracingSettingsChanged |= ImGui::Checkbox("Reset Sampling Sequence on Camera Motion",
+                                                          &pathTracingSettings.resetSamplingSequenceOnCameraMotion);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Native PT only. Restart the random sequence for each camera change.");
             pathTracingSettingsChanged |=
                 ImGui::Checkbox("Denoiser Distance Diagnostics", &pathTracingSettings.denoiserDistanceDiagnostics);
             if (ImGui::IsItemHovered())

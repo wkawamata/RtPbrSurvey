@@ -311,6 +311,7 @@ public:
         bool accumulate = true;
         UINT samplesPerFrame = 1;
         bool pixelCenterPrimary = false;
+        bool resetSamplingSequenceOnCameraMotion = false;
         bool denoiserDistanceDiagnostics = false;
         bool nrdPreview = false;
         Engine::PathTracingReconstructionBackend reconstructionBackend =

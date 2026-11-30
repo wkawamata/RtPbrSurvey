@@ -102,6 +102,7 @@ nlohmann::json SceneRendererSettingsToJson(const SceneRendererSettings& settings
     pathTracing["accumulate"] = settings.pathTracing.accumulate;
     pathTracing["samplesPerFrame"] = settings.pathTracing.samplesPerFrame;
     pathTracing["pixelCenterPrimary"] = settings.pathTracing.pixelCenterPrimary;
+    pathTracing["resetSamplingSequenceOnCameraMotion"] = settings.pathTracing.resetSamplingSequenceOnCameraMotion;
     pathTracing["denoiserDistanceDiagnostics"] = settings.pathTracing.denoiserDistanceDiagnostics;
     pathTracing["nrdPreview"] = settings.pathTracing.nrdPreview;
     if (settings.pathTracing.reconstructionBackend != Engine::PathTracingReconstructionBackend::Legacy)
@@ -367,6 +368,9 @@ bool SceneRendererSettingsFromJson(const nlohmann::json& value,
                 (std::clamp)(pathTracing.value("samplesPerFrame", parsed.pathTracing.samplesPerFrame), 1u, 16u);
             parsed.pathTracing.pixelCenterPrimary =
                 pathTracing.value("pixelCenterPrimary", parsed.pathTracing.pixelCenterPrimary);
+            parsed.pathTracing.resetSamplingSequenceOnCameraMotion =
+                pathTracing.value("resetSamplingSequenceOnCameraMotion",
+                                  parsed.pathTracing.resetSamplingSequenceOnCameraMotion);
             parsed.pathTracing.denoiserDistanceDiagnostics =
                 pathTracing.value("denoiserDistanceDiagnostics", parsed.pathTracing.denoiserDistanceDiagnostics);
             parsed.pathTracing.nrdPreview = pathTracing.value("nrdPreview", parsed.pathTracing.nrdPreview);
