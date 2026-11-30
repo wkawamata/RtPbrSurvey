@@ -38,11 +38,11 @@ incomplete.
 
 ## Scenes
 
-- **glTF Viewer**: DamagedHelmet, Avocado, BoomBox, Lantern, Sponza, optional Bistro (FlightHelmet, Suzanne, BoxTextured, CesiumMan are stubs pending asset availability)
-- **glTF Grid Benchmark**: Supported models (DamagedHelmet, Avocado, BoomBox, Lantern, Sponza, optional Bistro) rendered in instanced grids (up to 1000 instances)
+- **glTF Viewer**: DamagedHelmet, Avocado, BoomBox, Lantern, Sponza, Bistro (FlightHelmet, Suzanne, BoxTextured, CesiumMan are stubs pending asset availability)
+- **glTF Grid Benchmark**: Supported models (DamagedHelmet, Avocado, BoomBox, Lantern, Sponza, Bistro) rendered in instanced grids (up to 1000 instances)
 - **Demo Scenes**: Metallic Roughness Sphere, Shadow Test Ground Cubes, Animated Shadow Grid, Contact Shadow Test, Occluder Wall Test, Cornell Box + Mirror Ball
 
-When the optional Bistro model is installed, it opens on startup. See the [Bistro setup and license](Assets/Models/Bistro/README.md).
+Bistro opens on startup when its files are available. Run `git lfs pull --include="Assets/Models/Bistro/glTF/**"` before building to retrieve the bundled geometry and textures. See the [Bistro setup and attribution](Assets/Models/Bistro/README.md) and [license notice](Assets/Models/Bistro/LICENSE.txt).
 
 ## Controls
 
