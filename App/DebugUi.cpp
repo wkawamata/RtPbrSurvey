@@ -1302,6 +1302,12 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
             pathTracingSettings.reconstructionBackend = ReconstructionBackend::Rr;
             pathTracingSettings.nrdPreview = false;
             pathTracingSettings.rrContinuous = true;
+            pathTracingSettings.debugOutput = RtPbrSurveyEngine::PathTracingDebugOutput::Radiance;
+            pathTracingSettings.denoiserDistanceDiagnostics = true;
+            if (strcmp(app.LoadedScene().Name(), "Bistro") == 0)
+            {
+                pathTracingSettings.rrThinExperiment = true;
+            }
             pathTracingSettingsChanged = true;
             enableDlssForPathTracingRr();
             app.m_commandLineOptions.nonblockingFrameAcquisition = true;
@@ -2532,6 +2538,8 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
         ImGui::RadioButton("Reinhard", &app.m_toneMapParams.operatorIndex, 1);
         ImGui::SameLine();
         ImGui::RadioButton("ACES", &app.m_toneMapParams.operatorIndex, 2);
+        ImGui::SameLine();
+        ImGui::RadioButton("ACES RRT/ODT", &app.m_toneMapParams.operatorIndex, 3);
         ImGuiWidgets::SliderFloatWithControls("Exposure", &app.m_toneMapParams.exposure, 0.0f, 1000.0f, 0.1f, 1.0f);
         ImGuiWidgets::SliderFloatWithControls("Paper White", &app.m_toneMapParams.paperWhiteNits, 80.0f, 500.0f, 10.f,
                                               300.0f, "%.0f nits");

@@ -220,7 +220,7 @@ public:
 
     struct ToneMapParams
     {
-        int operatorIndex = 0; // 0: None, 1: Reinhard, 2: ACES
+        int operatorIndex = 0; // 0: None, 1: Reinhard, 2: ACES, 3: ACES RRT/ODT
         float exposure = 1.0f;
         float paperWhiteNits = 300.0f;
         float maxDisplayNits = 1000.0f;
@@ -831,7 +831,7 @@ private:
     using Op = PassKeyNames::Operation;
     using ConstName = PassKeyNames::Constants;
 
-    static constexpr UINT kTextureDescriptorCapacity = 256;
+    static constexpr UINT kTextureDescriptorCapacity = 512;
     static constexpr DXGI_FORMAT kBackBufferFormat = kSwapChainFormat;
 
     static constexpr UINT kInstanceBufferCount = kFrameCount;

@@ -489,12 +489,25 @@ ThinShadowResult TraceThinDirectShadow(float3 worldPosition, float3 normal, Path
 
 uint FindSampledEmitter(uint instanceId, uint primitiveIndex)
 {
-    for (uint i = 0; i < emissiveTriangleCount; ++i)
+    // CPU extraction and CDF compaction preserve (instance, primitive) order.
+    uint first = 0;
+    uint end = emissiveTriangleCount;
+    while (first < end)
     {
-        const EmissiveTriangleGpu emitter = g_emissiveTriangles[i];
-        if (emitter.instanceId == instanceId && emitter.primitiveIndex == primitiveIndex)
+        const uint middle = first + (end - first) / 2;
+        const EmissiveTriangleGpu emitter = g_emissiveTriangles[middle];
+        if (emitter.instanceId < instanceId ||
+            (emitter.instanceId == instanceId && emitter.primitiveIndex < primitiveIndex))
         {
-            return i;
+            first = middle + 1;
+        }
+        else if (emitter.instanceId == instanceId && emitter.primitiveIndex == primitiveIndex)
+        {
+            return middle;
+        }
+        else
+        {
+            end = middle;
         }
     }
     return emissiveTriangleCount;
@@ -757,6 +770,24 @@ float3 TracePath(uint2 pixel,
             LoadCommittedHitVertexNormal(index0, index1, index2, barycentric, objectToWorld);
         HitMaterialSample hitMaterial =
             LoadCommittedHitMaterialSample(index0, index1, index2, barycentric, instanceId);
+        PathTracingBrdfMaterial brdfMaterial =
+            MakePathTracingMetallicRoughness(hitMaterial.albedo, hitMaterial.metallic, hitMaterial.roughness);
+        if ((hitMaterial.flags & MaterialFlagSpecularGlossiness) != 0)
+        {
+            const Material source = g_materialData[hitMaterial.materialId];
+            float4 specularGlossiness = 1.0;
+            if (source.specularGlossinessTexIndex != 0xffffffffu)
+            {
+                specularGlossiness = g_texture[NonUniformResourceIndex(source.specularGlossinessTexIndex)]
+                    .SampleLevel(g_sampler, hitMaterial.uv, 0);
+            }
+            brdfMaterial.specularGlossiness = true;
+            brdfMaterial.f0 = source.specularFactor * SrgbToLinear(specularGlossiness.rgb);
+            brdfMaterial.diffuseColor = hitMaterial.albedo *
+                (1.0 - max(brdfMaterial.f0.r, max(brdfMaterial.f0.g, brdfMaterial.f0.b)));
+            hitMaterial.roughness = 1.0 - source.glossinessFactor * specularGlossiness.a;
+            brdfMaterial.roughness = hitMaterial.roughness;
+        }
         if (dot(geometryNormal, ray.Direction) > 0.0)
         {
             geometryNormal = -geometryNormal;
@@ -820,10 +851,9 @@ float3 TracePath(uint2 pixel,
                     ((hitMaterial.flags & MaterialFlagThinTransmission) != 0 ? saturate(hitMaterial.transmissionFactor) : 0.0);
             primarySurface.viewZ = ComputePrimaryViewZ(hitPosition);
             primarySurface.motionVector = ComputePrimaryMotionVector(hitPosition, objectPosition, instanceId);
-            primarySurface.albedo = float4(hitMaterial.albedo, 1.0);
-            primarySurface.materialF0Metallic = float4(
-                lerp(float3(0.04, 0.04, 0.04), hitMaterial.albedo, hitMaterial.metallic),
-                hitMaterial.metallic);
+            primarySurface.albedo = float4(
+                brdfMaterial.specularGlossiness ? brdfMaterial.diffuseColor : hitMaterial.albedo, 1.0);
+            primarySurface.materialF0Metallic = float4(brdfMaterial.f0, hitMaterial.metallic);
             if (pureGlass)
             {
                 const float reflectance = (hitMaterial.transmissionIor - 1.0) / (hitMaterial.transmissionIor + 1.0);
@@ -988,7 +1018,7 @@ float3 TracePath(uint2 pixel,
         if (emissiveEnabled != 0)
         {
             float emissionWeight = 1.0;
-            if (bounce > 0 && previousEmissiveNeeActive)
+            if (bounce > 0 && previousEmissiveNeeActive && any(hitMaterial.emissive > 0.0))
             {
                 const uint emitterIndex = FindSampledEmitter(instanceId, primitiveIndex);
                 if (emitterIndex < emissiveTriangleCount)
@@ -996,8 +1026,11 @@ float3 TracePath(uint2 pixel,
                     const float lightPdf = EmissiveTriangleSolidAnglePdf(
                         g_emissiveTriangles[emitterIndex], ray.Origin, hitPosition,
                         (hitMaterial.flags & MaterialFlagDoubleSided) != 0);
-                    emissionWeight = emissiveSamplingMode == 2 ?
-                        PathTracingPowerHeuristic(previousBsdfPdf, lightPdf) : 0.0;
+                    if (lightPdf > 0.0)
+                    {
+                        emissionWeight = emissiveSamplingMode == 2 ?
+                            PathTracingPowerHeuristic(previousBsdfPdf, lightPdf) : 0.0;
+                    }
                 }
             }
             const float3 contribution = throughput * hitMaterial.emissive * emissionWeight;
@@ -1081,10 +1114,17 @@ float3 TracePath(uint2 pixel,
             // One deterministic candidate per enabled light: each source has selection probability 1.
             [loop] for (uint lightIndex = 0; lightIndex < min(ptLightCount, 16u); ++lightIndex)
             {
+                float2 diskSample = 0.0;
+                if (ptLights[lightIndex].enabled != 0u && ptLights[lightIndex].type == 0u &&
+                    ptLights[lightIndex].angularRadiusTangent > 0.0)
+                {
+                    diskSample.x = NextRandom(randomState);
+                    diskSample.y = NextRandom(randomState);
+                }
                 const PathTracingLightSample lightSample = MakePathTracingSceneLightSample(
-                    lightIndex, hitPosition, rayTMin, rayTMax);
+                    lightIndex, hitPosition, rayTMin, rayTMax, diskSample);
                 const PathTracingDirectLightCandidate candidate = MakePathTracingDirectLightCandidate(
-                    lightSample, hitMaterial.albedo, hitMaterial.metallic, hitMaterial.roughness,
+                    lightSample, brdfMaterial,
                     hitNormal, geometryNormal, -ray.Direction);
                 if (candidate.valid == 0)
                 {
@@ -1152,13 +1192,12 @@ float3 TracePath(uint2 pixel,
                     const PathTracingLightSample lightSample = MakePathTracingDirectionalLightSample(
                         delta / distance, emission, distance, 1.0, 0u);
                     const PathTracingDirectLightCandidate candidate = MakePathTracingDirectLightCandidate(
-                        lightSample, hitMaterial.albedo, hitMaterial.metallic, hitMaterial.roughness,
+                        lightSample, brdfMaterial,
                         hitNormal, geometryNormal, -ray.Direction);
                     if (candidate.valid != 0)
                     {
                         const float visibility = TraceEmitterVisibility(origin, lightSample.direction, distance, emitter);
-                        const float bsdfPdf = EvaluatePathTracingBsdfPdf(hitMaterial.albedo, hitMaterial.metallic,
-                            hitMaterial.roughness, hitNormal, -ray.Direction, lightSample.direction);
+                        const float bsdfPdf = EvaluatePathTracingBsdfPdf(brdfMaterial, hitNormal, -ray.Direction, lightSample.direction);
                         const float misWeight = emissiveSamplingMode == 2 ?
                             PathTracingPowerHeuristic(lightPdf, bsdfPdf) : 1.0;
                         const float3 lighting = emission * (candidate.normalDotLight * visibility * misWeight / lightPdf);
@@ -1202,15 +1241,14 @@ float3 TracePath(uint2 pixel,
                 environmentSample = SampleEnvironmentImportance(float3(environmentRandom, NextRandom(randomState)));
             }
             const PathTracingDirectLightCandidate environmentCandidate = MakePathTracingDirectLightCandidate(
-                environmentSample, hitMaterial.albedo, hitMaterial.metallic, hitMaterial.roughness,
+                environmentSample, brdfMaterial,
                 hitNormal, geometryNormal, -ray.Direction);
             if (environmentCandidate.valid != 0)
             {
                 const float visibility = TraceShadow(hitPosition, geometryNormal, environmentSample,
                     RAY_FLAG_CULL_BACK_FACING_TRIANGLES);
                 const float lightPdf = environmentSample.selectionPdf * environmentSample.directionPdf;
-                const float bsdfPdf = EvaluatePathTracingBsdfPdf(hitMaterial.albedo, hitMaterial.metallic,
-                    hitMaterial.roughness, hitNormal, -ray.Direction, environmentSample.direction);
+                const float bsdfPdf = EvaluatePathTracingBsdfPdf(brdfMaterial, hitNormal, -ray.Direction, environmentSample.direction);
                 const float misWeight = environmentMisEnabled ? PathTracingPowerHeuristic(lightPdf, bsdfPdf) : 1.0;
                 const float3 lighting = environmentSample.radiance * (environmentCandidate.normalDotLight *
                     visibility * misWeight / lightPdf);
@@ -1245,13 +1283,8 @@ float3 TracePath(uint2 pixel,
 
         const float lobeSample = NextRandom(randomState);
         const float2 directionSample = float2(NextRandom(randomState), NextRandom(randomState));
-        const PathTracingBsdfSample bsdfSample = SamplePathTracingBsdf(hitMaterial.albedo,
-                                                                       hitMaterial.metallic,
-                                                                       hitMaterial.roughness,
-                                                                       hitNormal,
-                                                                       -ray.Direction,
-                                                                       lobeSample,
-                                                                       directionSample);
+        const PathTracingBsdfSample bsdfSample = SamplePathTracingBsdf(
+            brdfMaterial, hitNormal, -ray.Direction, lobeSample, directionSample);
         if (bsdfSample.valid == 0 || dot(bsdfSample.direction, geometryNormal) <= 0.0)
         {
             break;
@@ -1261,8 +1294,7 @@ float3 TracePath(uint2 pixel,
         {
             primarySpecularPath = bsdfSample.sampledSpecular != 0;
             float3 diffuseBrdf, specularBrdf;
-            EvaluatePathTracingBrdfComponents(hitMaterial.albedo, hitMaterial.metallic,
-                hitMaterial.roughness, hitNormal, -ray.Direction, bsdfSample.direction,
+            EvaluatePathTracingBrdfComponents(brdfMaterial, hitNormal, -ray.Direction, bsdfSample.direction,
                 diffuseBrdf, specularBrdf);
             const float3 totalBrdf = diffuseBrdf + specularBrdf;
             const float3 denominator = float3(totalBrdf.x > 0.0 ? totalBrdf.x : 1.0,

@@ -60,3 +60,10 @@ glTF tangent frames. Source: https://github.com/mmikk/MikkTSpace, revision
 `3e895b49d05ea07e4c2133156cfa94369e19e409`.
 The license notices are preserved in `third_party/mikktspace/mikktspace.c` and
 `mikktspace.h`. See `third_party/mikktspace/README.rt-pbr.md` for integration notes.
+
+## BakingLab ACES Fit
+
+The ACES RRT/ODT fit in `Shaders/shaders_ToneMap.hlsl` is based on Stephen
+Hill's implementation in [BakingLab](https://github.com/TheRealMJP/BakingLab/blob/master/BakingLab/ACES.hlsl).
+Copyright (c) 2016 MJP. The fit is available under the [MIT License](https://github.com/TheRealMJP/BakingLab/blob/master/LICENSE).
+The same MIT permission and warranty terms are reproduced in [LICENSE](LICENSE).

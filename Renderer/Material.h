@@ -13,6 +13,7 @@ static constexpr uint32_t kMaterialFlagThinTransmission = 1u << 2;
 static constexpr uint32_t kMaterialFlagAlphaMask = 1u << 3;
 static constexpr uint32_t kMaterialFlagDoubleSided = 1u << 4;
 static constexpr uint32_t kMaterialFlagVolumeTransmission = 1u << 5;
+static constexpr uint32_t kMaterialFlagSpecularGlossiness = 1u << 6;
 
 struct Material
 {
@@ -39,6 +40,9 @@ struct Material
     uint32_t transmissionTintTexIndex = 0;
     float alphaCutoff = 0.5f;
     VolumeAbsorptionParameters volumeAbsorption;
+    float specularFactor[3] = {1.0f, 1.0f, 1.0f};
+    float glossinessFactor = 1.0f;
+    uint32_t specularGlossinessTexIndex = UINT32_MAX;
 };
 
 } // namespace Engine

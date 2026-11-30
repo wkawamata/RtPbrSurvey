@@ -242,7 +242,7 @@ static_assert(offsetof(Engine::InstanceData, meshId) == 132,
               "CPU and HLSL InstanceData meshId layouts must match.");
 static_assert(sizeof(Engine::SceneMesh::Range) == 16,
               "Hybrid reflection reads SceneMesh::Range as four uint values.");
-static_assert(sizeof(Engine::Material) == 140, "Material.hlsli must match Engine::Material structured buffer layout.");
+static_assert(sizeof(Engine::Material) == 160, "Material.hlsli must match Engine::Material structured buffer layout.");
 static_assert(offsetof(Engine::Material, baseColorFactor) == 60,
               "CPU and HLSL base color factor offsets must match.");
 static_assert(offsetof(Engine::Material, uvScale) == 44, "Material UV scale offset must match Material.hlsli.");
@@ -4125,7 +4125,10 @@ void RtPbrSurveyEngine::CreateSceneTextureResources(std::vector<ComPtr<ID3D12Res
     m_sceneTextureCount = static_cast<UINT>(mesh.textures.size());
     const UINT semanticFallbackBaseIndex = m_sceneTextureCount;
     const UINT textureResourceCount = m_sceneTextureCount + Engine::kTextureSemanticCount;
-    assert(textureResourceCount <= kTextureDescriptorCapacity);
+    if (textureResourceCount > kTextureDescriptorCapacity)
+    {
+        throw std::out_of_range("Scene textures exceed the texture descriptor capacity.");
+    }
 
     // [0, m_sceneTextureCount)              : Scene textures (from glTF)
     // [m_sceneTextureCount, textureResourceCount) : Semantic fallback (5 types)
@@ -4303,6 +4306,19 @@ void RtPbrSurveyEngine::CreateSceneMaterialResources()
                 m.emissiveFactor[2] = gltfMaterial.emissiveFactor.z;
                 m.normalTextureScale = gltfMaterial.normalTextureScale;
                 m.alphaCutoff = gltfMaterial.alphaCutoff;
+                if (gltfMaterial.specularGlossiness)
+                {
+                    m.flags |= Engine::kMaterialFlagSpecularGlossiness;
+                    m.specularFactor[0] = gltfMaterial.specularFactor.x;
+                    m.specularFactor[1] = gltfMaterial.specularFactor.y;
+                    m.specularFactor[2] = gltfMaterial.specularFactor.z;
+                    m.glossinessFactor = gltfMaterial.glossinessFactor;
+                    if (gltfMaterial.specularGlossinessTexIndex >= 0)
+                    {
+                        m.specularGlossinessTexIndex =
+                            resolveTextureIndex(gltfMaterial.specularGlossinessTexIndex, Engine::TextureSemantic::BaseColor);
+                    }
+                }
                 if (gltfMaterial.volumeTransmission)
                 {
                     m.flags |= Engine::kMaterialFlagVolumeTransmission;
@@ -7996,7 +8012,8 @@ bool RtPbrSurveyEngine::SupportsPathTracingReconstructionSurfaces() const
 
 bool RtPbrSurveyEngine::SupportsPtRrSurfaces() const
 {
-    if (m_sceneHasAlphaMask || !m_importedVolumeStatus.empty() ||
+    // PT radiance and RR guides use the same committed hit after alpha testing.
+    if (!m_importedVolumeStatus.empty() ||
         (m_sceneHasThinTransmission && !m_pathTracingSettings.rrThinExperiment))
         return false;
     if (!m_sceneHasVolumeTransmission)

@@ -3,6 +3,24 @@
 
 static const float kPathTracingPi = 3.14159265359;
 
+struct PathTracingBrdfMaterial
+{
+    float3 diffuseColor;
+    float3 f0;
+    float roughness;
+    bool specularGlossiness;
+};
+
+PathTracingBrdfMaterial MakePathTracingMetallicRoughness(float3 albedo, float metallic, float roughness)
+{
+    PathTracingBrdfMaterial material;
+    material.diffuseColor = albedo * (1.0 - metallic);
+    material.f0 = lerp(float3(0.04, 0.04, 0.04), albedo, metallic);
+    material.roughness = roughness;
+    material.specularGlossiness = false;
+    return material;
+}
+
 struct PathTracingBsdfSample
 {
     float3 direction;
@@ -129,9 +147,7 @@ float3 PathTracingDirectionToWorld(float3 localDirection, float3 normal)
     return normalize(tangent * localDirection.x + bitangent * localDirection.y + normal * localDirection.z);
 }
 
-void EvaluatePathTracingBrdfComponents(float3 albedo,
-                                       float metallic,
-                                       float roughness,
+void EvaluatePathTracingBrdfComponents(PathTracingBrdfMaterial material,
                                        float3 normal,
                                        float3 viewDirection,
                                        float3 lightDirection,
@@ -149,21 +165,19 @@ void EvaluatePathTracingBrdfComponents(float3 albedo,
 
     const float3 halfVector = normalize(viewDirection + lightDirection);
     const float viewDotHalf = saturate(dot(viewDirection, halfVector));
-    const float alpha = max(roughness * roughness, 0.001);
+    const float alpha = max(material.roughness * material.roughness, 0.001);
     const float distribution = PathTracingGgxDistribution(normal, halfVector, alpha);
     const float geometry = PathTracingSmithG1(normalDotView, alpha) *
         PathTracingSmithG1(normalDotLight, alpha);
-    const float3 f0 = lerp(float3(0.04, 0.04, 0.04), albedo, metallic);
-    const float3 fresnel = PathTracingFresnelSchlick(viewDotHalf, f0);
+    const float3 fresnel = PathTracingFresnelSchlick(viewDotHalf, material.f0);
     specular = distribution * geometry * fresnel /
         max(4.0 * normalDotView * normalDotLight, 0.000001);
-    diffuse = (1.0 - fresnel) * (1.0 - metallic) * albedo / kPathTracingPi;
+    const float3 diffuseWeight = material.specularGlossiness ? 1.0.xxx : (1.0 - fresnel);
+    diffuse = diffuseWeight * material.diffuseColor / kPathTracingPi;
 }
 
 PathTracingDirectLightCandidate MakePathTracingDirectLightCandidate(PathTracingLightSample lightSample,
-                                                                   float3 albedo,
-                                                                   float metallic,
-                                                                   float roughness,
+                                                                   PathTracingBrdfMaterial material,
                                                                    float3 normal,
                                                                    float3 geometryNormal,
                                                                    float3 viewDirection)
@@ -177,15 +191,13 @@ PathTracingDirectLightCandidate MakePathTracingDirectLightCandidate(PathTracingL
         return result;
     }
 
-    EvaluatePathTracingBrdfComponents(albedo, metallic, roughness, normal, viewDirection,
+    EvaluatePathTracingBrdfComponents(material, normal, viewDirection,
         lightSample.direction, result.diffuseBrdf, result.specularBrdf);
     result.valid = all(isfinite(result.diffuseBrdf)) && all(isfinite(result.specularBrdf)) ? 1u : 0u;
     return result;
 }
 
-float3 EvaluatePathTracingBrdf(float3 albedo,
-                               float metallic,
-                               float roughness,
+float3 EvaluatePathTracingBrdf(PathTracingBrdfMaterial material,
                                float3 normal,
                                float3 viewDirection,
                                float3 lightDirection)
@@ -193,16 +205,15 @@ float3 EvaluatePathTracingBrdf(float3 albedo,
     float3 diffuse;
     float3 specular;
     EvaluatePathTracingBrdfComponents(
-        albedo, metallic, roughness, normal, viewDirection, lightDirection, diffuse, specular);
+        material, normal, viewDirection, lightDirection, diffuse, specular);
     return diffuse + specular;
 }
 
-float PathTracingSpecularProbability(float3 albedo, float metallic, float3 normal, float3 viewDirection)
+float PathTracingSpecularProbability(PathTracingBrdfMaterial material, float3 normal, float3 viewDirection)
 {
-    const float3 f0 = lerp(float3(0.04, 0.04, 0.04), albedo, metallic);
-    const float3 fresnel = PathTracingFresnelSchlick(saturate(dot(normal, viewDirection)), f0);
+    const float3 fresnel = PathTracingFresnelSchlick(saturate(dot(normal, viewDirection)), material.f0);
     const float specularWeight = PathTracingLuminance(fresnel);
-    const float diffuseWeight = (1.0 - metallic) * PathTracingLuminance(albedo);
+    const float diffuseWeight = PathTracingLuminance(material.diffuseColor);
     if (diffuseWeight <= 0.0001)
     {
         return 1.0;
@@ -267,7 +278,7 @@ float PathTracingPowerHeuristic(float sampledPdf, float competingPdf)
     return a * a / (a * a + b * b);
 }
 
-float EvaluatePathTracingBsdfPdf(float3 albedo, float metallic, float roughness,
+float EvaluatePathTracingBsdfPdf(PathTracingBrdfMaterial material,
                                  float3 normal, float3 viewDirection, float3 direction)
 {
     const float normalDotLight = saturate(dot(normal, direction));
@@ -275,15 +286,13 @@ float EvaluatePathTracingBsdfPdf(float3 albedo, float metallic, float roughness,
     {
         return 0.0;
     }
-    const float specularProbability = PathTracingSpecularProbability(albedo, metallic, normal, viewDirection);
+    const float specularProbability = PathTracingSpecularProbability(material, normal, viewDirection);
     const float diffusePdf = normalDotLight / kPathTracingPi;
-    const float specularPdf = PathTracingSpecularPdf(normal, viewDirection, direction, roughness);
+    const float specularPdf = PathTracingSpecularPdf(normal, viewDirection, direction, material.roughness);
     return lerp(diffusePdf, specularPdf, specularProbability);
 }
 
-PathTracingBsdfSample SamplePathTracingBsdf(float3 albedo,
-                                            float metallic,
-                                            float roughness,
+PathTracingBsdfSample SamplePathTracingBsdf(PathTracingBrdfMaterial material,
                                             float3 normal,
                                             float3 viewDirection,
                                             float lobeSample,
@@ -291,11 +300,11 @@ PathTracingBsdfSample SamplePathTracingBsdf(float3 albedo,
 {
     PathTracingBsdfSample result = (PathTracingBsdfSample)0;
     const float specularProbability =
-        PathTracingSpecularProbability(albedo, metallic, normal, viewDirection);
+        PathTracingSpecularProbability(material, normal, viewDirection);
     if (lobeSample < specularProbability)
     {
         result.sampledSpecular = 1u;
-        const float3 halfVector = SamplePathTracingGgxHalfVector(directionSample, roughness, normal);
+        const float3 halfVector = SamplePathTracingGgxHalfVector(directionSample, material.roughness, normal);
         if (dot(viewDirection, halfVector) <= 0.0)
         {
             return result;
@@ -313,14 +322,14 @@ PathTracingBsdfSample SamplePathTracingBsdf(float3 albedo,
         return result;
     }
 
-    result.pdf = EvaluatePathTracingBsdfPdf(albedo, metallic, roughness, normal, viewDirection, result.direction);
+    result.pdf = EvaluatePathTracingBsdfPdf(material, normal, viewDirection, result.direction);
     if (!isfinite(result.pdf) || result.pdf <= 0.0)
     {
         return result;
     }
 
     const float3 brdf = EvaluatePathTracingBrdf(
-        albedo, metallic, roughness, normal, viewDirection, result.direction);
+        material, normal, viewDirection, result.direction);
     result.weight = brdf * normalDotLight / result.pdf;
     result.valid = all(isfinite(result.weight)) ? 1u : 0u;
     return result;

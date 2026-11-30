@@ -15,6 +15,7 @@
 #include <nlohmann/json.hpp>
 #include "Scene/ConvexVolumeBounds.h"
 #include "Scene/PathTracingTangents.h"
+#include <span>
 
 static const unsigned char* GetAccessorData(const tinygltf::Model& model, const tinygltf::Accessor& accessor)
 {
@@ -347,6 +348,108 @@ static std::string ValidateSampledMaterialTexture(const tinygltf::Model& model, 
     return {};
 }
 
+static constexpr const char* kSpecularGlossinessExtension = "KHR_materials_pbrSpecularGlossiness";
+
+static std::string ParseSpecularGlossinessMaterial(const tinygltf::Model& model, const tinygltf::Material& material,
+                                                   GltfMaterial& output)
+{
+    if (!material.extensions.contains(kSpecularGlossinessExtension))
+    {
+        return {};
+    }
+    const auto extensions = nlohmann::json::parse(material.extensions_json_string, nullptr, false);
+    if (!extensions.is_object() || !extensions.contains(kSpecularGlossinessExtension) ||
+        !extensions[kSpecularGlossinessExtension].is_object())
+    {
+        return "Specular-glossiness must be an object.";
+    }
+    const auto& extension = extensions[kSpecularGlossinessExtension];
+    const auto readUnitValue = [](const nlohmann::json& value, float& result)
+    {
+        if (!value.is_number() || !(value.get<double>() >= 0.0 && value.get<double>() <= 1.0))
+        {
+            return false;
+        }
+        result = value.get<float>();
+        return true;
+    };
+    const auto readFactor = [&](const char* field, std::span<float> result)
+    {
+        const auto value = extension.find(field);
+        if (value == extension.end())
+        {
+            return true;
+        }
+        if (!value->is_array() || value->size() != result.size())
+        {
+            return false;
+        }
+        for (size_t i = 0; i < result.size(); ++i)
+        {
+            if (!readUnitValue((*value)[i], result[i]))
+            {
+                return false;
+            }
+        }
+        return true;
+    };
+    const auto readTexture = [&](const char* field, int& index) -> std::string
+    {
+        index = -1;
+        const auto texture = extension.find(field);
+        if (texture == extension.end())
+        {
+            return {};
+        }
+        if (!texture->is_object() || !texture->contains("index") || !(*texture)["index"].is_number_integer())
+        {
+            return "Specular-glossiness texture requires an integer index.";
+        }
+        const double value = (*texture)["index"].get<double>();
+        if (value < 0.0 || value >= static_cast<double>(model.textures.size()))
+        {
+            return "Specular-glossiness texture index is outside the asset.";
+        }
+        if ((texture->contains("texCoord") && (*texture)["texCoord"] != 0) ||
+            (texture->contains("extensions") && !(*texture)["extensions"].empty()))
+        {
+            return "Specular-glossiness requires TEXCOORD_0 without texture-info extensions.";
+        }
+        index = static_cast<int>(value);
+        return ValidateSampledMaterialTexture(model, index);
+    };
+
+    for (float& color : output.baseColorFactor)
+    {
+        color = 1.0f;
+    }
+    float specularFactor[3] = {1.0f, 1.0f, 1.0f};
+    const auto glossiness = extension.find("glossinessFactor");
+    if (!readFactor("diffuseFactor", output.baseColorFactor) || !readFactor("specularFactor", specularFactor) ||
+        (glossiness != extension.end() && !readUnitValue(*glossiness, output.glossinessFactor)))
+    {
+        return "Specular-glossiness factors must have the expected dimensions and values in [0, 1].";
+    }
+    const std::string diffuseError = readTexture("diffuseTexture", output.albedoTexIndex);
+    if (!diffuseError.empty())
+    {
+        return diffuseError;
+    }
+    const std::string specularError = readTexture("specularGlossinessTexture", output.specularGlossinessTexIndex);
+    if (!specularError.empty())
+    {
+        return specularError;
+    }
+    output.specularGlossiness = true;
+    output.specularFactor = {specularFactor[0], specularFactor[1], specularFactor[2]};
+    output.metallicFactor = 0.0f;
+    if (output.metallicRoughnessTexIndex < 0)
+    {
+        output.roughnessFactor = 1.0f - output.glossinessFactor;
+    }
+    return {};
+}
+
 static std::string ValidateAlphaMaskMaterial(const tinygltf::Model& model, const tinygltf::Material& material)
 {
     if (material.alphaMode != "MASK")
@@ -671,7 +774,7 @@ static bool ValidateGltfImport(const tinygltf::Model& model, std::vector<GltfImp
     for (const std::string& extension : model.extensionsUsed)
     {
         if (extension == "KHR_materials_unlit" || extension == "KHR_materials_transmission" || extension == "KHR_materials_ior" ||
-            extension == "KHR_materials_volume")
+            extension == "KHR_materials_volume" || extension == kSpecularGlossinessExtension)
         {
             continue;
         }
@@ -694,6 +797,12 @@ static bool ValidateGltfImport(const tinygltf::Model& model, std::vector<GltfImp
     {
         const tinygltf::Material& material = model.materials[i];
         const std::string location = "materials[" + std::to_string(i) + "]";
+        GltfMaterial specularMaterial;
+        const std::string specularError = ParseSpecularGlossinessMaterial(model, material, specularMaterial);
+        if (!specularError.empty())
+        {
+            error("SpecularGlossinessMaterial", location, specularError.c_str());
+        }
         GltfMaterial thinMaterial;
         const std::string transmissionError = ParseThinTransmissionMaterial(model, material, thinMaterial);
         if (!transmissionError.empty())
@@ -730,7 +839,8 @@ static bool ValidateGltfImport(const tinygltf::Model& model, std::vector<GltfImp
         for (const auto& extension : material.extensions)
         {
             if (extension.first == "KHR_materials_unlit" || extension.first == "KHR_materials_transmission" ||
-                extension.first == "KHR_materials_ior" || extension.first == "KHR_materials_volume")
+                extension.first == "KHR_materials_ior" || extension.first == "KHR_materials_volume" ||
+                extension.first == kSpecularGlossinessExtension)
             {
                 continue;
             }
@@ -1071,6 +1181,7 @@ static void CopyMaterialsAndTextures(const tinygltf::Model& model, GltfMeshData&
             destination.baseColorFactor[factorIndex] = static_cast<float>(pbr.baseColorFactor[factorIndex]);
             DBG_PRINT("baseColorFactor[%d]: %f\n", factorIndex, destination.baseColorFactor[factorIndex]);
         }
+        ParseSpecularGlossinessMaterial(model, material, destination);
         DBG_PRINT("roughnessFactor: %f\n", destination.roughnessFactor);
         DBG_PRINT("metallicFactor: %f\n", destination.metallicFactor);
         DBG_PRINT("occlusionStrength: %f\n", destination.occlusionStrength);

@@ -7,7 +7,7 @@ SamplerState g_sampler : register(s0);
 
 cbuffer ToneMapConstants : register(b3)
 {
-    uint toneMapOperator; // 0: None, 1: Reinhard, 2: ACES
+    uint toneMapOperator; // 0: None, 1: Reinhard, 2: ACES, 3: ACES RRT/ODT
     uint transferFunction; // 0: Linear, 1: ST.2084 PQ, 2: HLG, 3: SDR Rec.709
     float exposure;
     float paperWhiteNits;
@@ -42,6 +42,23 @@ float3 AcesToneMap(float3 color)
     return saturate((color * (a * color + b)) / (color * (c * color + d) + e));
 }
 
+// Stephen Hill's ACES fit from BakingLab (MIT), targeting linear sRGB D65.
+float3 AcesRrtOdtToneMap(float3 linearSrgb)
+{
+    const float3x3 toAces = float3x3(
+        0.59719, 0.35458, 0.04823,
+        0.07600, 0.90834, 0.01566,
+        0.02840, 0.13383, 0.83777);
+    const float3x3 toSrgb = float3x3(
+         1.60475, -0.53108, -0.07367,
+        -0.10208,  1.10813, -0.00605,
+        -0.00327, -0.07276,  1.07602);
+    const float3 x = mul(toAces, linearSrgb);
+    const float3 fitted = (x * x + 0.0245786 * x - 0.000090537) /
+                          (0.983729 * x * x + 0.4329510 * x + 0.238081);
+    return saturate(mul(toSrgb, fitted));
+}
+
 float3 ExpandToneMappedRange(float3 toneMapped, float3 toneMappedWhite, float peakDisplayLinear)
 {
     // Reinhard/ACES curves return 0..1 display-linear values. Remap them so
@@ -70,6 +87,11 @@ float3 ApplyToneMap(float3 hdrColor)
     if (toneMapOperator == 2)
     {
         return ExpandToneMappedRange(AcesToneMap(exposed), AcesToneMap(1.0), peakDisplayLinear);
+    }
+
+    if (toneMapOperator == 3)
+    {
+        return AcesRrtOdtToneMap(exposed);
     }
 
     return exposed;

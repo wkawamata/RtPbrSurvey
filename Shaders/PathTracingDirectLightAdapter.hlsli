@@ -13,7 +13,8 @@ cbuffer PathTracingLights : register(b2)
     LightGpuData ptLights[16];
 };
 
-PathTracingLightSample MakePathTracingSceneLightSample(uint index, float3 worldPosition, float rayTMin, float rayTMax)
+PathTracingLightSample MakePathTracingSceneLightSample(uint index, float3 worldPosition, float rayTMin, float rayTMax,
+                                                        float2 diskSample)
 {
     PathTracingLightSample invalid = MakeInvalidPathTracingLightSample();
     if (index >= min(ptLightCount, 16u) || ptLights[index].enabled == 0u)
@@ -30,6 +31,15 @@ PathTracingLightSample MakePathTracingSceneLightSample(uint index, float3 worldP
     if (distance <= rayTMin)
     {
         return invalid;
+    }
+    if (ptLights[index].type == 0u && ptLights[index].angularRadiusTangent > 0.0)
+    {
+        float3 tangent, bitangent;
+        BuildPathTracingTangentFrame(direct.surfaceToLight, tangent, bitangent);
+        const float angle = 2.0 * kPathTracingPi * diskSample.x;
+        const float radius = sqrt(diskSample.y) * ptLights[index].angularRadiusTangent;
+        direct.surfaceToLight = normalize(direct.surfaceToLight +
+            radius * (cos(angle) * tangent + sin(angle) * bitangent));
     }
     return MakePathTracingDirectionalLightSample(
         direct.surfaceToLight, direct.radiance, distance, 1.0, index);

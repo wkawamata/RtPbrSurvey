@@ -20,6 +20,7 @@ struct GltfAssetDesc
     const char* path;       // nullptr if asset is not available
     float cameraDistance;   // negative = behind camera along -Z
     float meshScale;
+    const CameraState* viewerCamera = nullptr; // In engine coordinates with the asset at its original origin
 };
 
 class SampleScene
