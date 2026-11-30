@@ -93,7 +93,17 @@ void DrawSceneSelectUi(RtPbrSurveyApp& app, bool& evaluationCasesWindowOpen)
         viewerSelectionActive ? app.m_sampleScenes[static_cast<size_t>(app.m_selectedSceneIndex)]->Name() : "Select viewer asset";
     if (ImGui::BeginCombo("Asset", viewerPreview))
     {
-        for (int i = 0; i < app.m_gltfViewerCount; i++)
+        int bistroIndex = -1;
+        for (int i = 0; i < app.m_gltfViewerCount; ++i)
+        {
+            if (std::strcmp(app.m_sampleScenes[static_cast<size_t>(i)]->Name(), "Bistro") == 0)
+            {
+                bistroIndex = i;
+                break;
+            }
+        }
+
+        const auto drawAsset = [&](int i)
         {
             const bool available = app.m_sampleScenes[static_cast<size_t>(i)]->Available();
             const bool selected = app.m_selectedSceneIndex == i;
@@ -107,6 +117,23 @@ void DrawSceneSelectUi(RtPbrSurveyApp& app, bool& evaluationCasesWindowOpen)
             {
                 ImGui::SetItemDefaultFocus();
             }
+        };
+        bool bistroDrawn = false;
+        for (int i = 0; i < app.m_gltfViewerCount; ++i)
+        {
+            if (i != bistroIndex)
+            {
+                drawAsset(i);
+                if (bistroIndex >= 0 && std::strcmp(app.m_sampleScenes[static_cast<size_t>(i)]->Name(), "Sponza") == 0)
+                {
+                    drawAsset(bistroIndex);
+                    bistroDrawn = true;
+                }
+            }
+        }
+        if (bistroIndex >= 0 && !bistroDrawn)
+        {
+            drawAsset(bistroIndex);
         }
         ImGui::EndCombo();
     }

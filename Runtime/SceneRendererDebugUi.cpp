@@ -643,6 +643,10 @@ namespace
                 ImGui::TextWrapped("NRD Failure: %s", context.pathTracingDiagnostics.nrdFailureReason.c_str());
             }
             settingsChanged |= ImGui::Checkbox("Pixel Center Primary", &pathTracingSettings.pixelCenterPrimary);
+            settingsChanged |= ImGui::Checkbox("Reset Sampling Sequence on Camera Motion",
+                                               &pathTracingSettings.resetSamplingSequenceOnCameraMotion);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Native PT only. Restart the random sequence for each camera change.");
             settingsChanged |=
                 ImGui::Checkbox("Denoiser Distance Diagnostics", &pathTracingSettings.denoiserDistanceDiagnostics);
             int samplesPerFrame = static_cast<int>(pathTracingSettings.samplesPerFrame);

@@ -2339,8 +2339,15 @@ void RtPbrSurveyEngine::InvalidatePathTracingHistory(PathTracingResetReason reas
     }
 #endif
     m_pathTracingRuntimeState.accumulatedSampleCount = 0;
-    if (!preserveRr)
+    const bool preserveNativeSampling = reason == PathTracingResetReason::Camera &&
+        !m_pathTracingSettings.resetSamplingSequenceOnCameraMotion &&
+        Engine::EffectivePathTracingBackend(m_pathTracingSettings.reconstructionBackend,
+                                            m_pathTracingSettings.nrdPreview) ==
+            Engine::PathTracingReconstructionBackend::Native;
+    if (!preserveRr && !preserveNativeSampling)
+    {
         m_pathTracingRuntimeState.frameSampleIndex = 0;
+    }
     m_pathTracingRuntimeState.historyValid = false;
     m_pathTracingRuntimeState.lastResetReason = reason;
     // Retained RR inputs/output may still be executing. Pose changes must not

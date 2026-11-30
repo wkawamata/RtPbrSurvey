@@ -616,7 +616,7 @@ void SceneConfigManager::SaveCurrentScene(int sceneIndex,
     WriteUserConfigToDisk();
 }
 
-void SceneConfigManager::SaveAsDefault(int sceneIndex,
+bool SceneConfigManager::SaveAsDefault(int sceneIndex,
                                        RtPbrSurveyApp& app,
                                        RtPbrSurveyEngine& engine,
                                        const Engine::SampleScene& scene)
@@ -643,16 +643,17 @@ void SceneConfigManager::SaveAsDefault(int sceneIndex,
     // Update the entry for this scene
     root["scenes"][name] = SceneConfigToJson(cfg);
 
-    // Write back
-    std::ofstream outFile(m_defaultsPath);
-    if (outFile.is_open())
-    {
-        outFile << root.dump(2);
-        outFile.close();
-    }
+    const std::string tmpPath = m_defaultsPath + ".tmp";
+    std::ofstream outFile(tmpPath);
+    if (!outFile.is_open())
+        return false;
+    outFile << root.dump(2);
+    outFile.close();
+    if (!outFile || !MoveFileExA(tmpPath.c_str(), m_defaultsPath.c_str(), MOVEFILE_REPLACE_EXISTING))
+        return false;
 
-    // Refresh in-memory defaults
     ReadDefaultsFromDisk();
+    return true;
 }
 
 void SceneConfigManager::LoadDefaultsForScene(int sceneIndex,

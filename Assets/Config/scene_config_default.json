@@ -233,6 +233,216 @@
         "paperWhiteNits": 300.0
       }
     },
+    "Bistro": {
+      "backBufferClearColor": [
+        0.0,
+        0.20000000298023224,
+        0.4000000059604645,
+        1.0
+      ],
+      "camera": {
+        "farZ": 10000.0,
+        "fov": 45.0,
+        "mode": "freelook",
+        "nearZ": 0.10000000149011612,
+        "orthographicHeight": 10.0,
+        "position": [
+          -12.63,
+          1.71,
+          -21.66
+        ],
+        "projection": "perspective",
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "speedMultiplier": 1.0,
+        "up": [
+          0.0,
+          1.0,
+          0.0
+        ]
+      },
+      "diffuseEnvironmentVisibility": {
+        "enabled": false,
+        "filterPlaneDistance": 0.004999999888241291,
+        "filterWorldRadius": 0.07999999821186066,
+        "forceMaskedGeometry": false,
+        "normalBias": 0.0010000000474974513,
+        "rayTMin": 9.999999747378752e-05,
+        "sampleCount": 16,
+        "sampleRotationEnabled": true,
+        "spatialFilterEnabled": true,
+        "strength": 1.0,
+        "traceDistance": 10000.0
+      },
+      "displayInstanceCount": 1,
+      "environment": {
+        "backgroundIntensity": 8.0,
+        "colorPanelIntensity": 1.5,
+        "fillIntensity": 0.11999999731779099,
+        "groundColor": [
+          0.5,
+          0.75,
+          1.0
+        ],
+        "horizonSharpness": 0.07999999821186066,
+        "lightColor": [
+          1.0,
+          0.9599999785423279,
+          0.8600000143051147
+        ],
+        "lightDirection": [
+          0.3499999940395355,
+          0.75,
+          0.25
+        ],
+        "lightIntensity": 0.0,
+        "lightSize": 0.11999999731779099,
+        "skyColor": [
+          0.5,
+          0.75,
+          1.0
+        ],
+        "source": 2
+      },
+      "environmentAutoUpdate": true,
+      "hybridReflection": {
+        "contributionEnabled": false,
+        "contributionIntensity": 0.25,
+        "contributionMaxDistance": 20.0,
+        "enabled": true,
+        "hitNormalSource": 0,
+        "hitOverlayEnabled": false,
+        "hitOverlayIntensity": 0.20000000298023224,
+        "hitOverlayMode": 0,
+        "materialGateEnabled": false,
+        "maxRoughness": 0.3499999940395355,
+        "minMetallic": 0.0,
+        "mirrorEnvironmentOcclusionEnabled": false,
+        "rejectedPixelNeighborhoodEnabled": false,
+        "roughEnvironmentIntegrateRgb": false,
+        "roughEnvironmentOcclusionEnabled": false,
+        "roughEnvironmentOcclusionForceMask": false,
+        "roughEnvironmentRadianceWeighted": false,
+        "roughEnvironmentSpatialFilter": false,
+        "surfaceVarianceFilterEnabled": false,
+        "temporalHistoryWeight": 0.0,
+        "temporalNoiseStrength": 0.0
+      },
+      "iblEnabled": true,
+      "isPlaying": false,
+      "lighting": {
+        "diffuseIblEnabled": true,
+        "directLightEnabled": true,
+        "emissiveEnabled": true,
+        "iblDebugExposure": 0.25,
+        "iblDebugMip": 0.0,
+        "iblIntensity": 1.0,
+        "lights": [
+          {
+            "angularDiameterDegrees": 0.800000011920929,
+            "color": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "direction": [
+              -0.04899999871850014,
+              -0.8700000047683716,
+              -0.47999998927116394
+            ],
+            "enabled": true,
+            "id": 1,
+            "innerCone": 20.0,
+            "intensity": 20.0,
+            "name": "Sun",
+            "outerCone": 30.0,
+            "position": [
+              0.0,
+              2.0,
+              0.0
+            ],
+            "range": 10.0,
+            "type": "directional"
+          }
+        ],
+        "primaryShadowLightId": 1,
+        "skyboxEnabled": true,
+        "skyboxPreview": false,
+        "skyboxPreviewExposure": 1.0,
+        "specularIblEnabled": true
+      },
+      "lightingPassDebugGradient": false,
+      "meshScale": 1.0,
+      "pathTracing": {
+        "accumulate": false,
+        "debugOutput": 3,
+        "denoiserDistanceDiagnostics": false,
+        "directLightingEnabled": true,
+        "emissiveEnabled": true,
+        "emissiveSamplingMode": 2,
+        "environmentEnabled": true,
+        "environmentSamplingMode": 0,
+        "maxBounces": 8,
+        "nrdPreview": false,
+        "pixelCenterPrimary": false,
+        "primaryGlassBounceOverride": false,
+        "primaryGlassMaxBounces": 16,
+        "randomSeed": 1,
+        "reconstructionDiagnostics": false,
+        "resetSamplingSequenceOnCameraMotion": false,
+        "rrContinuous": false,
+        "rrQualityMode": 0,
+        "rrRoughVolumeExperiment": false,
+        "rrSmoothVolumeExperiment": false,
+        "rrThinExperiment": false,
+        "rrTransmissionMotionExperiment": false,
+        "russianRouletteEnabled": false,
+        "samplesPerFrame": 1
+      },
+      "rayReconstruction": {
+        "backend": 1,
+        "enabled": false,
+        "experimentalNativeEvaluationEnabled": false
+      },
+      "renderViewMode": 2,
+      "rendererSchemaVersion": 4,
+      "renderingPath": 2,
+      "selectedMaterialIndex": 0,
+      "shadow": {
+        "enabled": true,
+        "jitterStrength": 2.0,
+        "lightAngularRadius": 0.10000000149011612,
+        "normalBias": 0.009999999776482582,
+        "rayTMax": 10000.0,
+        "rayTMin": 0.0010000000474974513,
+        "sampleCount": 8,
+        "softShadowEnabled": true
+      },
+      "specularDebugLines": {
+        "enabled": true,
+        "lineLength": 1.0,
+        "showNormal": true,
+        "showReflection": true,
+        "showViewRay": true
+      },
+      "temporalUpscaler": {
+        "autoExposure": true,
+        "backend": 1,
+        "enabled": false,
+        "qualityMode": 0,
+        "renderScale": 1.0,
+        "sharpness": 0.0
+      },
+      "toneMap": {
+        "exposure": 1.0,
+        "maxDisplayNits": 1000.0,
+        "operatorIndex": 3,
+        "paperWhiteNits": 300.0
+      }
+    },
     "BoomBox": {
       "backBufferClearColor": [
         0.0,

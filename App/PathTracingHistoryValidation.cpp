@@ -747,10 +747,33 @@ void RtPbrSurveyApp::RunPathTracingHistoryValidation()
                 m_sceneRenderer.SetPathTracingAccumulationPaused(false);
                 break;
             case 9:
-                LoadedScene().GetScene().camera.lensShiftX += 0.12f;
-                m_sceneRenderer.SetCamera(LoadedScene().GetScene().camera);
+            {
+                auto& camera = LoadedScene().GetScene().camera;
+                const float originalLensShift = camera.lensShiftX;
+                if (Engine::EffectivePathTracingBackend(settings.reconstructionBackend, settings.nrdPreview) ==
+                    Engine::PathTracingReconstructionBackend::Native)
+                {
+                    settings.resetSamplingSequenceOnCameraMotion = false;
+                    m_sceneRenderer.SetPathTracingSettings(settings);
+                    camera.lensShiftX = originalLensShift + 0.06f;
+                    m_sceneRenderer.SetCamera(camera);
+                    const auto& reset = m_sceneRenderer.GetPathTracingRuntimeState();
+                    if (reset.accumulatedSampleCount != 0 || reset.frameSampleIndex != expectedIndices[8] ||
+                        reset.historyValid)
+                    {
+                        fail("Camera change did not clear accumulation while preserving the sample sequence.");
+                        return;
+                    }
+
+                    // The captured checkpoint compares against a manual reset using the same sequence.
+                    settings.resetSamplingSequenceOnCameraMotion = true;
+                    m_sceneRenderer.SetPathTracingSettings(settings);
+                }
+                camera.lensShiftX = originalLensShift + 0.12f;
+                m_sceneRenderer.SetCamera(camera);
                 m_sceneRenderer.SetPathTracingAccumulationPaused(false);
                 break;
+            }
             case 11:
             {
                 m_lightingParams = m_sceneRenderer.GetLightingParams();
