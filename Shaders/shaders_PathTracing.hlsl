@@ -579,36 +579,39 @@ float4 TraceDenoiserDistance(float3 hitPosition, float3 geometryNormal, float3 d
 
 void MakeDenoiserDistanceInputs(uint2 pixel, uint sampleIndex, float3 hitPosition,
                                float3 normal, float3 geometryNormal, float3 view,
-                               HitMaterialSample material, inout PrimarySurfaceData surface)
+                               HitMaterialSample material, bool writeNrdOnlyGuides, inout PrimarySurfaceData surface)
 {
     float3 tangent, bitangent;
     surface.denoiserPrimaryPosition = float4(hitPosition, 1.0);
     BuildPathTracingTangentFrame(normal, tangent, bitangent);
     const float3 localView = float3(dot(view, tangent), dot(view, bitangent), dot(view, normal));
-    uint diffuseState = HashUint(MakeRandomState(pixel, sampleIndex) ^ 0xa511e9b3u);
     uint specularState = HashUint(MakeRandomState(pixel, sampleIndex) ^ 0x63d83595u);
-    const float diffuseU = NextRandom(diffuseState);
-    const float diffuseV = NextRandom(diffuseState);
     const float specularU = NextRandom(specularState);
     const float specularV = NextRandom(specularState);
-    const float2 diffuseSample = float2(diffuseU, diffuseV);
     const float2 specularSample = float2(specularU, specularV);
-    const float3 localDiffuse = SampleDenoiserCosineDirection(diffuseSample);
     const float3 localHalf = SampleDenoiserGgxVisibleNormal(specularSample, material.roughness, localView);
     const float halfPdf = DenoiserGgxVisibleNormalPdf(localHalf, material.roughness, localView);
     const float3 localSpecular = halfPdf > 0.0 ? reflect(-localView, localHalf) : float3(0.0, 0.0, 0.0);
     const float specularPdf = halfPdf > 0.0 && localSpecular.z > 0.0 ?
         halfPdf / (4.0 * dot(localView, localHalf)) : 0.0;
-    const float3 diffuseDirection = normalize(tangent * localDiffuse.x + bitangent * localDiffuse.y + normal * localDiffuse.z);
     const float3 specularDirection = halfPdf > 0.0 ?
         normalize(tangent * localSpecular.x + bitangent * localSpecular.y + normal * localSpecular.z) : float3(0.0, 0.0, 0.0);
-    const float diffusePdf = localDiffuse.z / kDenoiserSamplingPi;
-    surface.denoiserDiffuseDirection = float4(diffuseDirection, diffusePdf);
-    surface.denoiserSpecularDirection = float4(specularDirection, specularPdf);
-    const bool diffuseActive = material.metallic < 1.0 && any(material.albedo > 0.0);
+    if (writeNrdOnlyGuides)
+    {
+        surface.denoiserSpecularDirection = float4(specularDirection, specularPdf);
+        uint diffuseState = HashUint(MakeRandomState(pixel, sampleIndex) ^ 0xa511e9b3u);
+        const float diffuseU = NextRandom(diffuseState);
+        const float diffuseV = NextRandom(diffuseState);
+        const float2 diffuseSample = float2(diffuseU, diffuseV);
+        const float3 localDiffuse = SampleDenoiserCosineDirection(diffuseSample);
+        const float3 diffuseDirection = normalize(tangent * localDiffuse.x + bitangent * localDiffuse.y + normal * localDiffuse.z);
+        const float diffusePdf = localDiffuse.z / kDenoiserSamplingPi;
+        surface.denoiserDiffuseDirection = float4(diffuseDirection, diffusePdf);
+        const bool diffuseActive = material.metallic < 1.0 && any(material.albedo > 0.0);
+        surface.denoiserDiffuseDistance = TraceDenoiserDistance(hitPosition, geometryNormal, diffuseDirection, diffusePdf, diffuseActive);
+    }
     // Schlick Fresnel can be nonzero at grazing angles even when F0 is zero.
     const bool specularActive = true;
-    surface.denoiserDiffuseDistance = TraceDenoiserDistance(hitPosition, geometryNormal, diffuseDirection, diffusePdf, diffuseActive);
     surface.denoiserSpecularDistance = TraceDenoiserDistance(hitPosition, geometryNormal, specularDirection, specularPdf, specularActive);
 }
 
@@ -857,11 +860,15 @@ float3 TracePath(uint2 pixel,
                 primarySurface.materialF0Metallic.xyz = (reflectance * reflectance).xxx;
             }
             primarySurface.hitT = query.CommittedRayT();
-            if (captureDenoiserDistances && (primarySamplingFlags & 64u) != 0)
+            const bool rrDistanceGuides = (primarySamplingFlags & (1u << 13)) != 0;
+            const bool writeNrdOnlyGuides = (primarySamplingFlags & (1u << 14)) == 0;
+            if (captureDenoiserDistances && (rrDistanceGuides || (primarySamplingFlags & 64u) != 0))
             {
                 primarySurface.denoiserPrimaryPosition = float4(hitPosition, 1.0);
             }
-            if (captureDenoiserDistances && (primarySamplingFlags & 2u) != 0 && !thinScene && (primarySamplingFlags & 40u) == 0)
+            if (captureDenoiserDistances &&
+                (rrDistanceGuides || (writeNrdOnlyGuides && (primarySamplingFlags & 2u) != 0)) &&
+                !thinScene && (primarySamplingFlags & 40u) == 0)
             {
                 if ((hitMaterial.flags & MaterialFlagUnlit) != 0)
                 {
@@ -870,7 +877,7 @@ float3 TracePath(uint2 pixel,
                 else
                 {
                     MakeDenoiserDistanceInputs(pixel, distanceSampleIndex, hitPosition, hitNormal,
-                        geometryNormal, -ray.Direction, hitMaterial, primarySurface);
+                        geometryNormal, -ray.Direction, hitMaterial, writeNrdOnlyGuides, primarySurface);
                 }
             }
         }
@@ -1442,16 +1449,19 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID, uint groupIndex : SV_G
         float4(frameSpecularRadianceSum / float(sampleCount), primarySurface.hitT);
     g_currentFrameRadiance[pixel] = float4(frameRadianceSum / float(sampleCount), 1.0);
     g_materialF0Metallic[pixel] = primarySurface.materialF0Metallic;
-    g_stableRadiance[pixel] = float4(frameStableRadianceSum / float(sampleCount), 0.0);
-    g_backgroundRadiance[pixel] = float4(frameBackgroundRadianceSum / float(sampleCount), 0.0);
     g_secondaryRayData[pixel] = primarySurface.secondaryRayData;
-    g_physicalDiffuse[pixel] = float4(framePhysicalDiffuseSum / float(sampleCount), 0.0);
-    g_physicalSpecular[pixel] = float4(framePhysicalSpecularSum / float(sampleCount), 0.0);
     g_primaryContinuation[pixel] = primarySurface.primaryContinuation;
     g_secondarySurfaceDistance[pixel] = primarySurface.secondarySurfaceDistance;
-    g_denoiserDiffuseDirection[pixel] = primarySurface.denoiserDiffuseDirection;
-    g_denoiserSpecularDirection[pixel] = primarySurface.denoiserSpecularDirection;
-    g_denoiserDiffuseDistance[pixel] = primarySurface.denoiserDiffuseDistance;
+    if ((primarySamplingFlags & (1u << 14)) == 0)
+    {
+        g_stableRadiance[pixel] = float4(frameStableRadianceSum / float(sampleCount), 0.0);
+        g_backgroundRadiance[pixel] = float4(frameBackgroundRadianceSum / float(sampleCount), 0.0);
+        g_physicalDiffuse[pixel] = float4(framePhysicalDiffuseSum / float(sampleCount), 0.0);
+        g_physicalSpecular[pixel] = float4(framePhysicalSpecularSum / float(sampleCount), 0.0);
+        g_denoiserDiffuseDirection[pixel] = primarySurface.denoiserDiffuseDirection;
+        g_denoiserSpecularDirection[pixel] = primarySurface.denoiserSpecularDirection;
+        g_denoiserDiffuseDistance[pixel] = primarySurface.denoiserDiffuseDistance;
+    }
     g_denoiserSpecularDistance[pixel] = primarySurface.denoiserSpecularDistance;
     g_denoiserPrimaryPosition[pixel] = primarySurface.denoiserPrimaryPosition;
 }
