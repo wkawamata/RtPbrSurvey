@@ -334,6 +334,7 @@ public:
         bool emissiveEnabled = true;
         bool russianRouletteEnabled = false;
         bool russianRouletteRtxgi = false;
+        bool russianRouletteLuminanceEarly = false;
         PathTracingDebugOutput debugOutput = PathTracingDebugOutput::Radiance;
     };
 

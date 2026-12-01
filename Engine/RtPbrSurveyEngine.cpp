@@ -843,6 +843,7 @@ void RtPbrSurveyEngine::SetPathTracingSettings(const PathTracingSettings& settin
         m_pathTracingSettings.emissiveEnabled != validated.emissiveEnabled ||
         m_pathTracingSettings.russianRouletteEnabled != validated.russianRouletteEnabled ||
         m_pathTracingSettings.russianRouletteRtxgi != validated.russianRouletteRtxgi ||
+        m_pathTracingSettings.russianRouletteLuminanceEarly != validated.russianRouletteLuminanceEarly ||
         m_pathTracingSettings.debugOutput != validated.debugOutput;
 
     if (m_pathTracingSettings.samplesPerFrame != validated.samplesPerFrame)
@@ -7925,7 +7926,8 @@ void RtPbrSurveyEngine::ExecutePathTracingPass(const RenderPass& pass)
         m_pathTracingSettings.directLightingEnabled && m_lightingParams.directLightEnabled ? 1u : 0u;
     passDesc.shadowEnabled = m_shadowSettings.enabled ? 1u : 0u;
     passDesc.russianRouletteMode = m_pathTracingSettings.russianRouletteEnabled
-        ? (m_pathTracingSettings.russianRouletteRtxgi ? 2u : 1u)
+        ? (m_pathTracingSettings.russianRouletteLuminanceEarly ? 3u :
+           m_pathTracingSettings.russianRouletteRtxgi ? 2u : 1u)
         : 0u;
     passDesc.samplesPerFrame = m_pathTracingSettings.samplesPerFrame;
     passDesc.pixelCenterPrimary = m_pathTracingSettings.pixelCenterPrimary || IsPtRrFrameJitterEnabled();

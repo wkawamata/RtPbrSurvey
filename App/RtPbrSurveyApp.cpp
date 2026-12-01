@@ -3072,6 +3072,7 @@ void RtPbrSurveyApp::LogPathTracingCaptureDiagnostics(const RtPbrSurveyEngine::U
         {"maxBounces", settings.maxBounces},
         {"russianRoulette", settings.russianRouletteEnabled},
         {"russianRouletteRtxgi", settings.russianRouletteRtxgi},
+        {"russianRouletteLuminanceEarly", settings.russianRouletteLuminanceEarly},
         {"renderWidth", context.renderWidth},
         {"renderHeight", context.renderHeight},
         {"gpuTimingAvailable", context.pathTracingDiagnostics.gpuTimingAvailable},

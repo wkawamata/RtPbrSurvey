@@ -1281,7 +1281,7 @@ float3 TracePath(uint2 pixel,
             break;
         }
 
-        if (russianRouletteMode == 2 && bounce > 3)
+        if ((russianRouletteMode == 2 && bounce > 3) || (russianRouletteMode == 3 && bounce >= 2))
         {
             const float continuationProbability = min(0.95, PathTracingLuminance(throughput));
             if (NextRandom(randomState) >= continuationProbability)

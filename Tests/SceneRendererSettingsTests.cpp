@@ -83,7 +83,7 @@ bool TestRoundTrip()
     source.pathTracing.emissiveSamplingMode = 2;
     source.pathTracing.emissiveEnabled = false;
     source.pathTracing.russianRouletteEnabled = true;
-    source.pathTracing.russianRouletteRtxgi = true;
+    source.pathTracing.russianRouletteLuminanceEarly = true;
     source.pathTracing.debugOutput = RtPbrSurveyEngine::PathTracingDebugOutput::WorldNormal;
     source.toneMap.exposure = 1.7f;
     source.specularDebugLines.lineLength = 3.5f;
@@ -161,6 +161,7 @@ bool TestRoundTrip()
                   restored.pathTracing.emissiveEnabled == source.pathTracing.emissiveEnabled &&
                   restored.pathTracing.russianRouletteEnabled == source.pathTracing.russianRouletteEnabled &&
                   restored.pathTracing.russianRouletteRtxgi == source.pathTracing.russianRouletteRtxgi &&
+                  restored.pathTracing.russianRouletteLuminanceEarly &&
                   restored.pathTracing.debugOutput == source.pathTracing.debugOutput,
               "path tracing settings round-trip");
     passed &= Check(restored.toneMap.exposure == source.toneMap.exposure, "tone mapping settings round-trip");
@@ -191,6 +192,12 @@ bool TestMissingFieldsKeepDefaults()
     passed &= Check(settings.pathTracing.debugOutput == RtPbrSurveyEngine::PathTracingDebugOutput::Radiance,
                     "missing path tracing output keeps the radiance default");
     passed &= Check(settings.toneMap.exposure == 1.25f, "missing tone map keeps default");
+    settings.pathTracing.russianRouletteLuminanceEarly = true;
+    const char* previousRoulette = R"({"pathTracing":{"russianRouletteEnabled":true,"russianRouletteRtxgi":true}})";
+    passed &= Check(RtPbrSurvey::DeserializeSceneRendererSettings(previousRoulette, settings) &&
+                    settings.pathTracing.russianRouletteEnabled && settings.pathTracing.russianRouletteRtxgi &&
+                    !settings.pathTracing.russianRouletteLuminanceEarly,
+                    "previous RTXGI preset retains its roulette mode");
     return passed;
 }
 
