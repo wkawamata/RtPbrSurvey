@@ -125,6 +125,7 @@ nlohmann::json SceneRendererSettingsToJson(const SceneRendererSettings& settings
     pathTracing["emissiveSamplingMode"] = settings.pathTracing.emissiveSamplingMode;
     pathTracing["emissiveEnabled"] = settings.pathTracing.emissiveEnabled;
     pathTracing["russianRouletteEnabled"] = settings.pathTracing.russianRouletteEnabled;
+    pathTracing["russianRouletteRtxgi"] = settings.pathTracing.russianRouletteRtxgi;
     pathTracing["debugOutput"] = static_cast<int>(settings.pathTracing.debugOutput);
 
     json toneMap;
@@ -426,6 +427,8 @@ bool SceneRendererSettingsFromJson(const nlohmann::json& value,
                 pathTracing.value("emissiveSamplingMode", parsed.pathTracing.emissiveSamplingMode), 2u);
             parsed.pathTracing.russianRouletteEnabled =
                 pathTracing.value("russianRouletteEnabled", parsed.pathTracing.russianRouletteEnabled);
+            parsed.pathTracing.russianRouletteRtxgi =
+                pathTracing.value("russianRouletteRtxgi", parsed.pathTracing.russianRouletteRtxgi);
             const int debugOutput = pathTracing.value("debugOutput", static_cast<int>(parsed.pathTracing.debugOutput));
             if (debugOutput >= static_cast<int>(RtPbrSurveyEngine::PathTracingDebugOutput::Albedo) &&
                 debugOutput <= static_cast<int>(RtPbrSurveyEngine::PathTracingDebugOutput::ThinShadowStatus))

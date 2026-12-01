@@ -32,7 +32,7 @@ struct PathTracingShaderConstants
     float environmentIntensity;
     std::array<float, 3> lightColor;
     float diffuseIntensity;
-    UINT russianRouletteEnabled;
+    UINT russianRouletteMode;
     UINT skyboxEnabled;
     UINT environmentSamplingMode;
     std::array<float, 4> backgroundColor;
@@ -120,7 +120,7 @@ void RecordPathTracingPass(ID3D12GraphicsCommandList* commandList, const PathTra
         desc.environmentIntensity,
         desc.lightColor,
         desc.diffuseIntensity,
-        desc.russianRouletteEnabled,
+        desc.russianRouletteMode,
         desc.skyboxEnabled,
         desc.environmentSamplingMode,
         desc.backgroundColor,

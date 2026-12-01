@@ -333,6 +333,7 @@ public:
         UINT emissiveSamplingMode = 0;
         bool emissiveEnabled = true;
         bool russianRouletteEnabled = false;
+        bool russianRouletteRtxgi = false;
         PathTracingDebugOutput debugOutput = PathTracingDebugOutput::Radiance;
     };
 

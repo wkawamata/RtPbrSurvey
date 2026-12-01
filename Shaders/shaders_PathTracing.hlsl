@@ -75,7 +75,7 @@ cbuffer PathTracingConstants : register(b1)
     float environmentIntensity;
     float3 lightColor;
     float diffuseIntensity;
-    uint russianRouletteEnabled;
+    uint russianRouletteMode;
     uint skyboxEnabled;
     uint environmentSamplingMode;
     float4 backgroundColor;
@@ -1281,6 +1281,16 @@ float3 TracePath(uint2 pixel,
             break;
         }
 
+        if (russianRouletteMode == 2 && bounce > 3)
+        {
+            const float continuationProbability = min(0.95, PathTracingLuminance(throughput));
+            if (NextRandom(randomState) >= continuationProbability)
+            {
+                break;
+            }
+            throughput /= continuationProbability;
+        }
+
         const float lobeSample = NextRandom(randomState);
         const float2 directionSample = float2(NextRandom(randomState), NextRandom(randomState));
         const PathTracingBsdfSample bsdfSample = SamplePathTracingBsdf(
@@ -1309,7 +1319,7 @@ float3 TracePath(uint2 pixel,
         previousBsdfPdf = bsdfSample.pdf;
         previousEnvironmentPdf = environmentEnabled != 0 && environmentMisEnabled && environmentSamplingMode == 7 ?
             EnvironmentImportancePdf(bsdfSample.direction) : 1.0 / (4.0 * kPathTracingPi);
-        if (russianRouletteEnabled != 0 && bounce >= 2)
+        if (russianRouletteMode == 1 && bounce >= 2)
         {
             const float continuationProbability =
                 clamp(max(throughput.x, max(throughput.y, throughput.z)), 0.05, 0.95);
