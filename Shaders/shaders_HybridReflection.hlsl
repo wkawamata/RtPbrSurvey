@@ -14,14 +14,7 @@ ByteAddressBuffer g_sceneVertices : register(t4);
 ByteAddressBuffer g_sceneIndices : register(t5);
 ByteAddressBuffer g_instanceData : register(t6);
 StructuredBuffer<Material> g_materialData : register(t7);
-struct MeshRange
-{
-    uint firstVertex;
-    uint vertexCount;
-    uint firstIndex;
-    uint indexCount;
-};
-StructuredBuffer<MeshRange> g_meshRanges : register(t8);
+ByteAddressBuffer g_meshRanges : register(t8);
 TextureCube<float4> g_roughIblEnvironment : register(t9);
 Texture2D<float4> g_albedo : register(t10);
 Texture2D g_texture[] : register(t0, space8);
@@ -65,7 +58,7 @@ bool IsEnvironmentDirectionVisible(float3 origin, float3 direction)
     ray.TMin = rayTMin;
     ray.TMax = rayTMax;
     RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
-    query.TraceRayInline(g_tlas, 0, 0xff, ray);
+    query.TraceRayInline(g_tlas, RAY_FLAG_FORCE_OPAQUE, 0xff, ray);
     while (query.Proceed()) {}
     return query.CommittedStatus() == COMMITTED_NOTHING;
 }
@@ -192,7 +185,7 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
     ray.TMax = rayTMax;
 
     RayQuery<RAY_FLAG_CULL_BACK_FACING_TRIANGLES> query;
-    query.TraceRayInline(g_tlas, 0, 0xff, ray);
+    query.TraceRayInline(g_tlas, RAY_FLAG_FORCE_OPAQUE, 0xff, ray);
     query.Proceed();
 
     if (query.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
@@ -200,12 +193,13 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
         uint index0;
         uint index1;
         uint index2;
-        const uint primitiveIndex = query.CommittedPrimitiveIndex();
-        const float2 barycentric = query.CommittedTriangleBarycentrics();
         const uint instanceId = query.CommittedInstanceID();
+        const uint primitiveIndex =
+            ResolveMeshPrimitiveIndex(instanceId, query.CommittedGeometryIndex(), query.CommittedPrimitiveIndex());
+        const float2 barycentric = query.CommittedTriangleBarycentrics();
         LoadPrimitiveVertexIndices(primitiveIndex, instanceId, index0, index1, index2);
 
-        float3 hitNormal = LoadCommittedHitNormal(query.CommittedPrimitiveIndex(),
+        float3 hitNormal = LoadCommittedHitNormal(primitiveIndex,
                                                   barycentric,
                                                   query.CommittedObjectToWorld3x4(),
                                                   instanceId);

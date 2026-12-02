@@ -4033,17 +4033,21 @@ void RtPbrSurveyEngine::CreateSceneGeometryBuffers(std::vector<ComPtr<ID3D12Reso
         m_sceneMeshRanges.push_back(
             {0, static_cast<UINT>(mesh.vertices.size()), 0, static_cast<UINT>(mesh.indices.size())});
     }
-    m_accelerationStructureGeometries.clear();
-    m_accelerationStructureGeometries.reserve(m_sceneMeshRanges.size());
+    m_accelerationStructureMeshes.clear();
+    m_accelerationStructureMeshes.reserve(m_sceneMeshRanges.size());
+    const auto& materials = m_scene.mesh->materials;
+    const bool classifyShadows = m_pathTracingClassifiedShadows &&
+        std::any_of(materials.begin(), materials.end(),
+            [](const Engine::SceneMaterial& material) { return material.alphaMask; });
     for (const Engine::SceneMesh::Range& range : m_sceneMeshRanges)
     {
-        if (range.firstVertex + range.vertexCount > mesh.vertices.size() ||
-            range.firstIndex + range.indexCount > mesh.indices.size())
+        if (static_cast<size_t>(range.firstVertex) + range.vertexCount > mesh.vertices.size() ||
+            static_cast<size_t>(range.firstIndex) + range.indexCount > mesh.indices.size())
         {
             throw std::out_of_range("Scene mesh range exceeds packed geometry buffers.");
         }
-        m_accelerationStructureGeometries.push_back(
-            {range.firstVertex, range.vertexCount, range.firstIndex, range.indexCount});
+        m_accelerationStructureMeshes.push_back(Engine::BuildAccelerationStructureMesh(
+            *m_scene.mesh, {range.firstVertex, range.vertexCount, range.firstIndex, range.indexCount}, classifyShadows));
     }
     const UINT vertexBufferSize = static_cast<UINT>(sizeof(Engine::SceneVertex) * mesh.vertices.size());
 
@@ -4086,12 +4090,45 @@ void RtPbrSurveyEngine::CreateSceneGeometryBuffers(std::vector<ComPtr<ID3D12Reso
         m_indexBufferView.SizeInBytes = indexBufferSize;
     }
 
-    const UINT meshRangeBufferSize =
-        static_cast<UINT>(sizeof(Engine::SceneMesh::Range) * m_sceneMeshRanges.size());
-    MyDx12Util::CreateUploadBuffer(m_graphicsDevice.Device(), meshRangeBufferSize, m_meshRangeBuffer);
+    // SceneRayQuery.hlsli reads five DWORDs per mesh, followed by the primitive bases for its extra geometries.
+    struct RayQueryMeshRange
+    {
+        Engine::SceneMesh::Range range;
+        UINT primitiveBasesByteOffset;
+    };
+    static_assert(sizeof(RayQueryMeshRange) == 5 * sizeof(UINT));
+    const size_t meshHeaderBytes = sizeof(RayQueryMeshRange) * m_sceneMeshRanges.size();
+    std::vector<RayQueryMeshRange> meshHeaders;
+    meshHeaders.reserve(m_sceneMeshRanges.size());
+    std::vector<UINT> primitiveBases;
+    for (size_t meshIndex = 0; meshIndex < m_sceneMeshRanges.size(); ++meshIndex)
+    {
+        const auto& geometries = m_accelerationStructureMeshes[meshIndex].geometries;
+        const size_t offset = meshHeaderBytes + primitiveBases.size() * sizeof(UINT);
+        if (offset > (std::numeric_limits<UINT>::max)())
+        {
+            throw std::overflow_error("Ray query mesh ranges exceed upload buffer capacity.");
+        }
+        meshHeaders.push_back({m_sceneMeshRanges[meshIndex], static_cast<UINT>(offset)});
+        for (size_t geometryIndex = 1; geometryIndex < geometries.size(); ++geometryIndex)
+        {
+            primitiveBases.push_back(geometries[geometryIndex].primitiveBase);
+        }
+    }
+    const size_t meshRangeBufferSize = meshHeaderBytes + primitiveBases.size() * sizeof(UINT);
+    if (meshRangeBufferSize > (std::numeric_limits<UINT>::max)())
+    {
+        throw std::overflow_error("Ray query mesh ranges exceed upload buffer capacity.");
+    }
+    MyDx12Util::CreateUploadBuffer(
+        m_graphicsDevice.Device(), static_cast<UINT>(meshRangeBufferSize), m_meshRangeBuffer);
     UINT8* meshRangeData = nullptr;
     ThrowIfFailed(m_meshRangeBuffer->Map(0, &readRange, reinterpret_cast<void**>(&meshRangeData)));
-    memcpy(meshRangeData, m_sceneMeshRanges.data(), meshRangeBufferSize);
+    memcpy(meshRangeData, meshHeaders.data(), meshHeaderBytes);
+    if (!primitiveBases.empty())
+    {
+        memcpy(meshRangeData + meshHeaderBytes, primitiveBases.data(), primitiveBases.size() * sizeof(UINT));
+    }
     m_meshRangeBuffer->Unmap(0, nullptr);
 
     m_pathTracingVertexBuffer.Reset();
@@ -4540,8 +4577,9 @@ void RtPbrSurveyEngine::BuildAccelerationStructures()
         m_vertexBuffer.Get(),
         m_indexBuffer.Get(),
         m_vertexCountPerInstance,
-        m_accelerationStructureGeometries,
+        m_accelerationStructureMeshes,
         m_scene.instances.data(),
+        m_materialData,
         instanceCount,
         m_frameResources[m_currentFrameIndex].tlasInstanceBuffer.Get(),
         m_descriptorHeapAllocator);
@@ -4572,8 +4610,9 @@ void RtPbrSurveyEngine::RebuildAccelerationStructures()
     const bool recorded = m_accelerationStructures.RebuildTlas(
         m_graphicsDevice.Device(),
         m_commandList.Get(),
-        m_accelerationStructureGeometries,
+        m_accelerationStructureMeshes,
         m_scene.instances.data(),
+        m_materialData,
         instanceCount,
         m_frameResources[m_currentFrameIndex].tlasInstanceBuffer.Get());
     if (recorded && m_renderingPath == RenderingPath::PathTracing &&
@@ -4611,7 +4650,7 @@ void RtPbrSurveyEngine::ReleaseSceneResources()
     m_vertexBufferView = {};
     m_indexBufferView = {};
     m_sceneMeshRanges.clear();
-    m_accelerationStructureGeometries.clear();
+    m_accelerationStructureMeshes.clear();
     m_sceneGeometryDraws.clear();
 
     m_vertexCountPerInstance = 0;
@@ -7935,6 +7974,7 @@ void RtPbrSurveyEngine::ExecutePathTracingPass(const RenderPass& pass)
     passDesc.rrTransmissionPrimaryGuide =
         (m_sceneHasThinTransmission || m_sceneHasVolumeTransmission) && CanRunPtRrNative();
     passDesc.alphaMaskActive = m_sceneHasAlphaMask;
+    passDesc.classifiedBinaryShadows = m_pathTracingClassifiedShadows;
     passDesc.volumeTransmissionActive = m_sceneHasVolumeTransmission;
     passDesc.doubleSidedActive = m_sceneHasDoubleSided;
     passDesc.writeNrdOnlyGuides = std::any_of(pass.writes.begin(), pass.writes.end(),

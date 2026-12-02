@@ -31,14 +31,7 @@ ByteAddressBuffer g_sceneVertices : register(t1);
 ByteAddressBuffer g_sceneIndices : register(t2);
 ByteAddressBuffer g_instanceData : register(t3);
 StructuredBuffer<Material> g_materialData : register(t4);
-struct MeshRange
-{
-    uint firstVertex;
-    uint vertexCount;
-    uint firstIndex;
-    uint indexCount;
-};
-StructuredBuffer<MeshRange> g_meshRanges : register(t5);
+ByteAddressBuffer g_meshRanges : register(t5);
 TextureCube<float4> g_environmentMap : register(t6);
 Texture2D g_texture[] : register(t0, space8);
 SamplerState g_sampler : register(s0);
@@ -313,6 +306,8 @@ float3 SamplePrimaryMiss(float3 direction)
     return g_environmentMap.SampleLevel(g_sampler, direction, 0).rgb;
 }
 
+static const uint kClassifiedShadowFlag = 1u << 15;
+
 bool RequiresMaterialCandidates()
 {
     return (primarySamplingFlags & 60u) != 0;
@@ -333,10 +328,13 @@ bool AcceptMaterialCandidate(uint instanceId, uint primitiveIndex, float2 baryce
     LoadPrimitiveVertexIndices(primitiveIndex, instanceId, i0, i1, i2);
     const uint materialId = LoadCommittedHitMaterialId(i0, i1, i2, barycentric, instanceId);
     const Material material = g_materialData[materialId];
-    const float2 uv = LoadCommittedHitUv(i0, i1, i2, barycentric) * material.uvScale + material.uvOffset;
-    if (!PassMaterialAlphaMask(material, uv))
+    if ((material.flags & MaterialFlagAlphaMask) != 0)
     {
-        return false;
+        const float2 uv = LoadCommittedHitUv(i0, i1, i2, barycentric) * material.uvScale + material.uvOffset;
+        if (!PassMaterialAlphaMask(material, uv))
+        {
+            return false;
+        }
     }
     if (frontFace || !cullBackFaces || (material.flags & MaterialFlagDoubleSided) != 0)
     {
@@ -373,14 +371,18 @@ float TraceShadow(float3 worldPosition, float3 normal, PathTracingLightSample li
     }
 
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
-    const bool materialCandidates = RequiresMaterialCandidates();
+    // Two-sided binary shadows only filter alpha coverage.
+    const bool classifiedBinaryShadow = (primarySamplingFlags & kClassifiedShadowFlag) != 0 && rayFlags == 0;
+    const bool materialCandidates = RequiresMaterialCandidates() && !classifiedBinaryShadow;
     const uint flags = materialCandidates ?
         (rayFlags & ~RAY_FLAG_CULL_BACK_FACING_TRIANGLES) | RAY_FLAG_FORCE_NON_OPAQUE : rayFlags;
     query.TraceRayInline(g_tlas, flags, 0xff, shadowRay);
     while (query.Proceed())
     {
         if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
-            AcceptMaterialCandidate(query.CandidateInstanceID(), query.CandidatePrimitiveIndex(),
+            AcceptMaterialCandidate(query.CandidateInstanceID(),
+                ResolveMeshPrimitiveIndex(query.CandidateInstanceID(), query.CandidateGeometryIndex(),
+                    query.CandidatePrimitiveIndex()),
                 query.CandidateTriangleBarycentrics(), query.CandidateTriangleFrontFace(),
                 (rayFlags & RAY_FLAG_CULL_BACK_FACING_TRIANGLES) != 0, false))
         {
@@ -419,29 +421,37 @@ ThinShadowResult TraceThinDirectShadow(float3 worldPosition, float3 normal, Path
     ResolvePathTracingShadowRay(lightSample, ray.Origin, ray.Direction, ray.TMax);
     if (ray.TMax <= ray.TMin)
         return result;
+    // Opacity classification only filters alpha coverage. The closest committed
+    // triangle still supplies the material and distance for the next interface.
+    const bool forceMaterialCandidates = (primarySamplingFlags & 8u) != 0 &&
+        (primarySamplingFlags & kClassifiedShadowFlag) == 0;
+    const uint flags = forceMaterialCandidates ? RAY_FLAG_FORCE_NON_OPAQUE : RAY_FLAG_NONE;
+
     // Sixteen transparent interfaces plus one final query to distinguish a miss
     // from an over-budget seventeenth interface. Candidates are not traversal ordered.
     [loop] for (uint step = 0; step <= 16u; ++step)
     {
         RayQuery<RAY_FLAG_NONE> query;
-        // Without alpha cutouts, the acceleration structure can resolve the closest
-        // triangle directly. The committed material still controls light transmission.
-        const uint flags = (primarySamplingFlags & 8u) != 0 ? RAY_FLAG_FORCE_NON_OPAQUE : RAY_FLAG_NONE;
         query.TraceRayInline(g_tlas, flags, 0xff, ray);
         ++result.queries;
         while (query.Proceed())
         {
             if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
-                AcceptMaterialCandidate(query.CandidateInstanceID(), query.CandidatePrimitiveIndex(),
+                AcceptMaterialCandidate(query.CandidateInstanceID(),
+                    ResolveMeshPrimitiveIndex(query.CandidateInstanceID(), query.CandidateGeometryIndex(),
+                        query.CandidatePrimitiveIndex()),
                     query.CandidateTriangleBarycentrics(), query.CandidateTriangleFrontFace(), false, true))
                 query.CommitNonOpaqueTriangleHit();
         }
         if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
             return result;
         uint i0, i1, i2;
-        LoadPrimitiveVertexIndices(query.CommittedPrimitiveIndex(), query.CommittedInstanceID(), i0, i1, i2);
+        const uint instanceId = query.CommittedInstanceID();
+        const uint primitiveIndex =
+            ResolveMeshPrimitiveIndex(instanceId, query.CommittedGeometryIndex(), query.CommittedPrimitiveIndex());
+        LoadPrimitiveVertexIndices(primitiveIndex, instanceId, i0, i1, i2);
         const HitMaterialSample material = LoadCommittedHitMaterialSample(i0, i1, i2,
-            query.CommittedTriangleBarycentrics(), query.CommittedInstanceID());
+            query.CommittedTriangleBarycentrics(), instanceId);
         if ((material.flags & MaterialFlagVolumeTransmission) != 0 ||
             ((material.flags & MaterialFlagThinTransmission) != 0 &&
              material.roughness > 0.0 && material.transmissionIor != 1.0))
@@ -526,7 +536,9 @@ float TraceEmitterVisibility(float3 origin, float3 direction, float distance, Em
     while (query.Proceed())
     {
         if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
-            AcceptMaterialCandidate(query.CandidateInstanceID(), query.CandidatePrimitiveIndex(),
+            AcceptMaterialCandidate(query.CandidateInstanceID(),
+                ResolveMeshPrimitiveIndex(query.CandidateInstanceID(), query.CandidateGeometryIndex(),
+                    query.CandidatePrimitiveIndex()),
                 query.CandidateTriangleBarycentrics(), query.CandidateTriangleFrontFace(), true, false))
         {
             query.CommitNonOpaqueTriangleHit();
@@ -537,7 +549,8 @@ float TraceEmitterVisibility(float3 origin, float3 direction, float distance, Em
         return 1.0;
     }
     return query.CommittedInstanceID() == emitter.instanceId &&
-        query.CommittedPrimitiveIndex() == emitter.primitiveIndex ? 1.0 : 0.0;
+        ResolveMeshPrimitiveIndex(emitter.instanceId, query.CommittedGeometryIndex(),
+            query.CommittedPrimitiveIndex()) == emitter.primitiveIndex ? 1.0 : 0.0;
 }
 
 float4 TraceDenoiserDistance(float3 hitPosition, float3 geometryNormal, float3 direction,
@@ -562,7 +575,9 @@ float4 TraceDenoiserDistance(float3 hitPosition, float3 geometryNormal, float3 d
     while (distanceQuery.Proceed())
     {
         if (distanceQuery.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
-            AcceptMaterialCandidate(distanceQuery.CandidateInstanceID(), distanceQuery.CandidatePrimitiveIndex(),
+            AcceptMaterialCandidate(distanceQuery.CandidateInstanceID(),
+                ResolveMeshPrimitiveIndex(distanceQuery.CandidateInstanceID(),
+                    distanceQuery.CandidateGeometryIndex(), distanceQuery.CandidatePrimitiveIndex()),
                 distanceQuery.CandidateTriangleBarycentrics(), distanceQuery.CandidateTriangleFrontFace(), true, false))
         {
             distanceQuery.CommitNonOpaqueTriangleHit();
@@ -686,20 +701,23 @@ float3 TracePath(uint2 pixel,
         {
             if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
             {
+                const uint candidateInstance = query.CandidateInstanceID();
+                const uint candidatePrimitive = ResolveMeshPrimitiveIndex(
+                    candidateInstance, query.CandidateGeometryIndex(), query.CandidatePrimitiveIndex());
                 bool volumeSelfHit = false;
-                if (volumeInstance != 0xffffffffu && query.CandidateInstanceID() == volumeInstance)
+                if (volumeInstance != 0xffffffffu && candidateInstance == volumeInstance)
                 {
-                    volumeSelfHit = query.CandidatePrimitiveIndex() == volumePreviousPrimitive;
+                    volumeSelfHit = candidatePrimitive == volumePreviousPrimitive;
                     if (!volumeSelfHit)
                     {
                         uint candidate0, candidate1, candidate2;
-                        LoadPrimitiveVertexIndices(query.CandidatePrimitiveIndex(), volumeInstance, candidate0, candidate1, candidate2);
+                        LoadPrimitiveVertexIndices(candidatePrimitive, volumeInstance, candidate0, candidate1, candidate2);
                         const float3 candidateNormal = LoadCommittedHitGeometricNormal(candidate0, candidate1, candidate2,
                             query.CandidateObjectToWorld3x4());
                         volumeSelfHit = dot(candidateNormal, ray.Direction) <= 0.0;
                     }
                 }
-                if (!volumeSelfHit && AcceptMaterialCandidate(query.CandidateInstanceID(), query.CandidatePrimitiveIndex(),
+                if (!volumeSelfHit && AcceptMaterialCandidate(candidateInstance, candidatePrimitive,
                     query.CandidateTriangleBarycentrics(), query.CandidateTriangleFrontFace(), true, true))
                 {
                     query.CommitNonOpaqueTriangleHit();
@@ -758,9 +776,10 @@ float3 TracePath(uint2 pixel,
         uint index0;
         uint index1;
         uint index2;
-        const uint primitiveIndex = query.CommittedPrimitiveIndex();
-        const float2 barycentric = query.CommittedTriangleBarycentrics();
         const uint instanceId = query.CommittedInstanceID();
+        const uint primitiveIndex =
+            ResolveMeshPrimitiveIndex(instanceId, query.CommittedGeometryIndex(), query.CommittedPrimitiveIndex());
+        const float2 barycentric = query.CommittedTriangleBarycentrics();
         LoadPrimitiveVertexIndices(primitiveIndex, instanceId, index0, index1, index2);
 
         const float3x4 objectToWorld = query.CommittedObjectToWorld3x4();
@@ -1194,7 +1213,8 @@ float3 TracePath(uint2 pixel,
                     const PathTracingDirectLightCandidate candidate = MakePathTracingDirectLightCandidate(
                         lightSample, brdfMaterial,
                         hitNormal, geometryNormal, -ray.Direction);
-                    if (candidate.valid != 0)
+                    // Alpha cutouts and black emitter texels have no direct contribution.
+                    if (candidate.valid != 0 && any(emission != 0.0))
                     {
                         const float visibility = TraceEmitterVisibility(origin, lightSample.direction, distance, emitter);
                         const float bsdfPdf = EvaluatePathTracingBsdfPdf(brdfMaterial, hitNormal, -ray.Direction, lightSample.direction);

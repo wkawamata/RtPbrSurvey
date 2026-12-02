@@ -66,6 +66,7 @@ struct PathTracingPassDesc
     bool rrTransmissionPrimaryGuide = false;
     UINT primaryGlassMaxBounces = 0;
     bool alphaMaskActive = false;
+    bool classifiedBinaryShadows = false;
     bool volumeTransmissionActive = false;
     bool doubleSidedActive = false;
     UINT sampleStartIndex = 0;

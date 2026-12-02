@@ -17,6 +17,12 @@ Flags are parsed in `RtPbrSurveyApp::ParseCommandLineArgs()`. All flags are opti
 | `-EnableDlssRayReconstruction` | None | Enable the experimental DLSS Ray Reconstruction render-graph path for automation. Native RR evaluate still requires the separate native flag. |
 | `-EnableExperimentalNativeRayReconstruction` | None | Opt into the guarded native DLSS Ray Reconstruction evaluate call. Implies `-EnableDlssRayReconstruction`; specify both flags in validation commands for clarity. |
 
+## Path Tracing Experiments
+
+| Flag | Argument | Description |
+|------|----------|-------------|
+| `-PathTracingClassifiedShadows` | None | Split contiguous triangles into opaque and alpha-masked BLAS geometries for two-sided binary and thin-transmission PT shadow rays. Intended for A/B comparisons. |
+
 ## Hybrid Reflection Validation
 
 The reflection capture flags are documented separately in [hybrid-reflection-validation.md](hybrid-reflection-validation.md).

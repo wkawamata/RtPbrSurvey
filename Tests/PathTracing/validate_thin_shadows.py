@@ -60,6 +60,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--exe',type=Path,required=True)
     parser.add_argument('--output',type=Path,required=True)
+    parser.add_argument('--classified-shadows',action='store_true')
     args=parser.parse_args()
     exe,output=args.exe.resolve(strict=True),args.output.resolve()
     if output.exists() and any(output.iterdir()):
@@ -116,6 +117,8 @@ def main():
         command=[str(exe),'-SceneFile',str(folder/'scene.json'),'-PathTracingReconstruction','native',
             '-WindowSize','129','129','-DebugPreviewResource','PathTracing.SceneColor','-CaptureAfterFrames','4',
             '-CapturePath',str(folder/'color.ptbuf'),'-LogToFile',str(folder/'runtime.log'),'-ExitAfterCapture']
+        if args.classified_shadows:
+            command.append('-PathTracingClassifiedShadows')
         print('Capturing '+name,flush=True)
         startup=subprocess.STARTUPINFO();startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW;startup.wShowWindow=subprocess.SW_HIDE
         child=subprocess.Popen(command,cwd=ROOT,startupinfo=startup)
@@ -164,6 +167,10 @@ def main():
         compare('rough-conservative',capture('rough-conservative',pane,ior=1.5,roughness=.1),np.zeros(3))
         compare('rough-status',capture('rough-status',pane,ior=1.5,roughness=.1,debug=True),np.array([2,0,1]))
         compare('alpha-cutout',capture('alpha-cutout',pane,asset='alpha'),baseline)
+        cutout_and_glass = [node('glass-sheet',-2),node('cutout',-1.5)]
+        compare('alpha-cutout-before-glass',
+                capture('alpha-cutout-before-glass',cutout_and_glass,tint=tint,ior=1.5,asset='alpha'),
+                baseline*tint*ft)
         tex=np.array([128,64,255])/255
         linear=np.where(tex<=.04045,tex/12.92,((tex+.055)/1.055)**2.4)
         compare('textures',capture('textures',pane,asset='optics'),baseline*linear*(128/255)*ft)
