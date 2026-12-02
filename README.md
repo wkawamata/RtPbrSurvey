@@ -4,7 +4,7 @@ RtPbrSurvey is a real-time rendering benchmark and survey tool for studying the
 transition from rasterizer-centered pipelines to path tracing-centered
 pipelines.
 
-Its goal is to compare raster, ray tracing, hybrid, and eventually path tracing
+Its goal is to compare raster, ray tracing, hybrid, and path tracing
 approaches from practical viewpoints such as image quality, frame time, latency,
 memory usage, scene authoring cost, debugability, and hardware requirements. It
 also aims to measure how much modern AI-enhanced rendering techniques improve
@@ -12,7 +12,8 @@ quality, stability, or performance for a given rendering budget.
 
 The current DirectX 12 implementation explores, compares, and debugs techniques
 including deferred/forward PBR, DXR RayQuery shadows, hybrid ray-traced
-reflections, image-based lighting, and procedural environment maps.
+reflections, a native path tracer, image-based lighting, and procedural
+environment maps.
 
 This repository is still an early foundation for that larger goal. The current
 tool is a set of renderer experiments, debug views, scenes, and measurement
@@ -33,7 +34,10 @@ incomplete.
 - DXR RayQuery soft shadows (1-16 samples, configurable bias/radius/jitter)
 - DXR RayQuery hybrid reflections (material gating, hit overlays, debug modes)
 - Tone mapping (None/Reinhard/ACES) and HDR10 output with ST.2084 PQ
-- Optional NVIDIA DLSS Super Resolution through Streamline 2.12.0
+- Native path tracing (DXR) for glTF scenes, including thin and volume transmission (KHR_materials_transmission), alpha MASK cutout, double-sided materials, and specular-glossiness
+- Optional NVIDIA DLSS Super Resolution and DLSS Ray Reconstruction (for the path tracing backend) through Streamline 2.12.0
+- NRD (RELAX) denoising/reconstruction for ray-traced passes, with fallback to the native path-traced output for scenes reconstruction does not support
+- RTXGI comparison in progress: Bistro lighting, materials, camera, and exposure are aligned with the NVIDIA RTXGI v2.9.0 path tracer, so Native PT and PT + DLSS RR output can be compared from identical viewpoints
 - 22 debug visualization modes (GBuffer, light pass, IBL, ray tracing, reflection debug)
 - Pixel Pick inspector (Ctrl+Click) with specular debug line visualization
 - WorkMeter CPU/GPU per-pass profiling
@@ -45,6 +49,7 @@ incomplete.
 - **glTF Viewer**: DamagedHelmet, Avocado, BoomBox, Lantern, Sponza, Bistro (FlightHelmet, Suzanne, BoxTextured, CesiumMan are stubs pending asset availability)
 - **glTF Grid Benchmark**: Supported models (DamagedHelmet, Avocado, BoomBox, Lantern, Sponza, Bistro) rendered in instanced grids (up to 1000 instances)
 - **Demo Scenes**: Metallic Roughness Sphere, Shadow Test Ground Cubes, Animated Shadow Grid, Contact Shadow Test, Occluder Wall Test, Cornell Box + Mirror Ball
+- **Path Tracing Validation**: 39 saved scenes under `Assets/Scene/PathTracingValidation/` covering thin/volume transmission, alpha MASK, and material energy validation for the native path tracer
 
 Select Bistro from the scene menu or launch with `-AutoSelectGltfAsset Bistro`. Run `git lfs pull --include="Assets/Models/Bistro/glTF/**"` before building to retrieve the bundled geometry and textures. See the [Bistro setup and attribution](Assets/Models/Bistro/README.md) and [license notice](Assets/Models/Bistro/LICENSE.txt).
 
@@ -113,6 +118,16 @@ license. Bundled assets are included as free-use validation and demonstration
 data, and should be reviewed separately before paid application distribution.
 See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for download sources,
 license notes, and acknowledgements.
+
+## Development History
+
+The project's development and validation history is recorded in the repository itself:
+
+- [Bistro RTXGI lighting comparison](doc/branch/feature/bistro-rtxgi-lighting.md) - Ongoing comparison against the NVIDIA RTXGI path tracer (sun, sky, exposure, emissive sampling, and materials)
+- [Feature notes and work logs](doc/branch/feature/) - Per-feature design notes, implementation records, and review reports (hybrid reflections, DLSS, path tracing transmission, Bistro, and more)
+- [DLSS Ray Reconstruction RTX 4090 validation result](doc/branch/feature/dlss-rr-rtx4090-validation-result.md) - On-device Ray Reconstruction validation on an RTX 4090
+- [Cross-PC PT + DLSS RR stability test guide](doc/rr-cross-pc-test.md) and [cross-PC stability report (2026-11-26)](doc/rr-cross-pc-report-20261126.md) - Reproducible stability testing of path tracing with Ray Reconstruction on a second PC
+- [Merged pull requests](https://github.com/wkawamata/RtPbrSurvey/pulls?q=is%3Apr+is%3Amerged) - Full change history on GitHub
 
 ## See Also
 
