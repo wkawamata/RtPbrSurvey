@@ -4,7 +4,7 @@ RtPbrSurvey is a real-time rendering benchmark and survey tool for studying the
 transition from rasterizer-centered pipelines to path tracing-centered
 pipelines.
 
-Its goal is to compare raster, ray tracing, hybrid, and path tracing with a native path tracer
+Its goal is to compare raster, ray tracing, hybrid, and path tracing
 approaches from practical viewpoints such as image quality, frame time, latency,
 memory usage, scene authoring cost, debugability, and hardware requirements. It
 also aims to measure how much modern AI-enhanced rendering techniques improve
