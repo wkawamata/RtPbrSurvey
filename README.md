@@ -20,6 +20,10 @@ hooks that can become a benchmark suite, but the validation coverage,
 repeatability, reference comparisons, and report generation are still
 incomplete.
 
+![Bistro startup view rendered with path tracing and NVIDIA DLSS Ray Reconstruction](doc/images/bistro-startup-pt-rr.png)
+
+*Bistro from the default startup camera, captured at 1920 × 1080 with path tracing and NVIDIA DLSS Ray Reconstruction.*
+
 ## Features
 
 - Deferred rendering with 6 GBuffer targets (Albedo, Normal, Material, MotionVector, PBRParams, Emissive)
