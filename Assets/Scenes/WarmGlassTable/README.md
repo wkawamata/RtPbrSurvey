@@ -39,3 +39,13 @@ During motion, Reconstruction output should remain rr after initial publication.
 Completed should advance, while resets and cancelled stay stable unless inputs
 are rejected or the camera projection/settings change. Per-frame conversion/SDK
 timings can show not executed between evaluations; this alone is not a failure.
+
+
+## Luminance (Early) evaluation preset
+
+Use the evaluation preset to open Warm Glass Table in Native PT at 1 spp per
+frame with a maximum of eight bounces and Luminance (Early) Russian Roulette.
+
+```powershell
+.\bin\x64\Release\RtPbrSurvey.exe -SceneFile Assets/Scenes/WarmGlassTable/scene.json -RenderPreset Assets/Scenes/WarmGlassTable/render-preset-luminance-early.json
+```

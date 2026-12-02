@@ -1,6 +1,7 @@
 #include "stdafx.h"
 
 #include "AccelerationStructureResources.h"
+#include "Material.h"
 
 #include "../Shared/Error.h"
 #include "../Scene/Scene.h"
@@ -33,7 +34,9 @@ D3D12_RAYTRACING_GEOMETRY_DESC CreateTriangleGeometryDesc(
 {
     D3D12_RAYTRACING_GEOMETRY_DESC geometryDesc = {};
     geometryDesc.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
-    geometryDesc.Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
+    geometryDesc.Flags = geometry.hasMaskedVertexMaterial
+        ? D3D12_RAYTRACING_GEOMETRY_FLAG_NONE
+        : D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
     geometryDesc.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
     geometryDesc.Triangles.VertexCount = geometry.indexCount > 0 ? totalVertexCount : geometry.vertexCount;
     geometryDesc.Triangles.VertexBuffer.StartAddress =
@@ -58,14 +61,14 @@ D3D12_RAYTRACING_GEOMETRY_DESC CreateTriangleGeometryDesc(
 }
 
 D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS CreateBlasInputs(
-    const D3D12_RAYTRACING_GEOMETRY_DESC& geometryDesc)
+    std::span<const D3D12_RAYTRACING_GEOMETRY_DESC> geometries)
 {
     D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs = {};
     inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
     inputs.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
-    inputs.NumDescs = 1;
+    inputs.NumDescs = static_cast<UINT>(geometries.size());
     inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
-    inputs.pGeometryDescs = &geometryDesc;
+    inputs.pGeometryDescs = geometries.data();
     return inputs;
 }
 
@@ -111,8 +114,9 @@ void AddUavBarrier(ID3D12GraphicsCommandList* commandList, ID3D12Resource* resou
 void FillTlasInstanceDescs(
     D3D12_RAYTRACING_INSTANCE_DESC* outDescs,
     std::span<const AccelerationStructureResources::BlasResources> blases,
-    std::span<const AccelerationStructureGeometry> geometries,
+    std::span<const AccelerationStructureMesh> meshes,
     const InstanceData* instances,
+    std::span<const Material> shadowMaterials,
     UINT instanceCount)
 {
     for (UINT i = 0; i < instanceCount; ++i)
@@ -125,11 +129,17 @@ void FillTlasInstanceDescs(
         desc.InstanceContributionToHitGroupIndex = 0;
         desc.Flags = D3D12_RAYTRACING_INSTANCE_FLAG_NONE;
         const SceneMeshId meshId = instances[i].meshId;
-        if (meshId >= blases.size() || meshId >= geometries.size())
+        if (meshId >= blases.size() || meshId >= meshes.size())
         {
             continue;
         }
         desc.AccelerationStructure = blases[meshId].result->GetGPUVirtualAddress();
+        const uint32_t materialId = instances[i].materialId;
+        if (meshes[meshId].usesInstanceMaterial && materialId < shadowMaterials.size() &&
+            (shadowMaterials[materialId].flags & kMaterialFlagAlphaMask) != 0)
+        {
+            desc.Flags = D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_NON_OPAQUE;
+        }
 
         // InstanceData::world is stored as XMMatrixTranspose(M), matching the matrix used by shaders.
         // DXR instance transforms are 3x4 object-to-world matrices, so use the first 3 rows directly.
@@ -166,14 +176,86 @@ void CreateTlasSrv(
 
 } // namespace
 
+AccelerationStructureMesh BuildAccelerationStructureMesh(
+    const SceneMesh& mesh,
+    const AccelerationStructureGeometry& range,
+    bool classifyShadows)
+{
+    AccelerationStructureMesh result;
+    const bool indexed = range.indexCount != 0;
+    const UINT count = indexed ? range.indexCount : range.vertexCount;
+    if (!classifyShadows || count == 0)
+    {
+        result.geometries.push_back(range);
+        return result;
+    }
+    if (count % 3 != 0)
+    {
+        throw std::invalid_argument("Acceleration structure geometry is not a triangle list.");
+    }
+
+    for (UINT slot = 0; slot < count; slot += 3)
+    {
+        bool masked = false;
+        for (UINT corner = 0; corner < 3; ++corner)
+        {
+            const UINT vertex = indexed ? mesh.indices[range.firstIndex + slot + corner]
+                                        : range.firstVertex + slot + corner;
+            if (vertex >= mesh.vertices.size())
+            {
+                throw std::out_of_range("Scene mesh index exceeds packed vertices.");
+            }
+            const UINT material = mesh.vertices[vertex].materialId;
+            result.usesInstanceMaterial |= material == kGltfVertexMaterialFromInstance;
+            masked |= material < kMaterialCount && material < mesh.materials.size() &&
+                mesh.materials[material].alphaMask;
+        }
+
+        if (result.geometries.empty() || result.geometries.back().hasMaskedVertexMaterial != masked)
+        {
+            // Consecutive runs preserve both triangle winding and the original primitive numbering.
+            AccelerationStructureGeometry geometry = range;
+            geometry.primitiveBase = slot / 3;
+            geometry.hasMaskedVertexMaterial = masked;
+            if (indexed)
+            {
+                geometry.firstIndex += slot;
+                geometry.indexCount = 0;
+            }
+            else
+            {
+                geometry.firstVertex += slot;
+                geometry.vertexCount = 0;
+            }
+            result.geometries.push_back(geometry);
+        }
+
+        AccelerationStructureGeometry& geometry = result.geometries.back();
+        if (indexed)
+        {
+            geometry.indexCount += 3;
+        }
+        else
+        {
+            geometry.vertexCount += 3;
+        }
+    }
+    if (result.geometries.size() > D3D12_RAYTRACING_MAX_GEOMETRIES_PER_BOTTOM_LEVEL_ACCELERATION_STRUCTURE)
+    {
+        throw std::overflow_error("Too many opacity ranges in the acceleration structure mesh.");
+    }
+    return result;
+}
+
 bool AccelerationStructureResources::Build(
     ID3D12Device* device,
     ID3D12GraphicsCommandList* commandList,
     ID3D12Resource* vertexBuffer,
     ID3D12Resource* indexBuffer,
     UINT totalVertexCount,
-    std::span<const AccelerationStructureGeometry> geometries,
+    std::span<const AccelerationStructureMesh> meshes,
     const InstanceData* instances,
+    std::span<const Material> shadowMaterials,
     UINT instanceCount,
     ID3D12Resource* tlasInstanceBuffer,
     SimpleDescriptorHeapAllocator& descriptorHeapAllocator)
@@ -182,7 +264,7 @@ bool AccelerationStructureResources::Build(
 
     for (UINT i = 0; i < instanceCount; ++i)
     {
-        if (instances[i].meshId >= geometries.size())
+        if (instances[i].meshId >= meshes.size())
         {
             PIXEndEvent(commandList);
             throw std::out_of_range("Scene instance mesh ID is outside the acceleration structure geometry list.");
@@ -196,7 +278,7 @@ bool AccelerationStructureResources::Build(
         return false;
     }
 
-    if (vertexBuffer == nullptr || instanceCount == 0 || totalVertexCount == 0 || geometries.empty())
+    if (vertexBuffer == nullptr || instanceCount == 0 || totalVertexCount == 0 || meshes.empty())
     {
         PIXEndEvent(commandList);
         return false;
@@ -206,16 +288,20 @@ bool AccelerationStructureResources::Build(
     ThrowIfFailed(commandList->QueryInterface(IID_PPV_ARGS(&commandList4)));
 
     blases.clear();
-    blases.resize(geometries.size());
-    for (size_t geometryIndex = 0; geometryIndex < geometries.size(); ++geometryIndex)
+    blases.resize(meshes.size());
+    std::vector<D3D12_RAYTRACING_GEOMETRY_DESC> geometryDescs;
+    for (size_t meshIndex = 0; meshIndex < meshes.size(); ++meshIndex)
     {
-        const D3D12_RAYTRACING_GEOMETRY_DESC geometryDesc =
-            CreateTriangleGeometryDesc(vertexBuffer, indexBuffer, totalVertexCount, geometries[geometryIndex]);
-        const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS blasInputs = CreateBlasInputs(geometryDesc);
+        geometryDescs.clear();
+        for (const AccelerationStructureGeometry& geometry : meshes[meshIndex].geometries)
+        {
+            geometryDescs.push_back(CreateTriangleGeometryDesc(vertexBuffer, indexBuffer, totalVertexCount, geometry));
+        }
+        const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS blasInputs = CreateBlasInputs(geometryDescs);
         const D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO blasPrebuildInfo =
             GetPrebuildInfo(device5.Get(), blasInputs);
 
-        BlasResources& blas = blases[geometryIndex];
+        BlasResources& blas = blases[meshIndex];
         blas.scratch = CreateBufferResource(
             device,
             blasPrebuildInfo.ScratchDataSizeInBytes,
@@ -245,8 +331,9 @@ bool AccelerationStructureResources::Build(
     FillTlasInstanceDescs(
         reinterpret_cast<D3D12_RAYTRACING_INSTANCE_DESC*>(mappedData),
         blases,
-        geometries,
+        meshes,
         instances,
+        shadowMaterials,
         instanceCount);
     tlasInstanceBuffer->Unmap(0, nullptr);
 
@@ -290,8 +377,9 @@ bool AccelerationStructureResources::Build(
 bool AccelerationStructureResources::RebuildTlas(
     ID3D12Device* device,
     ID3D12GraphicsCommandList* commandList,
-    std::span<const AccelerationStructureGeometry> geometries,
+    std::span<const AccelerationStructureMesh> meshes,
     const InstanceData* instances,
+    std::span<const Material> shadowMaterials,
     UINT instanceCount,
     ID3D12Resource* tlasInstanceBuffer)
 {
@@ -302,7 +390,7 @@ bool AccelerationStructureResources::RebuildTlas(
     }
     for (UINT i = 0; i < instanceCount; ++i)
     {
-        if (instances[i].meshId >= geometries.size())
+        if (instances[i].meshId >= meshes.size())
         {
             throw std::out_of_range("Scene instance mesh ID is outside the acceleration structure geometry list.");
         }
@@ -323,8 +411,9 @@ bool AccelerationStructureResources::RebuildTlas(
     FillTlasInstanceDescs(
         reinterpret_cast<D3D12_RAYTRACING_INSTANCE_DESC*>(mappedData),
         blases,
-        geometries,
+        meshes,
         instances,
+        shadowMaterials,
         instanceCount);
     tlasInstanceBuffer->Unmap(0, nullptr);
 

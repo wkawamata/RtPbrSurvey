@@ -11,6 +11,8 @@ namespace Engine
 {
 
 struct InstanceData;
+struct Material;
+struct SceneMesh;
 
 struct AccelerationStructureGeometry
 {
@@ -18,7 +20,20 @@ struct AccelerationStructureGeometry
     UINT vertexCount = 0;
     UINT firstIndex = 0;
     UINT indexCount = 0;
+    UINT primitiveBase = 0;
+    bool hasMaskedVertexMaterial = false;
 };
+
+struct AccelerationStructureMesh
+{
+    std::vector<AccelerationStructureGeometry> geometries;
+    bool usesInstanceMaterial = false;
+};
+
+AccelerationStructureMesh BuildAccelerationStructureMesh(
+    const SceneMesh& mesh,
+    const AccelerationStructureGeometry& range,
+    bool classifyShadows);
 
 struct AccelerationStructureResources
 {
@@ -39,8 +54,9 @@ struct AccelerationStructureResources
         ID3D12Resource* vertexBuffer,
         ID3D12Resource* indexBuffer,
         UINT totalVertexCount,
-        std::span<const AccelerationStructureGeometry> geometries,
+        std::span<const AccelerationStructureMesh> meshes,
         const InstanceData* instances,
+        std::span<const Material> shadowMaterials,
         UINT instanceCount,
         ID3D12Resource* tlasInstanceBuffer,
         SimpleDescriptorHeapAllocator& descriptorHeapAllocator);
@@ -48,8 +64,9 @@ struct AccelerationStructureResources
     bool RebuildTlas(
         ID3D12Device* device,
         ID3D12GraphicsCommandList* commandList,
-        std::span<const AccelerationStructureGeometry> geometries,
+        std::span<const AccelerationStructureMesh> meshes,
         const InstanceData* instances,
+        std::span<const Material> shadowMaterials,
         UINT instanceCount,
         ID3D12Resource* tlasInstanceBuffer);
 

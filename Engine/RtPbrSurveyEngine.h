@@ -333,6 +333,8 @@ public:
         UINT emissiveSamplingMode = 0;
         bool emissiveEnabled = true;
         bool russianRouletteEnabled = false;
+        bool russianRouletteRtxgi = false;
+        bool russianRouletteLuminanceEarly = false;
         PathTracingDebugOutput debugOutput = PathTracingDebugOutput::Radiance;
     };
 
@@ -533,6 +535,7 @@ public:
     void SetRrSafeInputs(bool enabled) { m_rrSafeInputs = enabled; }
     void SetRrChainedSchedule(bool enabled) { m_rrChainedSchedule = enabled; }
     void SetRrSeparateCompletionFence(bool enabled) { m_rrSeparateCompletionFence = enabled; }
+    void SetPathTracingClassifiedShadows(bool enabled) { m_pathTracingClassifiedShadows = enabled; }
     void SetRrVerifiedPresent(bool enabled) { m_rrVerifiedPresent = enabled; }
     bool HasPendingVerifiedRrFrame() const;
     bool WaitForVerifiedRrProduction();
@@ -1346,6 +1349,7 @@ private:
 
     StagedDescriptorAllocator m_stageAllocator;
 
+    bool m_pathTracingClassifiedShadows = false;
     Engine::AccelerationStructureResources m_accelerationStructures;
 
     ComPtr<ID3D12RootSignature> m_rootSignature;
@@ -1552,7 +1556,7 @@ private:
     uint64_t m_emissiveTriangleVersion = 0;
     std::string m_emissiveTableStatus = "not-built";
     std::vector<Engine::SceneMesh::Range> m_sceneMeshRanges;
-    std::vector<Engine::AccelerationStructureGeometry> m_accelerationStructureGeometries;
+    std::vector<Engine::AccelerationStructureMesh> m_accelerationStructureMeshes;
     mutable std::vector<Engine::SceneGeometryInstanceDraw> m_sceneGeometryDraws;
 
     UINT m_sceneTextureCount = 0;

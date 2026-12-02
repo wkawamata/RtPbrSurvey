@@ -432,6 +432,8 @@ void RtPbrSurveyApp::OnInit()
     InitializeImGui();
     m_sceneRenderer.EngineForDebugTools().SetNonblockingFrameAcquisition(
         m_commandLineOptions.nonblockingFrameAcquisition);
+    m_sceneRenderer.EngineForDebugTools().SetPathTracingClassifiedShadows(
+        m_commandLineOptions.pathTracingClassifiedShadows);
     m_sceneRenderer.EngineForDebugTools().SetRrSafeInputs(m_commandLineOptions.pathTracingRrSafeSerial);
     if (m_commandLineOptions.pathTracingRrChained &&
         (m_commandLineOptions.pathTracingRrStrictSchedule ||
@@ -3071,6 +3073,9 @@ void RtPbrSurveyApp::LogPathTracingCaptureDiagnostics(const RtPbrSurveyEngine::U
         {"nrdFailureCount", context.pathTracingDiagnostics.nrdFailureCount},
         {"maxBounces", settings.maxBounces},
         {"russianRoulette", settings.russianRouletteEnabled},
+        {"classifiedBinaryShadows", m_commandLineOptions.pathTracingClassifiedShadows},
+        {"russianRouletteRtxgi", settings.russianRouletteRtxgi},
+        {"russianRouletteLuminanceEarly", settings.russianRouletteLuminanceEarly},
         {"renderWidth", context.renderWidth},
         {"renderHeight", context.renderHeight},
         {"gpuTimingAvailable", context.pathTracingDiagnostics.gpuTimingAvailable},

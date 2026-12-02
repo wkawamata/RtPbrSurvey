@@ -13,6 +13,8 @@ static const uint kSceneVertexMaterialIdOffset = 48;
 static const uint kInstanceDataStride = 144;
 static const uint kInstanceDataMaterialIdOffset = 128;
 static const uint kInstanceDataMeshIdOffset = 132;
+static const uint kSceneMeshRangeStride = 20;
+static const uint kSceneMeshPrimitiveBasesOffset = 16;
 static const uint kMaterialFromInstance = 0xffffffff;
 
 struct HitMaterialSample
@@ -112,15 +114,29 @@ uint LoadSceneIndex(uint indexIndex)
     return g_sceneIndices.Load(indexIndex * 4);
 }
 
+// The first geometry starts at primitive zero. Later geometries have a base in the original mesh.
+uint ResolveMeshPrimitiveIndex(uint instanceId, uint geometryIndex, uint primitiveIndex)
+{
+    if (geometryIndex == 0)
+    {
+        return primitiveIndex;
+    }
+
+    const uint meshOffset = LoadInstanceMeshId(instanceId) * kSceneMeshRangeStride;
+    const uint primitiveBasesByteOffset = g_meshRanges.Load(meshOffset + kSceneMeshPrimitiveBasesOffset);
+    return primitiveIndex + g_meshRanges.Load(primitiveBasesByteOffset + (geometryIndex - 1) * 4);
+}
+
 void LoadPrimitiveVertexIndices(uint primitiveIndex,
                                 uint instanceId,
                                 out uint index0,
                                 out uint index1,
                                 out uint index2)
 {
-    MeshRange range = g_meshRanges[LoadInstanceMeshId(instanceId)];
-    uint baseIndex = range.firstIndex + primitiveIndex * 3;
-    if (range.indexCount != 0)
+    // firstVertex, vertexCount, firstIndex, indexCount
+    const uint4 range = g_meshRanges.Load4(LoadInstanceMeshId(instanceId) * kSceneMeshRangeStride);
+    uint baseIndex = range.z + primitiveIndex * 3;
+    if (range.w != 0)
     {
         index0 = LoadSceneIndex(baseIndex);
         index1 = LoadSceneIndex(baseIndex + 1);
@@ -128,7 +144,7 @@ void LoadPrimitiveVertexIndices(uint primitiveIndex,
     }
     else
     {
-        uint baseVertex = range.firstVertex + primitiveIndex * 3;
+        uint baseVertex = range.x + primitiveIndex * 3;
         index0 = baseVertex;
         index1 = baseVertex + 1;
         index2 = baseVertex + 2;

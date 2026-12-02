@@ -668,8 +668,18 @@ namespace
             settingsChanged |= ImGui::Checkbox("Environment", &pathTracingSettings.environmentEnabled);
             ImGui::SameLine();
             settingsChanged |= ImGui::Checkbox("Emissive", &pathTracingSettings.emissiveEnabled);
-            settingsChanged |=
-                ImGui::Checkbox("Russian Roulette (bounce 3+)", &pathTracingSettings.russianRouletteEnabled);
+            int rouletteMode = pathTracingSettings.russianRouletteEnabled
+                ? (pathTracingSettings.russianRouletteLuminanceEarly ? 3 :
+                   pathTracingSettings.russianRouletteRtxgi ? 2 : 1)
+                : 0;
+            constexpr const char* rouletteModes[] = {"Off", "Max RGB", "RTXGI (Luminance)", "Luminance (Early)"};
+            if (ImGui::Combo("Russian Roulette", &rouletteMode, rouletteModes, IM_ARRAYSIZE(rouletteModes)))
+            {
+                pathTracingSettings.russianRouletteEnabled = rouletteMode != 0;
+                pathTracingSettings.russianRouletteRtxgi = rouletteMode == 2;
+                pathTracingSettings.russianRouletteLuminanceEarly = rouletteMode == 3;
+                settingsChanged = true;
+            }
             if (settingsChanged)
             {
                 renderer.SetPathTracingSettings(pathTracingSettings);
