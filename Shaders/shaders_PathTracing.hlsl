@@ -2,6 +2,10 @@
 #define RTPBRSURVEY_THIN_DIRECT_SHADOWS 0
 #endif
 
+#ifndef RTPBRSURVEY_CLASSIFIED_PATH_RAYS
+#define RTPBRSURVEY_CLASSIFIED_PATH_RAYS 0
+#endif
+
 #include "Material.hlsli"
 
 RWTexture2D<float4> g_sceneColor : register(u0);
@@ -630,6 +634,39 @@ void MakeDenoiserDistanceInputs(uint2 pixel, uint sampleIndex, float3 hitPositio
     surface.denoiserSpecularDistance = TraceDenoiserDistance(hitPosition, geometryNormal, specularDirection, specularPdf, specularActive);
 }
 
+void TracePathCandidates(inout RayQuery<RAY_FLAG_NONE> query, RayDesc ray, uint rayFlags,
+    uint volumeInstance, uint volumePreviousPrimitive)
+{
+    query.TraceRayInline(g_tlas, rayFlags, 0xff, ray);
+    while (query.Proceed())
+    {
+        if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
+        {
+            const uint candidateInstance = query.CandidateInstanceID();
+            const uint candidatePrimitive = ResolveMeshPrimitiveIndex(
+                candidateInstance, query.CandidateGeometryIndex(), query.CandidatePrimitiveIndex());
+            bool volumeSelfHit = false;
+            if (volumeInstance != 0xffffffffu && candidateInstance == volumeInstance)
+            {
+                volumeSelfHit = candidatePrimitive == volumePreviousPrimitive;
+                if (!volumeSelfHit)
+                {
+                    uint candidate0, candidate1, candidate2;
+                    LoadPrimitiveVertexIndices(candidatePrimitive, volumeInstance, candidate0, candidate1, candidate2);
+                    const float3 candidateNormal = LoadCommittedHitGeometricNormal(candidate0, candidate1, candidate2,
+                        query.CandidateObjectToWorld3x4());
+                    volumeSelfHit = dot(candidateNormal, ray.Direction) <= 0.0;
+                }
+            }
+            if (!volumeSelfHit && AcceptMaterialCandidate(candidateInstance, candidatePrimitive,
+                query.CandidateTriangleBarycentrics(), query.CandidateTriangleFrontFace(), true, true))
+            {
+                query.CommitNonOpaqueTriangleHit();
+            }
+        }
+    }
+}
+
 float3 TracePath(uint2 pixel,
                  inout uint randomState,
                  uint2 dimensions,
@@ -695,35 +732,36 @@ float3 TracePath(uint2 pixel,
     {
         const bool thinScene = (primarySamplingFlags & 4u) != 0;
         RayQuery<RAY_FLAG_NONE> query;
-        query.TraceRayInline(g_tlas, RequiresMaterialCandidates() ? RAY_FLAG_FORCE_NON_OPAQUE : RAY_FLAG_CULL_BACK_FACING_TRIANGLES,
-            0xff, ray);
-        while (query.Proceed())
+        const uint defaultRayFlags = RequiresMaterialCandidates() ?
+            RAY_FLAG_FORCE_NON_OPAQUE : RAY_FLAG_CULL_BACK_FACING_TRIANGLES;
+#if RTPBRSURVEY_CLASSIFIED_PATH_RAYS
+        const bool useClassifiedPath = volumeInstance == 0xffffffffu && defaultRayFlags == RAY_FLAG_FORCE_NON_OPAQUE;
+        uint rayFlags = useClassifiedPath ? RAY_FLAG_NONE : defaultRayFlags;
+        [loop] for (uint attempt = 0; attempt < 2; ++attempt)
         {
-            if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
+            TracePathCandidates(query, ray, rayFlags, volumeInstance, volumePreviousPrimitive);
+            if (!useClassifiedPath || attempt != 0 || query.CommittedStatus() != COMMITTED_TRIANGLE_HIT ||
+                query.CommittedTriangleFrontFace())
             {
-                const uint candidateInstance = query.CandidateInstanceID();
-                const uint candidatePrimitive = ResolveMeshPrimitiveIndex(
-                    candidateInstance, query.CandidateGeometryIndex(), query.CandidatePrimitiveIndex());
-                bool volumeSelfHit = false;
-                if (volumeInstance != 0xffffffffu && candidateInstance == volumeInstance)
-                {
-                    volumeSelfHit = candidatePrimitive == volumePreviousPrimitive;
-                    if (!volumeSelfHit)
-                    {
-                        uint candidate0, candidate1, candidate2;
-                        LoadPrimitiveVertexIndices(candidatePrimitive, volumeInstance, candidate0, candidate1, candidate2);
-                        const float3 candidateNormal = LoadCommittedHitGeometricNormal(candidate0, candidate1, candidate2,
-                            query.CandidateObjectToWorld3x4());
-                        volumeSelfHit = dot(candidateNormal, ray.Direction) <= 0.0;
-                    }
-                }
-                if (!volumeSelfHit && AcceptMaterialCandidate(candidateInstance, candidatePrimitive,
-                    query.CandidateTriangleBarycentrics(), query.CandidateTriangleFrontFace(), true, true))
-                {
-                    query.CommitNonOpaqueTriangleHit();
-                }
+                break;
             }
+
+            // A committed opaque back face still needs the same material acceptance test.
+            const uint instanceId = query.CommittedInstanceID();
+            const uint primitiveIndex = ResolveMeshPrimitiveIndex(
+                instanceId, query.CommittedGeometryIndex(), query.CommittedPrimitiveIndex());
+            if (AcceptMaterialCandidate(instanceId, primitiveIndex, query.CommittedTriangleBarycentrics(),
+                    false, true, true))
+            {
+                break;
+            }
+
+            // Re-run the full interval so the original candidate order and sidedness rules apply.
+            rayFlags = defaultRayFlags;
         }
+#else
+        TracePathCandidates(query, ray, defaultRayFlags, volumeInstance, volumePreviousPrimitive);
+#endif
 
         if (bounce == 1)
         {

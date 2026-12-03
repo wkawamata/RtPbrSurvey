@@ -570,6 +570,10 @@ _Use_decl_annotations_ CommandLineOptions ParseCommandLineOptions(WCHAR* argv[],
         {
             options.pathTracingClassifiedShadows = true;
         }
+        else if (IsCommandLineArg(argv[i], L"-PathTracingClassifiedPathRays"))
+        {
+            options.pathTracingClassifiedPathRays = true;
+        }
         else if (IsCommandLineArg(argv[i], L"-PathTracingPrimaryGlass16Bounces"))
         {
             options.pathTracingPrimaryGlass16Bounces = true;

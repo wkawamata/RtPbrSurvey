@@ -267,7 +267,7 @@ elseif(MSVC)
 endif()
 
 function(rtpbrsurvey_add_shader output_var shader_file stage entry_point)
-    cmake_parse_arguments(SHADER "" "" "INCLUDE_DIRS;DEPENDS;DEFINITIONS" ${ARGN})
+    cmake_parse_arguments(SHADER "" "OUTPUT_SUFFIX" "INCLUDE_DIRS;DEPENDS;DEFINITIONS" ${ARGN})
     set(shader_include_args)
     foreach(include_dir IN LISTS SHADER_INCLUDE_DIRS)
         list(APPEND shader_include_args "-I${include_dir}")
@@ -276,7 +276,7 @@ function(rtpbrsurvey_add_shader output_var shader_file stage entry_point)
         list(APPEND shader_include_args "-D${definition}")
     endforeach()
     get_filename_component(shader_name "${shader_file}" NAME_WE)
-    set(output_file "${RTPBRSURVEY_SHADER_OUTPUT_DIR}/${shader_name}_${entry_point}.cso")
+    set(output_file "${RTPBRSURVEY_SHADER_OUTPUT_DIR}/${shader_name}${SHADER_OUTPUT_SUFFIX}_${entry_point}.cso")
     add_custom_command(
         OUTPUT "${output_file}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${RTPBRSURVEY_SHADER_OUTPUT_DIR}"
@@ -364,11 +364,7 @@ if(RTPBRSURVEY_BUILD_SHADERS)
         "${RTPBRSURVEY_ROOT}/Shaders/AlphaMaskCoverage.hlsli"
         "${RTPBRSURVEY_ROOT}/Shaders/SceneRayQuery.hlsli"
         "${RTPBRSURVEY_ROOT}/Shaders/SurfaceTransform.hlsli")
-    rtpbrsurvey_add_shader(
-        RTPBRSURVEY_SHADER_OUTPUTS
-        Shaders/shaders_PathTracing.hlsl
-        cs_6_5
-        CSMain
+    set(path_tracing_shader_inputs
         "${RTPBRSURVEY_ROOT}/Shaders/AlphaMaskCoverage.hlsli"
         "${RTPBRSURVEY_ROOT}/Shaders/Material.hlsli"
         "${RTPBRSURVEY_ROOT}/Shaders/PathTracingSampling.hlsli"
@@ -380,23 +376,17 @@ if(RTPBRSURVEY_BUILD_SHADERS)
         "${RTPBRSURVEY_ROOT}/Shaders/PathTracingDirectLightAdapter.hlsli"
         "${RTPBRSURVEY_ROOT}/Shaders/SceneRayQuery.hlsli"
         "${RTPBRSURVEY_ROOT}/Shaders/SurfaceTransform.hlsli")
-    rtpbrsurvey_add_shader(
-        RTPBRSURVEY_SHADER_OUTPUTS
-        Shaders/shaders_PathTracingThinShadows.hlsl
-        cs_6_5
-        CSMain
-        "${RTPBRSURVEY_ROOT}/Shaders/shaders_PathTracing.hlsl"
-        "${RTPBRSURVEY_ROOT}/Shaders/AlphaMaskCoverage.hlsli"
-        "${RTPBRSURVEY_ROOT}/Shaders/Material.hlsli"
-        "${RTPBRSURVEY_ROOT}/Shaders/PathTracingSampling.hlsli"
-        "${RTPBRSURVEY_ROOT}/Shaders/ThinTransmission.hlsli"
-        "${RTPBRSURVEY_ROOT}/Shaders/VolumeTransmission.hlsli"
-        "${RTPBRSURVEY_ROOT}/Shaders/RoughVolumeTransmission.hlsli"
-        "${RTPBRSURVEY_ROOT}/Shaders/PathTracingDenoiserSampling.hlsli"
-        "${RTPBRSURVEY_ROOT}/Shaders/EmissiveTriangleSampling.hlsli"
-        "${RTPBRSURVEY_ROOT}/Shaders/PathTracingDirectLightAdapter.hlsli"
-        "${RTPBRSURVEY_ROOT}/Shaders/SceneRayQuery.hlsli"
-        "${RTPBRSURVEY_ROOT}/Shaders/SurfaceTransform.hlsli")
+    foreach(path_tracing_shader IN ITEMS shaders_PathTracing shaders_PathTracingThinShadows)
+        set(path_tracing_additional_inputs "${path_tracing_shader_inputs}")
+        if(path_tracing_shader STREQUAL "shaders_PathTracingThinShadows")
+            list(APPEND path_tracing_additional_inputs "${RTPBRSURVEY_ROOT}/Shaders/shaders_PathTracing.hlsl")
+        endif()
+        rtpbrsurvey_add_shader(RTPBRSURVEY_SHADER_OUTPUTS "Shaders/${path_tracing_shader}.hlsl" cs_6_5 CSMain
+            DEPENDS ${path_tracing_additional_inputs})
+        rtpbrsurvey_add_shader(RTPBRSURVEY_SHADER_OUTPUTS "Shaders/${path_tracing_shader}.hlsl" cs_6_5 CSMain
+            OUTPUT_SUFFIX Classified DEFINITIONS RTPBRSURVEY_CLASSIFIED_PATH_RAYS=1
+            DEPENDS ${path_tracing_additional_inputs})
+    endforeach()
     rtpbrsurvey_add_shader(RTPBRSURVEY_SHADER_OUTPUTS Shaders/shaders_RayQueryTlasDebug.hlsl cs_6_5 CSMain)
     rtpbrsurvey_add_shader(RTPBRSURVEY_SHADER_OUTPUTS Shaders/shaders_SpecularDebugRayQuery.hlsl cs_6_5 CSMain)
 
