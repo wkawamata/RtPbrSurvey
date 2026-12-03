@@ -33,7 +33,7 @@ struct AccelerationStructureMesh
 AccelerationStructureMesh BuildAccelerationStructureMesh(
     const SceneMesh& mesh,
     const AccelerationStructureGeometry& range,
-    bool classifyShadows);
+    bool classifyOpacity);
 
 struct AccelerationStructureResources
 {

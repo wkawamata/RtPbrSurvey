@@ -3628,8 +3628,10 @@ auto RtPbrSurveyEngine::LoadPipelineShaderBytecode() -> PipelineShaderBytecode
     shaders.debugBufferPreview = {LoadShaderBytecode(L"shaders_DebugBufferPreview_VSMain.cso"),
                                   LoadShaderBytecode(L"shaders_DebugBufferPreview_PSMain.cso")};
     shaders.hybridReflection = LoadShaderBytecode(L"shaders_HybridReflection_CSMain.cso");
-    shaders.pathTracing = LoadShaderBytecode(L"shaders_PathTracing_CSMain.cso");
-    shaders.pathTracingThinShadows = LoadShaderBytecode(L"shaders_PathTracingThinShadows_CSMain.cso");
+    shaders.pathTracing = LoadShaderBytecode(m_pathTracingClassifiedPathRays
+        ? L"shaders_PathTracingClassified_CSMain.cso" : L"shaders_PathTracing_CSMain.cso");
+    shaders.pathTracingThinShadows = LoadShaderBytecode(m_pathTracingClassifiedPathRays
+        ? L"shaders_PathTracingThinShadowsClassified_CSMain.cso" : L"shaders_PathTracingThinShadows_CSMain.cso");
     shaders.proceduralEnv = LoadShaderBytecode(L"shaders_ProceduralEnvMap_CSMain.cso");
     shaders.rayQueryShadow = LoadShaderBytecode(L"shaders_RayQueryShadow_CSMain.cso");
     shaders.specularDebugRayQuery = LoadShaderBytecode(L"shaders_SpecularDebugRayQuery_CSMain.cso");
@@ -4036,7 +4038,7 @@ void RtPbrSurveyEngine::CreateSceneGeometryBuffers(std::vector<ComPtr<ID3D12Reso
     m_accelerationStructureMeshes.clear();
     m_accelerationStructureMeshes.reserve(m_sceneMeshRanges.size());
     const auto& materials = m_scene.mesh->materials;
-    const bool classifyShadows = m_pathTracingClassifiedShadows &&
+    const bool classifyOpacity = (m_pathTracingClassifiedShadows || m_pathTracingClassifiedPathRays) &&
         std::any_of(materials.begin(), materials.end(),
             [](const Engine::SceneMaterial& material) { return material.alphaMask; });
     for (const Engine::SceneMesh::Range& range : m_sceneMeshRanges)
@@ -4047,7 +4049,7 @@ void RtPbrSurveyEngine::CreateSceneGeometryBuffers(std::vector<ComPtr<ID3D12Reso
             throw std::out_of_range("Scene mesh range exceeds packed geometry buffers.");
         }
         m_accelerationStructureMeshes.push_back(Engine::BuildAccelerationStructureMesh(
-            *m_scene.mesh, {range.firstVertex, range.vertexCount, range.firstIndex, range.indexCount}, classifyShadows));
+            *m_scene.mesh, {range.firstVertex, range.vertexCount, range.firstIndex, range.indexCount}, classifyOpacity));
     }
     const UINT vertexBufferSize = static_cast<UINT>(sizeof(Engine::SceneVertex) * mesh.vertices.size());
 

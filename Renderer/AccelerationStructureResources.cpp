@@ -179,12 +179,12 @@ void CreateTlasSrv(
 AccelerationStructureMesh BuildAccelerationStructureMesh(
     const SceneMesh& mesh,
     const AccelerationStructureGeometry& range,
-    bool classifyShadows)
+    bool classifyOpacity)
 {
     AccelerationStructureMesh result;
     const bool indexed = range.indexCount != 0;
     const UINT count = indexed ? range.indexCount : range.vertexCount;
-    if (!classifyShadows || count == 0)
+    if (!classifyOpacity || count == 0)
     {
         result.geometries.push_back(range);
         return result;

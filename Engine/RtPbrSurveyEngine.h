@@ -536,6 +536,7 @@ public:
     void SetRrChainedSchedule(bool enabled) { m_rrChainedSchedule = enabled; }
     void SetRrSeparateCompletionFence(bool enabled) { m_rrSeparateCompletionFence = enabled; }
     void SetPathTracingClassifiedShadows(bool enabled) { m_pathTracingClassifiedShadows = enabled; }
+    void SetPathTracingClassifiedPathRays(bool enabled) { m_pathTracingClassifiedPathRays = enabled; }
     void SetRrVerifiedPresent(bool enabled) { m_rrVerifiedPresent = enabled; }
     bool HasPendingVerifiedRrFrame() const;
     bool WaitForVerifiedRrProduction();
@@ -1350,6 +1351,7 @@ private:
     StagedDescriptorAllocator m_stageAllocator;
 
     bool m_pathTracingClassifiedShadows = false;
+    bool m_pathTracingClassifiedPathRays = false;
     Engine::AccelerationStructureResources m_accelerationStructures;
 
     ComPtr<ID3D12RootSignature> m_rootSignature;
