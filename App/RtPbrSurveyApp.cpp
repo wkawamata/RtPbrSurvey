@@ -3146,16 +3146,6 @@ void RtPbrSurveyApp::CreateSampleScenes()
         .fov = 45.0f,
     };
 
-    // ThreeRT-aligned night camera: same values as Assets/Scene/BistroNight/scene.json
-    // (FBX first pose, glTF Y-up, metres; the viewer copies these values verbatim).
-    static const Engine::CameraState bistroNightCamera = {
-        .pos = {24.823f, 3.161f, -61.648f},
-        .gazePoint = {21.639f, 2.578f, -52.187f},
-        .fov = 33.97f,
-        .nearZ = 0.05f,
-        .farZ = 1000.0f,
-    };
-
     const Engine::GltfAssetDesc gltfAssets[] = {
         {"DamagedHelmet", "Assets\\Models\\DamagedHelmet\\glTF\\DamagedHelmet.gltf", -10.0f, 0.5f},
         {"Avocado", "Assets\\Models\\Avocado\\glTF\\Avocado.gltf", -10.0f, 0.35f},
@@ -3178,7 +3168,7 @@ void RtPbrSurveyApp::CreateSampleScenes()
 
     // Viewer-only night entry: not part of gltfAssets, so no night Grid Benchmark appears.
     const Engine::GltfAssetDesc bistroNightAsset = {
-        "Bistro Night", bistroAvailable ? bistroPath : nullptr, -10.0f, 1.0f, &bistroNightCamera};
+        "Bistro Night", bistroAvailable ? bistroPath : nullptr, -10.0f, 1.0f, &bistroCamera};
     m_sampleScenes.push_back(std::make_unique<Engine::GltfObjectViewerScene>(bistroNightAsset));
     ++m_gltfViewerCount;
 

@@ -501,8 +501,14 @@ SceneConfig SceneConfigManager::CaptureCodeDefaults(const RtPbrSurveyApp& app,
         defaults.environment.horizonSharpness = 0.08f;
         defaults.renderer.lighting.iblIntensity = 1.0f;
 
-        // EV100 2 with the ACES RRT/ODT fit, matching the render preset.
-        defaults.renderer.toneMap.exposure = 0.25f;
+        if (engine.GetUiFrameContext().pathTracingExecutionAvailable)
+        {
+            defaults.renderer.renderingPath = RtPbrSurveyEngine::RenderingPath::PathTracing;
+            defaults.renderer.pathTracing.reconstructionBackend = Engine::PathTracingReconstructionBackend::Native;
+        }
+
+        // Exposure for viewing the night scene with the ACES RRT/ODT fit.
+        defaults.renderer.toneMap.exposure = 50.0f;
         defaults.renderer.toneMap.operatorIndex = 3;
         defaults.renderer.pathTracing.emissiveSamplingMode = 2;
     }
