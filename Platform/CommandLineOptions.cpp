@@ -566,13 +566,15 @@ _Use_decl_annotations_ CommandLineOptions ParseCommandLineOptions(WCHAR* argv[],
         {
             options.pathTracingRrVerifiedPresent = true;
         }
-        else if (IsCommandLineArg(argv[i], L"-PathTracingClassifiedShadows"))
+        else if (IsCommandLineArg(argv[i], L"-PathTracingClassifiedShadows") ||
+                 IsCommandLineArg(argv[i], L"-DisablePathTracingClassifiedShadows"))
         {
-            options.pathTracingClassifiedShadows = true;
+            options.pathTracingClassifiedShadows = IsCommandLineArg(argv[i], L"-PathTracingClassifiedShadows");
         }
-        else if (IsCommandLineArg(argv[i], L"-PathTracingClassifiedPathRays"))
+        else if (IsCommandLineArg(argv[i], L"-PathTracingClassifiedPathRays") ||
+                 IsCommandLineArg(argv[i], L"-DisablePathTracingClassifiedPathRays"))
         {
-            options.pathTracingClassifiedPathRays = true;
+            options.pathTracingClassifiedPathRays = IsCommandLineArg(argv[i], L"-PathTracingClassifiedPathRays");
         }
         else if (IsCommandLineArg(argv[i], L"-PathTracingPrimaryGlass16Bounces"))
         {

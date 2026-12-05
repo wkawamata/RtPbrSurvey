@@ -117,8 +117,8 @@ def main():
         command=[str(exe),'-SceneFile',str(folder/'scene.json'),'-PathTracingReconstruction','native',
             '-WindowSize','129','129','-DebugPreviewResource','PathTracing.SceneColor','-CaptureAfterFrames','4',
             '-CapturePath',str(folder/'color.ptbuf'),'-LogToFile',str(folder/'runtime.log'),'-ExitAfterCapture']
-        if args.classified_shadows:
-            command.append('-PathTracingClassifiedShadows')
+        command.append('-PathTracingClassifiedShadows' if args.classified_shadows
+                       else '-DisablePathTracingClassifiedShadows')
         print('Capturing '+name,flush=True)
         startup=subprocess.STARTUPINFO();startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW;startup.wShowWindow=subprocess.SW_HIDE
         child=subprocess.Popen(command,cwd=ROOT,startupinfo=startup)

@@ -377,12 +377,12 @@
       "lightingPassDebugGradient": false,
       "meshScale": 1.0,
       "pathTracing": {
-        "accumulate": false,
+        "accumulate": true,
         "debugOutput": 3,
         "denoiserDistanceDiagnostics": false,
         "directLightingEnabled": true,
         "emissiveEnabled": true,
-        "emissiveSamplingMode": 2,
+        "emissiveSamplingMode": 0,
         "environmentEnabled": true,
         "environmentSamplingMode": 0,
         "maxBounces": 8,
@@ -399,7 +399,9 @@
         "rrSmoothVolumeExperiment": false,
         "rrThinExperiment": false,
         "rrTransmissionMotionExperiment": false,
-        "russianRouletteEnabled": false,
+        "russianRouletteEnabled": true,
+        "russianRouletteRtxgi": true,
+        "throughputThreshold": 0.01,
         "samplesPerFrame": 1
       },
       "rayReconstruction": {

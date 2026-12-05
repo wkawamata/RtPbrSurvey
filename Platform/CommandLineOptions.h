@@ -115,8 +115,8 @@ struct CommandLineOptions
     bool rrFenceTraceNonblockingCycle = false;
     bool pathTracingRrSeparateCompletionFence = false;
     bool pathTracingRrVerifiedPresent = false;
-    bool pathTracingClassifiedShadows = false;
-    bool pathTracingClassifiedPathRays = false;
+    bool pathTracingClassifiedShadows = true;
+    bool pathTracingClassifiedPathRays = true;
     bool pathTracingPrimaryGlass16Bounces = false;
     bool rrFenceTraceCameraMotion = false;
     bool pathTracingRrSafeSerial = false;
