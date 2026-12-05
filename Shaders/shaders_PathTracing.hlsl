@@ -6,6 +6,10 @@
 #define RTPBRSURVEY_CLASSIFIED_PATH_RAYS 0
 #endif
 
+#ifndef RTPBRSURVEY_PT_NATIVE_RADIANCE_ONLY
+#define RTPBRSURVEY_PT_NATIVE_RADIANCE_ONLY 0
+#endif
+
 #include "Material.hlsli"
 
 RWTexture2D<float4> g_sceneColor : register(u0);
@@ -51,7 +55,7 @@ cbuffer CameraCB : register(b0)
 
 cbuffer PathTracingConstants : register(b1)
 {
-    uint usesIndexedDraw;
+    float throughputThreshold;
     uint vertexCount;
     uint indexCount;
     uint primarySamplingFlags;
@@ -1373,6 +1377,10 @@ float3 TracePath(uint2 pixel,
         }
 
         throughput *= bsdfSample.weight;
+        if (throughputThreshold > 0.0 && PathTracingLuminance(throughput) < throughputThreshold)
+        {
+            break;
+        }
         previousEmissiveNeeActive = emissiveNeeActive;
         previousBsdfPdf = bsdfSample.pdf;
         previousEnvironmentPdf = environmentEnabled != 0 && environmentMisEnabled && environmentSamplingMode == 7 ?
@@ -1507,6 +1515,7 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID, uint groupIndex : SV_G
 
     g_accumulation[pixel] = float4(accumulatedRadiance, totalSampleCount);
     g_sceneColor[pixel] = float4(accumulatedRadiance / max(totalSampleCount, 1.0), 1.0);
+#if !RTPBRSURVEY_PT_NATIVE_RADIANCE_ONLY
     g_normalRoughness[pixel] = primarySurface.normalRoughness;
     g_viewZ[pixel] = primarySurface.viewZ;
     g_motionVectors[pixel] = primarySurface.motionVector;
@@ -1532,4 +1541,5 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID, uint groupIndex : SV_G
     }
     g_denoiserSpecularDistance[pixel] = primarySurface.denoiserSpecularDistance;
     g_denoiserPrimaryPosition[pixel] = primarySurface.denoiserPrimaryPosition;
+#endif
 }

@@ -3,6 +3,7 @@
 #include <nlohmann/json.hpp>
 
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -68,6 +69,7 @@ struct EvaluationState
     EvaluationRoi roi;
     std::vector<EvaluationTestItem> testItems;
     std::vector<EvaluationRun> runs;
+    bool bundled = false;
 };
 
 struct EvaluationSampleScene
@@ -96,6 +98,7 @@ public:
     }
 
     bool Load(std::string* error = nullptr);
+    bool LoadBundled(const std::filesystem::path& path, std::string* error = nullptr);
     bool Save(std::string* error = nullptr) const;
     uint64_t NextStateId() const;
     uint64_t NextTestItemId(const EvaluationState& state) const;

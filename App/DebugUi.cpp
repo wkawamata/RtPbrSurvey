@@ -1002,6 +1002,10 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
                             << ", instancing=" << (presentation.GeometryInstancingEnabled() ? "On" : "Off")
                             << ", presentFlags=" << presentation.LastPresentFlags()
                             << ", tearingSupported=" << presentation.TearingSupported();
+                if (app.m_renderingPath == RenderingPath::PathTracing)
+                {
+                    description << ", throughputThreshold=" << app.m_sceneRenderer.GetPathTracingSettings().throughputThreshold;
+                }
                 average.description = description.str();
                 average.collecting = true;
             }
@@ -1470,6 +1474,13 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
             {
                 pathTracingSettings.environmentSamplingMode = static_cast<UINT>(environmentSamplingMode);
                 pathTracingSettingsChanged = true;
+            }
+            pathTracingSettingsChanged |= ImGuiWidgets::SliderFloatWithControls(
+                "Throughput Threshold", &pathTracingSettings.throughputThreshold, 0.0f, 1.0f, 0.001f,
+                defaults.throughputThreshold, "%.4f", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+            if (ImGui::IsItemHovered())
+            {
+                ImGui::SetTooltip("Stops BSDF paths below this luminance. Zero disables the threshold.");
             }
             int rouletteMode = pathTracingSettings.russianRouletteEnabled
                 ? (pathTracingSettings.russianRouletteLuminanceEarly ? 3 :

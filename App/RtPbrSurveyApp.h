@@ -249,6 +249,10 @@ private:
     bool IsGltfViewerSceneIndex(int index) const;
 
     std::chrono::steady_clock::time_point m_prevTime;
+    void UpdateWindowFpsTitle(std::chrono::steady_clock::time_point now);
+    std::chrono::steady_clock::time_point m_titleFpsSampleStart{};
+    UINT m_titleFpsFrameCount = 0;
+    std::wstring m_lastFpsTitle;
 
     Platform::WindowInfo m_windowInfo;
     Platform::CommandLineOptions m_commandLineOptions;
