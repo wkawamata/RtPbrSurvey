@@ -56,11 +56,13 @@ struct PathTracingPassDesc
     UINT emissiveEnabled = 1;
     UINT directLightingEnabled = 1;
     UINT shadowEnabled = 1;
+    float throughputThreshold = 0.0f;
     UINT russianRouletteMode = 0;
     UINT samplesPerFrame = 1;
     bool pixelCenterPrimary = false;
     bool denoiserDistanceDiagnostics = false;
     bool rrDistanceGuides = false;
+    bool writeGuides = true;
     bool writeNrdOnlyGuides = true;
     bool thinTransmissionActive = false;
     bool rrTransmissionPrimaryGuide = false;

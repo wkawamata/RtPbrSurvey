@@ -21,6 +21,7 @@ Flags are parsed in `RtPbrSurveyApp::ParseCommandLineArgs()`. All flags are opti
 
 | Flag | Argument | Description |
 |------|----------|-------------|
+| `-PathTracingThroughputThreshold` | Number in [0, 1], e.g. `0.003` | Override the scene's PT throughput threshold at startup. Stops BSDF continuation below the specified luminance. `0` disables the cutoff. The effective value is recorded in PT capture diagnostics. |
 | `-PathTracingClassifiedShadows` | None | Split contiguous triangles into opaque and alpha-masked BLAS geometries for two-sided binary and thin-transmission PT shadow rays. Intended for A/B comparisons. |
 | `-PathTracingClassifiedPathRays` | None | Opt into opaque/alpha-masked geometry classification for primary and continuation PT rays. Rays inside volumes use the standard traversal. The shadow-ray setting remains separately controlled by `-PathTracingClassifiedShadows`. |
 
