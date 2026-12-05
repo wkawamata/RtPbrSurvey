@@ -511,6 +511,8 @@ SceneConfig SceneConfigManager::CaptureCodeDefaults(const RtPbrSurveyApp& app,
         defaults.renderer.toneMap.exposure = 50.0f;
         defaults.renderer.toneMap.operatorIndex = 3;
         defaults.renderer.pathTracing.emissiveSamplingMode = 2;
+        defaults.renderer.pathTracing.russianRouletteEnabled = true;
+        defaults.renderer.pathTracing.russianRouletteRtxgi = true;
     }
     return defaults;
 }
