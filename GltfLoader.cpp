@@ -1104,10 +1104,22 @@ static bool ValidateGltfImport(const tinygltf::Model& model, std::vector<GltfImp
 }
 
 static bool LoadGltfModel(const std::string& path, tinygltf::Model& model, std::string& message,
-                          std::vector<GltfImportDiagnostic>& diagnostics)
+                          std::vector<GltfImportDiagnostic>& diagnostics,
+                          const std::function<void(int)>& reportProgress = {})
 {
     tinygltf::TinyGLTF loader;
     loader.SetStoreOriginalJSONForExtrasAndExtensions(true);
+    if (reportProgress)
+    {
+        loader.SetImageLoader(
+            [&reportProgress](tinygltf::Image* image, int index, std::string* error, std::string* warning,
+                              int width, int height, const unsigned char* bytes, int size, void*)
+            {
+                reportProgress(15);
+                return tinygltf::LoadImageData(image, index, error, warning, width, height, bytes, size, nullptr);
+            },
+            nullptr);
+    }
     std::string warn;
     std::string error;
     const std::string resolvedPath = ResolveGltfPath(path);
@@ -1224,13 +1236,18 @@ static void CopyMaterialsAndTextures(const tinygltf::Model& model, GltfMeshData&
     }
 }
 
-bool LoadGltfMesh(const std::string& path, GltfMeshData& outMesh, std::vector<GltfImportDiagnostic>* diagnostics)
+bool LoadGltfMesh(const std::string& path, GltfMeshData& outMesh,
+                  std::vector<GltfImportDiagnostic>* diagnostics, const std::function<void(int)>& reportProgress)
 {
+    if (reportProgress)
+    {
+        reportProgress(5);
+    }
     outMesh = {};
     tinygltf::Model model;
     std::string message;
     std::vector<GltfImportDiagnostic> importDiagnostics;
-    const bool loaded = LoadGltfModel(path, model, message, importDiagnostics);
+    const bool loaded = LoadGltfModel(path, model, message, importDiagnostics, reportProgress);
     if (diagnostics != nullptr)
     {
         *diagnostics = importDiagnostics;
@@ -1241,6 +1258,11 @@ bool LoadGltfMesh(const std::string& path, GltfMeshData& outMesh, std::vector<Gl
     if (model.meshes.empty())
         return false;
 
+    if (reportProgress)
+    {
+        reportProgress(25);
+    }
+    size_t visitedNodes = 0;
     int matIndex = -1;
     std::function<bool(int, DirectX::XMMATRIX)> appendNode;
     appendNode = [&](int nodeIndex, DirectX::XMMATRIX parentTransform)
@@ -1248,6 +1270,11 @@ bool LoadGltfMesh(const std::string& path, GltfMeshData& outMesh, std::vector<Gl
         if (nodeIndex < 0 || nodeIndex >= static_cast<int>(model.nodes.size()))
             return false;
 
+        if (reportProgress)
+        {
+            ++visitedNodes;
+            reportProgress(25 + static_cast<int>(40 * (std::min)(visitedNodes, model.nodes.size()) / model.nodes.size()));
+        }
         const tinygltf::Node& node = model.nodes[nodeIndex];
         const DirectX::XMMATRIX nodeTransform = GetNodeLocalTransform(node) * parentTransform;
 
@@ -1285,6 +1312,10 @@ bool LoadGltfMesh(const std::string& path, GltfMeshData& outMesh, std::vector<Gl
         {
             for (const tinygltf::Primitive& primitive : mesh.primitives)
             {
+                if (reportProgress)
+                {
+                    reportProgress(25);
+                }
                 if (!AppendPrimitive(model, primitive, DirectX::XMMatrixIdentity(), outMesh, matIndex))
                     return false;
             }
@@ -1298,7 +1329,15 @@ bool LoadGltfMesh(const std::string& path, GltfMeshData& outMesh, std::vector<Gl
 
     DBG_PRINT("Material index: %d\n", matIndex);
 
+    if (reportProgress)
+    {
+        reportProgress(70);
+    }
     CopyMaterialsAndTextures(model, outMesh);
+    if (reportProgress)
+    {
+        reportProgress(80);
+    }
 
     return true;
 }

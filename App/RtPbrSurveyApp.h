@@ -36,7 +36,9 @@
 
 #include <d3d12sdklayers.h>
 
+#include <atomic>
 #include <chrono>
+#include <future>
 #include <memory>
 #include <optional>
 #include <string>
@@ -106,10 +108,13 @@ private:
     static constexpr int kDefaultSceneIndex = 0;
 
     void CreateSampleScenes();
-    void LoadSceneCpuData(int sceneIndex);
+    void LoadSceneCpuData(int sceneIndex, bool cpuDataLoaded = false);
+    void BeginMenuSceneLoad();
+    void PollMenuSceneLoad();
+    void DrawMenuSceneLoadDialog();
     void LoadFileSceneCpuData(const std::filesystem::path& path = {});
     void OpenSelectedScene();
-    void ExecuteOpenSelectedScene();
+    void ExecuteOpenSelectedScene(bool cpuDataLoaded = false);
     void OpenFileScene(const std::filesystem::path& savedScenePath = {});
     void OpenCommandLineDebugTexturePreview();
     void ApplyFileSceneSettings(bool useCommandLineOverrides = true);
@@ -188,6 +193,11 @@ private:
     static constexpr UINT kImGuiDescriptorCount = 100;
 
     std::vector<std::unique_ptr<Engine::SampleScene>> m_sampleScenes;
+    int m_menuSceneLoadIndex = 0;
+    std::atomic<int> m_menuSceneLoadProgress{0};
+    std::atomic<bool> m_menuSceneLoadCancelled{false};
+    std::future<void> m_menuSceneLoad;
+    std::string m_menuSceneLoadError;
     std::unique_ptr<Engine::SceneDocumentRuntimeScene> m_fileScene;
     std::unique_ptr<Engine::SceneDocumentRuntimeScene> m_sceneEditorPreviewScene;
     int m_gltfViewerCount = 0;
