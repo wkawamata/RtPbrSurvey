@@ -3203,6 +3203,12 @@ void RtPbrSurveyApp::CreateSampleScenes()
         m_sampleScenes.push_back(std::make_unique<Engine::GltfObjectViewerScene>(gltfAssets[i]));
     }
 
+    // Viewer-only night entry: not part of gltfAssets, so no night Grid Benchmark appears.
+    const Engine::GltfAssetDesc bistroNightAsset = {
+        "Bistro Night", bistroAvailable ? bistroPath : nullptr, -10.0f, 1.0f, &bistroCamera};
+    m_sampleScenes.push_back(std::make_unique<Engine::GltfObjectViewerScene>(bistroNightAsset));
+    ++m_gltfViewerCount;
+
     m_gltfSceneCount = gltfAssetCount;
     for (int i = 0; i < m_gltfSceneCount; i++)
     {
@@ -4316,7 +4322,7 @@ void RtPbrSurveyApp::ApplyPathTracingCommandLineOptions()
                                          : name == "rr" ? Engine::PathTracingReconstructionBackend::Rr
                                                         : Engine::PathTracingReconstructionBackend::Native;
         settings.nrdPreview = name == "nrd";
-        if (name == "rr" && strcmp(LoadedScene().Name(), "Bistro") == 0)
+        if (name == "rr" && (strcmp(LoadedScene().Name(), "Bistro") == 0 || strcmp(LoadedScene().Name(), "Bistro Night") == 0))
         {
             settings.debugOutput = RtPbrSurveyEngine::PathTracingDebugOutput::Radiance;
             settings.denoiserDistanceDiagnostics = true;
