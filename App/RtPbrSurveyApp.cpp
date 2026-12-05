@@ -1569,6 +1569,7 @@ void RtPbrSurveyApp::OnIdle()
     }
     LogRayReconstructionDiagnostics();
     AccumulatePathTracingCaptureDiagnostics();
+    UpdateWindowFpsTitle(now);
 
     ++m_automationFrameCounter;
 
@@ -1587,6 +1588,35 @@ void RtPbrSurveyApp::OnIdle()
                 LogFpsToFile(m_sceneRenderer.CpuFrameTimeMs());
             }
         }
+    }
+}
+
+void RtPbrSurveyApp::UpdateWindowFpsTitle(std::chrono::steady_clock::time_point now)
+{
+    if (m_titleFpsSampleStart == std::chrono::steady_clock::time_point{})
+    {
+        m_titleFpsSampleStart = now;
+        return;
+    }
+
+    ++m_titleFpsFrameCount;
+    const double intervalSeconds = std::chrono::duration<double>(now - m_titleFpsSampleStart).count();
+    if (intervalSeconds < 0.5)
+    {
+        return;
+    }
+
+    const double fps = m_titleFpsFrameCount / intervalSeconds;
+    m_titleFpsSampleStart = now;
+    m_titleFpsFrameCount = 0;
+
+    std::wostringstream stream;
+    stream << GetTitle() << L" (D3D12) - " << std::fixed << std::setprecision(fps <= 20.0 ? 1 : 0)
+           << fps << L" FPS";
+    std::wstring title = stream.str();
+    if (title != m_lastFpsTitle && SetWindowTextW(Win32Application::GetHwnd(), title.c_str()))
+    {
+        m_lastFpsTitle = std::move(title);
     }
 }
 
@@ -3080,6 +3110,7 @@ void RtPbrSurveyApp::LogPathTracingCaptureDiagnostics(const RtPbrSurveyEngine::U
         {"nrdPlannedDispatches", context.pathTracingDiagnostics.nrdPlannedDispatches},
         {"nrdFailureCount", context.pathTracingDiagnostics.nrdFailureCount},
         {"maxBounces", settings.maxBounces},
+        {"throughputThreshold", settings.throughputThreshold},
         {"russianRoulette", settings.russianRouletteEnabled},
         {"classifiedBinaryShadows", m_commandLineOptions.pathTracingClassifiedShadows},
         {"classifiedPathRays", m_commandLineOptions.pathTracingClassifiedPathRays},
@@ -4296,6 +4327,10 @@ void RtPbrSurveyApp::ApplyPathTracingCommandLineOptions()
     {
         settings.accumulate = true;
         settings.samplesPerFrame = 1;
+    }
+    if (m_commandLineOptions.pathTracingThroughputThreshold)
+    {
+        settings.throughputThreshold = *m_commandLineOptions.pathTracingThroughputThreshold;
     }
     if (m_commandLineOptions.hasPathTracingRandomSeed)
     {

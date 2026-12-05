@@ -101,7 +101,8 @@ void RtPbrSurveyEngine::AddFrameScenePasses(const Engine::PathTracingReconstruct
 #ifdef RTPBRSURVEY_NRD_SDK_DIAGNOSTICS
             m_nrdComposedOutputValid = false;
 #endif
-            AddPass(MakePathTracingPass(ShouldWritePtNrdOnlyGuides(reconstruction)));
+            AddPass(MakePathTracingPass(ShouldWritePtGuides(reconstruction),
+                                       ShouldWritePtNrdOnlyGuides(reconstruction)));
 #ifdef RTPBRSURVEY_RR_CONVERSION_DIAGNOSTICS
             if (reconstruction.runRrConversion && m_rrConversionPipeline != nullptr)
             {
@@ -509,7 +510,11 @@ auto RtPbrSurveyEngine::MakePathTracingHistoryClearPass() -> RenderPass
             .Operation(Op::PathTracingHistoryClear, &RtPbrSurveyEngine::ExecutePathTracingHistoryClearPass)
             .Build();
     const auto plan = MakePathTracingReconstructionPlan();
-    if (!ShouldWritePtNrdOnlyGuides(plan))
+    if (!ShouldWritePtGuides(plan))
+    {
+        std::erase_if(pass.writes, [](const Engine::ResourceUsage& usage) { return IsPtGuide(usage.name); });
+    }
+    else if (!ShouldWritePtNrdOnlyGuides(plan))
     {
         std::erase_if(pass.writes, [](const Engine::ResourceUsage& usage) { return IsPtNrdOnlyGuide(usage.name); });
     }
@@ -526,7 +531,7 @@ auto RtPbrSurveyEngine::MakePathTracingHistoryClearPass() -> RenderPass
     return pass;
 }
 
-auto RtPbrSurveyEngine::MakePathTracingPass(bool writeNrdOnlyGuides) -> RenderPass
+auto RtPbrSurveyEngine::MakePathTracingPass(bool writeGuides, bool writeNrdOnlyGuides) -> RenderPass
 {
     Engine::ResourceUsages reads = {
         {kSceneTlasResourceName, D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE},
@@ -591,7 +596,11 @@ auto RtPbrSurveyEngine::MakePathTracingPass(bool writeNrdOnlyGuides) -> RenderPa
                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS}})
         .Operation(Op::PathTracing, &RtPbrSurveyEngine::ExecutePathTracingPass)
         .Build();
-    if (!writeNrdOnlyGuides)
+    if (!writeGuides)
+    {
+        std::erase_if(pass.writes, [](const Engine::ResourceUsage& usage) { return IsPtGuide(usage.name); });
+    }
+    else if (!writeNrdOnlyGuides)
     {
         std::erase_if(pass.writes, [](const Engine::ResourceUsage& usage) { return IsPtNrdOnlyGuide(usage.name); });
     }

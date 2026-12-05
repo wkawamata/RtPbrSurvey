@@ -3,6 +3,7 @@
 #include <Windows.h>
 
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -96,6 +97,7 @@ struct CommandLineOptions
     std::filesystem::path pathTracingCapturePlanPath;
     bool hasPathTracingRandomSeed = false;
     UINT pathTracingRandomSeed = 1;
+    std::optional<float> pathTracingThroughputThreshold;
     bool hasPathTracingObjectMotion = false;
     bool nrdContinuousCameraHistory = false;
     bool nrdPreview = false;

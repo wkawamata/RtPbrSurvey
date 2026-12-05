@@ -708,6 +708,24 @@ _Use_decl_annotations_ CommandLineOptions ParseCommandLineOptions(WCHAR* argv[],
             options.hasPathTracingEnvironmentMode = true;
             options.enablePathTracing = true;
         }
+        else if (IsCommandLineArg(argv[i], L"-PathTracingThroughputThreshold"))
+        {
+            if (i + 1 >= argc)
+            {
+                throw std::invalid_argument("-PathTracingThroughputThreshold expects a number in [0, 1].");
+            }
+            const WCHAR* value = argv[++i];
+            WCHAR* end = nullptr;
+            errno = 0;
+            const float threshold = wcstof(value, &end);
+            if (errno == ERANGE || end == value || *end != L'\0' ||
+                !std::isfinite(threshold) || threshold < 0.0f || threshold > 1.0f)
+            {
+                throw std::invalid_argument("-PathTracingThroughputThreshold expects a number in [0, 1].");
+            }
+            options.pathTracingThroughputThreshold = threshold;
+            options.enablePathTracing = true;
+        }
         else if (IsCommandLineArg(argv[i], L"-PathTracingSeed"))
         {
             if (i + 1 >= argc || !TryParseUint(argv[++i], true, options.pathTracingRandomSeed))

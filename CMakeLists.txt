@@ -386,6 +386,13 @@ if(RTPBRSURVEY_BUILD_SHADERS)
         rtpbrsurvey_add_shader(RTPBRSURVEY_SHADER_OUTPUTS "Shaders/${path_tracing_shader}.hlsl" cs_6_5 CSMain
             OUTPUT_SUFFIX Classified DEFINITIONS RTPBRSURVEY_CLASSIFIED_PATH_RAYS=1
             DEPENDS ${path_tracing_additional_inputs})
+        rtpbrsurvey_add_shader(RTPBRSURVEY_SHADER_OUTPUTS "Shaders/${path_tracing_shader}.hlsl" cs_6_5 CSMain
+            OUTPUT_SUFFIX Native DEFINITIONS RTPBRSURVEY_PT_NATIVE_RADIANCE_ONLY=1
+            DEPENDS ${path_tracing_additional_inputs})
+        rtpbrsurvey_add_shader(RTPBRSURVEY_SHADER_OUTPUTS "Shaders/${path_tracing_shader}.hlsl" cs_6_5 CSMain
+            OUTPUT_SUFFIX NativeClassified
+            DEFINITIONS RTPBRSURVEY_PT_NATIVE_RADIANCE_ONLY=1 RTPBRSURVEY_CLASSIFIED_PATH_RAYS=1
+            DEPENDS ${path_tracing_additional_inputs})
     endforeach()
     rtpbrsurvey_add_shader(RTPBRSURVEY_SHADER_OUTPUTS Shaders/shaders_RayQueryTlasDebug.hlsl cs_6_5 CSMain)
     rtpbrsurvey_add_shader(RTPBRSURVEY_SHADER_OUTPUTS Shaders/shaders_SpecularDebugRayQuery.hlsl cs_6_5 CSMain)

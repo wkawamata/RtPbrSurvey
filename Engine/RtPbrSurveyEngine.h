@@ -332,6 +332,7 @@ public:
         UINT environmentSamplingMode = 0;
         UINT emissiveSamplingMode = 0;
         bool emissiveEnabled = true;
+        float throughputThreshold = 0.0f;
         bool russianRouletteEnabled = false;
         bool russianRouletteRtxgi = false;
         bool russianRouletteLuminanceEarly = false;
@@ -1408,6 +1409,8 @@ private:
     ComPtr<ID3D12PipelineState> m_hybridReflectionPipeline;
     ComPtr<ID3D12PipelineState> m_pathTracingPipeline;
     ComPtr<ID3D12PipelineState> m_pathTracingThinShadowPipeline;
+    ComPtr<ID3D12PipelineState> m_pathTracingNativePipeline;
+    ComPtr<ID3D12PipelineState> m_pathTracingNativeThinShadowPipeline;
     ComPtr<ID3D12PipelineState> m_rayQueryShadowPipeline;
     ComPtr<ID3D12PipelineState> m_specularDebugRayQueryPipeline;
     ComPtr<ID3D12PipelineState> m_rayQueryTlasDebugPipeline;
@@ -1431,6 +1434,7 @@ private:
     PathTracingSettings m_pathTracingSettings;
     PathTracingRuntimeState m_pathTracingRuntimeState;
     bool m_pathTracingHistoryClearRequired = true;
+    bool m_ptGuidesCurrent = false;
     bool m_ptNrdOnlyGuidesCurrent = false;
     bool m_ptRrDistanceGuidesCurrent = false;
     bool m_pathTracingFrameAdvance = true;
@@ -1925,6 +1929,8 @@ private:
         ShaderBytecode hybridReflection;
         ShaderBytecode pathTracing;
         ShaderBytecode pathTracingThinShadows;
+        ShaderBytecode pathTracingNative;
+        ShaderBytecode pathTracingNativeThinShadows;
         ShaderBytecode proceduralEnv;
         ShaderBytecode rayQueryShadow;
         ShaderBytecode specularDebugRayQuery;
@@ -2106,7 +2112,7 @@ private:
     DescriptorKey DescriptorId(const std::string& name);
     RenderPass MakeClearPass();
     RenderPass MakePathTracingHistoryClearPass();
-    RenderPass MakePathTracingPass(bool writeNrdOnlyGuides);
+    RenderPass MakePathTracingPass(bool writeGuides, bool writeNrdOnlyGuides);
     RenderPass MakeNrdConversionPass();
     RenderPass MakeRrConversionPass();
     RenderPass MakePtRrValidationPass();
@@ -2222,6 +2228,8 @@ private:
     void ExecuteNrdCompositionPass(const RenderPass& pass);
     void ExecutePathTracingPass(const RenderPass& pass);
     static bool IsPtNrdOnlyGuide(std::string_view name);
+    static bool IsPtGuide(std::string_view name);
+    bool ShouldWritePtGuides(const Engine::PathTracingReconstructionPlan& plan) const;
     bool ShouldWritePtNrdOnlyGuides(const Engine::PathTracingReconstructionPlan& plan) const;
     Engine::PathTracingInputResources GetPathTracingReconstructionResources() const;
     static UINT GetPathTracingGuideIndex(Engine::PathTracingInputSignal signal);

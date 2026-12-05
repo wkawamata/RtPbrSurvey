@@ -124,6 +124,7 @@ nlohmann::json SceneRendererSettingsToJson(const SceneRendererSettings& settings
     pathTracing["environmentSamplingMode"] = settings.pathTracing.environmentSamplingMode;
     pathTracing["emissiveSamplingMode"] = settings.pathTracing.emissiveSamplingMode;
     pathTracing["emissiveEnabled"] = settings.pathTracing.emissiveEnabled;
+    pathTracing["throughputThreshold"] = settings.pathTracing.throughputThreshold;
     pathTracing["russianRouletteEnabled"] = settings.pathTracing.russianRouletteEnabled;
     pathTracing["russianRouletteRtxgi"] = settings.pathTracing.russianRouletteRtxgi;
     pathTracing["russianRouletteLuminanceEarly"] = settings.pathTracing.russianRouletteLuminanceEarly;
@@ -426,6 +427,8 @@ bool SceneRendererSettingsFromJson(const nlohmann::json& value,
                 pathTracing.value("emissiveEnabled", parsed.pathTracing.emissiveEnabled);
             parsed.pathTracing.emissiveSamplingMode = (std::min)(
                 pathTracing.value("emissiveSamplingMode", parsed.pathTracing.emissiveSamplingMode), 2u);
+            parsed.pathTracing.throughputThreshold =
+                (std::clamp)(pathTracing.value("throughputThreshold", 0.0f), 0.0f, 1.0f);
             parsed.pathTracing.russianRouletteEnabled =
                 pathTracing.value("russianRouletteEnabled", parsed.pathTracing.russianRouletteEnabled);
             parsed.pathTracing.russianRouletteRtxgi =
