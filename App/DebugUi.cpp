@@ -1304,7 +1304,7 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
             pathTracingSettings.rrContinuous = true;
             pathTracingSettings.debugOutput = RtPbrSurveyEngine::PathTracingDebugOutput::Radiance;
             pathTracingSettings.denoiserDistanceDiagnostics = true;
-            if (strcmp(app.LoadedScene().Name(), "Bistro") == 0)
+            if (strcmp(app.LoadedScene().Name(), "Bistro") == 0 || strcmp(app.LoadedScene().Name(), "Bistro Night") == 0)
             {
                 pathTracingSettings.rrThinExperiment = true;
                 pathTracingSettings.rrTransmissionMotionExperiment = true;
