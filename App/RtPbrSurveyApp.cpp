@@ -1999,6 +1999,11 @@ bool RtPbrSurveyApp::ExecutePendingHostAction(RtPbrSurvey::PendingHostAction act
 
 bool RtPbrSurveyApp::ResolvePendingHostAction()
 {
+    // Keep processing window messages while a pending action waits for the loader.
+    if (m_menuSceneLoad.valid())
+    {
+        return false;
+    }
     UpdateCaptureRequestGate();
     const RtPbrSurvey::PendingHostAction action = m_captureRequestGate.TakeResolvedAction();
     if (action == RtPbrSurvey::PendingHostAction::None)
@@ -2826,6 +2831,10 @@ void RtPbrSurveyApp::FailAutomatedCapture(const std::string& error)
 
 void RtPbrSurveyApp::OnDestroy()
 {
+    if (m_menuSceneLoad.valid())
+    {
+        m_menuSceneLoad.wait();
+    }
     auto& crashLog = RtPbrSurvey::g_rrCrashLog;
     crashLog.Record("app.shutdown.begin");
     if (m_logFile)
@@ -3238,14 +3247,17 @@ void RtPbrSurveyApp::CreateSampleScenes()
     m_sampleScenes.push_back(Engine::SceneFactory::CreateHybridReflectionSpatialFilterTest());
 }
 
-void RtPbrSurveyApp::LoadSceneCpuData(int sceneIndex)
+void RtPbrSurveyApp::LoadSceneCpuData(int sceneIndex, bool cpuDataLoaded)
 {
     assert(sceneIndex >= 0 && sceneIndex < static_cast<int>(m_sampleScenes.size()));
 
     m_loadedSceneIndex = sceneIndex;
     m_loadedScene = m_sampleScenes[static_cast<size_t>(m_loadedSceneIndex)].get();
     m_selectedSceneIndex = m_loadedSceneIndex;
-    m_loadedScene->Load();
+    if (!cpuDataLoaded)
+    {
+        m_loadedScene->Load();
+    }
     m_meshScale = m_loadedScene->DefaultMeshScale();
     m_displayInstanceCount = m_loadedScene->DisplayInstanceCount();
     m_selectedMaterialIndex = 0;
@@ -3980,12 +3992,153 @@ void RtPbrSurveyApp::OpenSelectedScene()
     ResolvePendingHostAction();
 }
 
-void RtPbrSurveyApp::ExecuteOpenSelectedScene()
+void RtPbrSurveyApp::BeginMenuSceneLoad()
+{
+    if (m_menuSceneLoad.valid())
+    {
+        return;
+    }
+    if ((m_sceneResourcesLoaded && m_selectedSceneIndex == m_loadedSceneIndex) ||
+        IsAutomatedCaptureBlocking() || IsCaptureWorkPending() ||
+        m_captureRequestGate.GetPendingAction() != RtPbrSurvey::PendingHostAction::None)
+    {
+        OpenSelectedScene();
+        return;
+    }
+
+    m_menuSceneLoadIndex = m_selectedSceneIndex;
+    m_menuSceneLoadProgress = 0;
+    m_menuSceneLoadCancelled = false;
+    Engine::SampleScene* scene = m_sampleScenes[static_cast<size_t>(m_menuSceneLoadIndex)].get();
+    m_menuSceneLoadError.clear();
+    try
+    {
+        m_menuSceneLoad = std::async(std::launch::async, [this, scene]()
+        {
+            scene->LoadWithProgress([this](int progress)
+            {
+                if (m_menuSceneLoadCancelled.load(std::memory_order_relaxed))
+                {
+                    throw std::runtime_error("Scene load cancelled.");
+                }
+                m_menuSceneLoadProgress.store(progress, std::memory_order_relaxed);
+            });
+        });
+    }
+    catch (const std::exception& error)
+    {
+        m_menuSceneLoadError = error.what();
+    }
+}
+
+void RtPbrSurveyApp::PollMenuSceneLoad()
+{
+    if (!m_menuSceneLoad.valid() || m_menuSceneLoad.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+    {
+        return;
+    }
+
+    const bool actionPending =
+        m_captureRequestGate.GetPendingAction() != RtPbrSurvey::PendingHostAction::None;
+    const bool discardResult = actionPending || m_menuSceneLoadCancelled;
+    if (!discardResult && m_menuSceneLoadProgress < 90)
+    {
+        // Present the renderer preparation stage before starting the synchronous GPU work.
+        m_menuSceneLoadProgress = 90;
+        return;
+    }
+    try
+    {
+        m_menuSceneLoad.get();
+    }
+    catch (const std::exception& error)
+    {
+        if (!discardResult)
+        {
+            m_menuSceneLoadError = error.what();
+        }
+        return;
+    }
+
+    if (!discardResult)
+    {
+        m_selectedSceneIndex = m_menuSceneLoadIndex;
+        ExecuteOpenSelectedScene(true);
+        m_menuSceneLoadProgress = 100;
+    }
+}
+
+void RtPbrSurveyApp::DrawMenuSceneLoadDialog()
+{
+    constexpr const char* title = "Load Scene##MenuSceneLoad";
+    if ((m_menuSceneLoad.valid() || !m_menuSceneLoadError.empty()) && !ImGui::IsPopupOpen(title))
+    {
+        ImGui::OpenPopup(title);
+    }
+    if (ImGui::IsPopupOpen(title))
+    {
+        ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    }
+    if (ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    {
+        if (m_menuSceneLoad.valid())
+        {
+            const Engine::SampleScene& scene = *m_sampleScenes[static_cast<size_t>(m_menuSceneLoadIndex)];
+            const bool closing =
+                m_captureRequestGate.GetPendingAction() == RtPbrSurvey::PendingHostAction::CloseApplication;
+            if (closing)
+            {
+                ImGui::TextUnformatted("Waiting for the scene loader before closing...");
+            }
+            else if (m_menuSceneLoadCancelled)
+            {
+                ImGui::TextUnformatted("Cancelling after the current load step...");
+            }
+            else if (m_menuSceneLoadProgress == 90)
+            {
+                ImGui::Text("Preparing renderer for %s...", scene.Name());
+            }
+            else
+            {
+                ImGui::Text("Loading %s...", scene.Name());
+            }
+            ImGui::ProgressBar(m_menuSceneLoadProgress / 100.0f, ImVec2(240.0f, 0.0f));
+            ImGui::BeginDisabled(closing || m_menuSceneLoadCancelled);
+            if (ImGui::Button("Cancel"))
+            {
+                m_menuSceneLoadCancelled = true;
+            }
+            ImGui::EndDisabled();
+        }
+        else if (m_menuSceneLoadProgress == 100)
+        {
+            ImGui::TextUnformatted("Scene loaded.");
+            ImGui::ProgressBar(1.0f, ImVec2(240.0f, 0.0f));
+            m_menuSceneLoadProgress = 0;
+        }
+        else if (!m_menuSceneLoadError.empty())
+        {
+            ImGui::TextWrapped("Load failed: %s", m_menuSceneLoadError.c_str());
+            if (ImGui::Button("Close"))
+            {
+                m_menuSceneLoadError.clear();
+                ImGui::CloseCurrentPopup();
+            }
+        }
+        else
+        {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+}
+
+void RtPbrSurveyApp::ExecuteOpenSelectedScene(bool cpuDataLoaded)
 {
     m_evaluationRoi = {};
     if (m_selectedSceneIndex != m_loadedSceneIndex || !m_sceneResourcesLoaded)
     {
-        LoadSceneCpuData(m_selectedSceneIndex);
+        LoadSceneCpuData(m_selectedSceneIndex, cpuDataLoaded);
     }
 
     if (!m_sceneResourcesLoaded)
@@ -4407,6 +4560,7 @@ void RtPbrSurveyApp::InitializeImGui()
 
 void RtPbrSurveyApp::UpdateUiFrame()
 {
+    PollMenuSceneLoad();
     const auto thumbnailPlan =
         m_debugTextureThumbnailScheduler.BuildFramePlan(m_debugTextureThumbnailFrameIndex++);
     const bool hasThumbnail = std::any_of(thumbnailPlan.begin(),
@@ -4508,6 +4662,7 @@ void RtPbrSurveyApp::UpdateUiFrame()
             ImGui::End();
         }
     }
+    DrawMenuSceneLoadDialog();
     m_sceneRenderer.DrawToolUi();
     if (((m_appMode == AppMode::Running && m_debugUiVisible) || m_appMode == AppMode::SceneEditorEdit) &&
         m_sceneRenderer.IsScreenshotCaptureIdle())

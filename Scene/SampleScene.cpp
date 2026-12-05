@@ -366,10 +366,15 @@ const char* GltfGridBenchmarkScene::Name() const
 
 void GltfGridBenchmarkScene::Load()
 {
+    LoadWithProgress({});
+}
+
+void GltfGridBenchmarkScene::LoadWithProgress(const std::function<void(int)>& reportProgress)
+{
     if (m_assetDesc.path != nullptr)
     {
         GltfMeshData gltfMesh;
-        const bool loaded = LoadGltfMesh(ResolveGltfAssetPath(m_assetDesc.path), gltfMesh);
+        const bool loaded = LoadGltfMesh(ResolveGltfAssetPath(m_assetDesc.path), gltfMesh, nullptr, reportProgress);
         assert(loaded);
         if (loaded)
         {
@@ -584,12 +589,17 @@ const char* GltfObjectViewerScene::Name() const
 
 void GltfObjectViewerScene::Load()
 {
+    LoadWithProgress({});
+}
+
+void GltfObjectViewerScene::LoadWithProgress(const std::function<void(int)>& reportProgress)
+{
     if (m_assetDesc.path != nullptr)
     {
         GltfMeshData gltfMesh;
         std::vector<GltfImportDiagnostic> diagnostics;
         const std::string path = ResolveGltfAssetPath(m_assetDesc.path);
-        if (!LoadGltfMesh(path, gltfMesh, &diagnostics))
+        if (!LoadGltfMesh(path, gltfMesh, &diagnostics, reportProgress))
         {
             std::string message = "Failed to load glTF viewer model: " + path;
             for (const GltfImportDiagnostic& diagnostic : diagnostics)

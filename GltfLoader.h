@@ -3,6 +3,7 @@
 
 #include <DirectXMath.h>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -86,7 +87,8 @@ struct GltfImportDiagnostic
 };
 
 bool LoadGltfMesh(const std::string& path, GltfMeshData& outMesh,
-                  std::vector<GltfImportDiagnostic>* diagnostics = nullptr);
+                  std::vector<GltfImportDiagnostic>* diagnostics = nullptr,
+                  const std::function<void(int)>& reportProgress = {});
 
 namespace Engine
 {

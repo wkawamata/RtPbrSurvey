@@ -152,7 +152,7 @@ void DrawSceneSelectUi(RtPbrSurveyApp& app, bool& evaluationCasesWindowOpen)
     ImGui::BeginDisabled(!viewerSelectionActive);
     if (ImGui::Button("Load Scene"))
     {
-        app.OpenSelectedScene();
+        app.BeginMenuSceneLoad();
     }
     ImGui::EndDisabled();
     ImGui::PopID();
@@ -188,7 +188,7 @@ void DrawSceneSelectUi(RtPbrSurveyApp& app, bool& evaluationCasesWindowOpen)
     ImGui::BeginDisabled(!benchmarkSelectionActive);
     if (ImGui::Button("Load Scene"))
     {
-        app.OpenSelectedScene();
+        app.BeginMenuSceneLoad();
     }
     ImGui::EndDisabled();
     ImGui::PopID();
@@ -234,7 +234,7 @@ void DrawSceneSelectUi(RtPbrSurveyApp& app, bool& evaluationCasesWindowOpen)
     ImGui::BeginDisabled(!demoSelectionActive);
     if (ImGui::Button("Load Scene"))
     {
-        app.OpenSelectedScene();
+        app.BeginMenuSceneLoad();
     }
     ImGui::EndDisabled();
 
