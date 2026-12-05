@@ -94,12 +94,16 @@ void DrawSceneSelectUi(RtPbrSurveyApp& app, bool& evaluationCasesWindowOpen)
     if (ImGui::BeginCombo("Asset", viewerPreview))
     {
         int bistroIndex = -1;
+        int bistroNightIndex = -1;
         for (int i = 0; i < app.m_gltfViewerCount; ++i)
         {
             if (std::strcmp(app.m_sampleScenes[static_cast<size_t>(i)]->Name(), "Bistro") == 0)
             {
                 bistroIndex = i;
-                break;
+            }
+            if (std::strcmp(app.m_sampleScenes[static_cast<size_t>(i)]->Name(), "Bistro Night") == 0)
+            {
+                bistroNightIndex = i;
             }
         }
 
@@ -121,12 +125,16 @@ void DrawSceneSelectUi(RtPbrSurveyApp& app, bool& evaluationCasesWindowOpen)
         bool bistroDrawn = false;
         for (int i = 0; i < app.m_gltfViewerCount; ++i)
         {
-            if (i != bistroIndex)
+            if (i != bistroIndex && i != bistroNightIndex)
             {
                 drawAsset(i);
                 if (bistroIndex >= 0 && std::strcmp(app.m_sampleScenes[static_cast<size_t>(i)]->Name(), "Sponza") == 0)
                 {
                     drawAsset(bistroIndex);
+                    if (bistroNightIndex >= 0)
+                    {
+                        drawAsset(bistroNightIndex);
+                    }
                     bistroDrawn = true;
                 }
             }
@@ -134,6 +142,10 @@ void DrawSceneSelectUi(RtPbrSurveyApp& app, bool& evaluationCasesWindowOpen)
         if (bistroIndex >= 0 && !bistroDrawn)
         {
             drawAsset(bistroIndex);
+            if (bistroNightIndex >= 0)
+            {
+                drawAsset(bistroNightIndex);
+            }
         }
         ImGui::EndCombo();
     }
