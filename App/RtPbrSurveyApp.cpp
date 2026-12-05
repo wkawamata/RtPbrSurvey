@@ -550,6 +550,12 @@ void RtPbrSurveyApp::OnInit()
             m_evaluationStatus = "Load failed: " + evaluationLoadError;
             DBG_PRINT("Evaluation state load failed: %s\n", evaluationLoadError.c_str());
         }
+        const std::filesystem::path bundledCases = defaultsPath.parent_path() / L"EvaluationCases" / L"Bistro.json";
+        if (!m_evaluationStates.LoadBundled(bundledCases, &evaluationLoadError))
+        {
+            m_evaluationStatus = "Bundled evaluation cases failed to load: " + evaluationLoadError;
+            DBG_PRINT("Bundled evaluation case load failed: %s\n", evaluationLoadError.c_str());
+        }
     }
 
     if (!m_commandLineOptions.sceneFilePath.empty())
