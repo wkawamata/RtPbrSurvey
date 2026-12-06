@@ -2,6 +2,7 @@
 
 #include "imgui.h"
 #include <algorithm>
+#include <cmath>
 
 namespace ImGuiWidgets
 {
@@ -111,6 +112,20 @@ inline bool SliderFloatWithControls(const char* label,
     DrawSliderControlLabel(label);
     EndSliderControl();
     return changed;
+}
+
+inline bool ExposureEvSlider(float* exposure)
+{
+    constexpr float minEv = -10.0f;
+    const float maxEv = std::log2(1000.0f);
+    float ev = std::log2((std::max)(*exposure, std::exp2(minEv)));
+    if (!SliderFloatWithControls("Exposure (EV)", &ev, minEv, maxEv, 1.0f, 0.0f, "%.2f",
+                                 ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoRoundToFormat))
+    {
+        return false;
+    }
+    *exposure = (std::min)(1000.0f, std::exp2(ev));
+    return true;
 }
 
 inline bool SliderIntWithControls(
