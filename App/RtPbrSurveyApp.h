@@ -204,6 +204,7 @@ private:
     int m_gltfSceneCount = 0;
     Engine::SampleScene* m_loadedScene = nullptr;
     int m_loadedSceneIndex = -1;
+    uint64_t m_particleSettingsGeneration = 0;
     int m_selectedSceneIndex = kDefaultSceneIndex;
     AppMode m_appMode = AppMode::TopMenu;
     bool m_sceneResourcesLoaded = false;
