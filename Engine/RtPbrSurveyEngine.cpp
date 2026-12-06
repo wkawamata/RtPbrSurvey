@@ -737,7 +737,13 @@ void RtPbrSurveyEngine::SetLightingParams(const LightingParams& params)
 {
     LightingParams validated = params;
     RtPbrSurvey::ValidateDirectLights(validated.lights);
+    if (!std::isfinite(validated.emissiveMultiplier) || validated.emissiveMultiplier < 0.0f)
+    {
+        validated.emissiveMultiplier = 1.0f;
+    }
+    const bool emissiveMultiplierChanged = m_lightingParams.emissiveMultiplier != validated.emissiveMultiplier;
     const bool reflectionHistoryChanged =
+        emissiveMultiplierChanged ||
         m_lightingParams.lights != validated.lights ||
         m_lightingParams.primaryShadowLightId != validated.primaryShadowLightId ||
         m_lightingParams.iblIntensity != params.iblIntensity ||
@@ -749,6 +755,11 @@ void RtPbrSurveyEngine::SetLightingParams(const LightingParams& params)
         reflectionHistoryChanged || m_lightingParams.skyboxEnabled != params.skyboxEnabled;
 
     m_lightingParams = std::move(validated);
+    if (emissiveMultiplierChanged && m_materialBuffer.Resource() != nullptr)
+    {
+        WaitForGpu();
+        m_materialBuffer.Update(m_materialData, m_lightingParams.emissiveMultiplier);
+    }
     if (reflectionHistoryChanged)
     {
         InvalidateReflectionHistory();
@@ -1350,7 +1361,7 @@ void RtPbrSurveyEngine::SetMaterialParams(UINT materialIndex, const MaterialPara
         material.transmissionIor = params.transmissionIor;
         material.volumeAbsorption = params.volumeAbsorption;
     }
-    m_materialBuffer.Update(m_materialData);
+    m_materialBuffer.Update(m_materialData, m_lightingParams.emissiveMultiplier);
     if (reflectionHistoryChanged)
     {
         InvalidateReflectionHistory();
@@ -4436,7 +4447,8 @@ void RtPbrSurveyEngine::CreateSceneMaterialResources()
         m_materialData.push_back(m);
     }
 
-    m_materialBuffer.Create(m_graphicsDevice.Device(), m_descriptorHeapAllocator, m_materialData);
+    m_materialBuffer.Create(m_graphicsDevice.Device(), m_descriptorHeapAllocator, m_materialData,
+                            m_lightingParams.emissiveMultiplier);
 }
 
 void RtPbrSurveyEngine::UpdateEmissiveTriangleBuffer()
@@ -4453,7 +4465,8 @@ void RtPbrSurveyEngine::UpdateEmissiveTriangleBuffer()
             effectiveMaterials[index].emissiveScale = 0.0f;
             continue;
         }
-        effectiveMaterials[index].emissiveScale = m_materialData[index].emissiveScale;
+        effectiveMaterials[index].emissiveScale =
+            m_materialData[index].emissiveScale * m_lightingParams.emissiveMultiplier;
         effectiveMaterials[index].emissiveFactor = {m_materialData[index].emissiveFactor[0],
             m_materialData[index].emissiveFactor[1], m_materialData[index].emissiveFactor[2]};
     }

@@ -493,7 +493,7 @@
       "environment": {
         "backgroundIntensity": 0.03999999910593033,
         "colorPanelIntensity": 0.0,
-        "fillIntensity": 0.02,
+        "fillIntensity": 0.0,
         "groundColor": [
           0.3499999940395355,
           0.44999998807907104,
@@ -549,6 +549,7 @@
         "diffuseIblEnabled": true,
         "directLightEnabled": true,
         "emissiveEnabled": true,
+        "emissiveMultiplier": 10.4,
         "iblDebugExposure": 0.25,
         "iblDebugMip": 0.0,
         "iblIntensity": 1.0,
