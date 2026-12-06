@@ -9,7 +9,8 @@ namespace Engine
 
 void MaterialBuffer::Create(ID3D12Device* device,
                             SimpleDescriptorHeapAllocator& descriptorHeapAllocator,
-                            const std::vector<Material>& materials, float emissiveMultiplier)
+                            const std::vector<Material>& materials, float emissiveMultiplier,
+                            const std::vector<EmissiveMaterialOverride>& emissiveOverrides)
 {
     assert(materials.size() >= kMaterialCount);
     const UINT materialBufferSize = sizeof(Material) * kMaterialCount;
@@ -35,10 +36,11 @@ void MaterialBuffer::Create(ID3D12Device* device,
     m_rawSrv = descriptorHeapAllocator.Allocate();
     device->CreateShaderResourceView(m_buffer.Get(), &rawSrvDesc, m_rawSrv.Cpu());
 
-    Update(materials, emissiveMultiplier);
+    Update(materials, emissiveMultiplier, emissiveOverrides);
 }
 
-void MaterialBuffer::Update(const std::vector<Material>& materials, float emissiveMultiplier)
+void MaterialBuffer::Update(const std::vector<Material>& materials, float emissiveMultiplier,
+                            const std::vector<EmissiveMaterialOverride>& emissiveOverrides)
 {
     assert(materials.size() >= kMaterialCount);
     assert(m_buffer != nullptr);
@@ -53,6 +55,21 @@ void MaterialBuffer::Update(const std::vector<Material>& materials, float emissi
         {
             pMaterialDataBegin[index].emissiveScale = materials[index].emissiveScale * emissiveMultiplier;
         }
+    }
+    // Overrides replace the base emissive term; the global multiplier still
+    // applies on top, exactly as if the material had shipped this way.
+    for (const EmissiveMaterialOverride& emissiveOverride : emissiveOverrides)
+    {
+        if (emissiveOverride.materialIndex >= kMaterialCount)
+        {
+            continue;
+        }
+        Material& target = pMaterialDataBegin[emissiveOverride.materialIndex];
+        target.emissiveTexIndex = emissiveOverride.emissiveTexIndex;
+        target.emissiveScale = emissiveOverride.emissiveScale * emissiveMultiplier;
+        target.emissiveFactor[0] = emissiveOverride.emissiveFactor[0];
+        target.emissiveFactor[1] = emissiveOverride.emissiveFactor[1];
+        target.emissiveFactor[2] = emissiveOverride.emissiveFactor[2];
     }
     m_buffer->Unmap(0, nullptr);
 }

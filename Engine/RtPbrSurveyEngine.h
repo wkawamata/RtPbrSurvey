@@ -196,6 +196,21 @@ public:
         bool specularIblEnabled = true;
         bool emissiveEnabled = true;
         float emissiveMultiplier = 1.0f;
+        // Per-scene emissive calibration by material name. Empty unless a
+        // scene preset or config declares overrides; names that do not
+        // resolve against the loaded scene are ignored.
+        struct EmissiveOverride
+        {
+            std::string materialName;
+            float emissiveFactor[3] = {1.0f, 1.0f, 1.0f};
+            float emissiveScale = 1.0f;
+            // When non-empty, the emissive texture is borrowed from the
+            // named material instead of the material's own. A material
+            // without an emissive texture emits nothing in this renderer,
+            // so a textureless material can only gain emission this way.
+            std::string emissiveTextureFromMaterial;
+        };
+        std::vector<EmissiveOverride> emissiveOverrides;
         float iblDebugMip = 0.0f;
         float iblDebugExposure = 0.25f;
     };
@@ -1539,6 +1554,7 @@ private:
 
     Engine::Scene m_scene;
     std::vector<Engine::Material> m_materialData;
+    std::vector<Engine::EmissiveMaterialOverride> m_resolvedEmissiveOverrides;
     LightingParams m_lightingParams;
     ShadowSettings m_shadowSettings;
     HybridReflectionSettings m_hybridReflectionSettings;
@@ -1988,6 +2004,7 @@ private:
     void CreateSceneMaterialResources();
     void CreateInstanceBuffers();
     void UpdateEmissiveTriangleBuffer();
+    void ResolveEmissiveOverrides();
     void BuildAccelerationStructures();
     void RebuildAccelerationStructures();
     void ReleaseSceneResources();

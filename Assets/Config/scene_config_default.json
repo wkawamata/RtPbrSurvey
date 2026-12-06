@@ -550,6 +550,27 @@
         "directLightEnabled": true,
         "emissiveEnabled": true,
         "emissiveMultiplier": 10.4,
+        "emissiveOverrides": [
+          {
+            "emissiveFactor": [
+              100.0,
+              100.0,
+              100.0
+            ],
+            "emissiveScale": 1.0,
+            "emissiveTextureFrom": "LMBR_000018b_bulb",
+            "material": "LMBR_0000189_glass"
+          },
+          {
+            "emissiveFactor": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "emissiveScale": 0.0,
+            "material": "LMBR_000018b_bulb"
+          }
+        ],
         "iblDebugExposure": 0.25,
         "iblDebugMip": 0.0,
         "iblIntensity": 1.0,

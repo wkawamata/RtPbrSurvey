@@ -135,6 +135,8 @@ struct SceneMesh
     std::vector<DirectX::XMFLOAT4> pathTracingCornerTangents;
     std::vector<Range> ranges;
     std::vector<SceneMaterial> materials;
+    // Parallel to materials; empty for sources without material names.
+    std::vector<std::string> materialNames;
     int materialIndex = 0;
     std::vector<SceneTexture> textures;
 };
