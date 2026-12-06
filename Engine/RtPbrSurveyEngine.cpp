@@ -741,9 +741,37 @@ void RtPbrSurveyEngine::SetLightingParams(const LightingParams& params)
     {
         validated.emissiveMultiplier = 1.0f;
     }
+    for (LightingParams::EmissiveOverride& emissiveOverride : validated.emissiveOverrides)
+    {
+        // Invalid override values fail safe to no emission.
+        for (float& channel : emissiveOverride.emissiveFactor)
+        {
+            if (!std::isfinite(channel) || channel < 0.0f)
+            {
+                channel = 0.0f;
+            }
+        }
+        if (!std::isfinite(emissiveOverride.emissiveScale) || emissiveOverride.emissiveScale < 0.0f)
+        {
+            emissiveOverride.emissiveScale = 0.0f;
+        }
+    }
     const bool emissiveMultiplierChanged = m_lightingParams.emissiveMultiplier != validated.emissiveMultiplier;
+    bool emissiveOverridesChanged =
+        m_lightingParams.emissiveOverrides.size() != validated.emissiveOverrides.size();
+    for (size_t index = 0; !emissiveOverridesChanged && index < validated.emissiveOverrides.size(); ++index)
+    {
+        const LightingParams::EmissiveOverride& current = m_lightingParams.emissiveOverrides[index];
+        const LightingParams::EmissiveOverride& next = validated.emissiveOverrides[index];
+        emissiveOverridesChanged = current.materialName != next.materialName ||
+            current.emissiveTextureFromMaterial != next.emissiveTextureFromMaterial ||
+            current.emissiveScale != next.emissiveScale || current.emissiveFactor[0] != next.emissiveFactor[0] ||
+            current.emissiveFactor[1] != next.emissiveFactor[1] ||
+            current.emissiveFactor[2] != next.emissiveFactor[2];
+    }
+    const bool emissiveSettingsChanged = emissiveMultiplierChanged || emissiveOverridesChanged;
     const bool reflectionHistoryChanged =
-        emissiveMultiplierChanged ||
+        emissiveSettingsChanged ||
         m_lightingParams.lights != validated.lights ||
         m_lightingParams.primaryShadowLightId != validated.primaryShadowLightId ||
         m_lightingParams.iblIntensity != params.iblIntensity ||
@@ -755,10 +783,11 @@ void RtPbrSurveyEngine::SetLightingParams(const LightingParams& params)
         reflectionHistoryChanged || m_lightingParams.skyboxEnabled != params.skyboxEnabled;
 
     m_lightingParams = std::move(validated);
-    if (emissiveMultiplierChanged && m_materialBuffer.Resource() != nullptr)
+    if (emissiveSettingsChanged && m_materialBuffer.Resource() != nullptr)
     {
         WaitForGpu();
-        m_materialBuffer.Update(m_materialData, m_lightingParams.emissiveMultiplier);
+        ResolveEmissiveOverrides();
+        m_materialBuffer.Update(m_materialData, m_lightingParams.emissiveMultiplier, m_resolvedEmissiveOverrides);
     }
     if (reflectionHistoryChanged)
     {
@@ -1361,7 +1390,7 @@ void RtPbrSurveyEngine::SetMaterialParams(UINT materialIndex, const MaterialPara
         material.transmissionIor = params.transmissionIor;
         material.volumeAbsorption = params.volumeAbsorption;
     }
-    m_materialBuffer.Update(m_materialData, m_lightingParams.emissiveMultiplier);
+    m_materialBuffer.Update(m_materialData, m_lightingParams.emissiveMultiplier, m_resolvedEmissiveOverrides);
     if (reflectionHistoryChanged)
     {
         InvalidateReflectionHistory();
@@ -4447,8 +4476,57 @@ void RtPbrSurveyEngine::CreateSceneMaterialResources()
         m_materialData.push_back(m);
     }
 
+    ResolveEmissiveOverrides();
     m_materialBuffer.Create(m_graphicsDevice.Device(), m_descriptorHeapAllocator, m_materialData,
-                            m_lightingParams.emissiveMultiplier);
+                            m_lightingParams.emissiveMultiplier, m_resolvedEmissiveOverrides);
+}
+
+void RtPbrSurveyEngine::ResolveEmissiveOverrides()
+{
+    m_resolvedEmissiveOverrides.clear();
+    const Engine::SceneMesh* mesh = m_scene.mesh;
+    if (mesh == nullptr || m_lightingParams.emissiveOverrides.empty())
+    {
+        return;
+    }
+    const auto findMaterialIndex = [&mesh](const std::string& name) -> int
+    {
+        const size_t count = (std::min)(mesh->materialNames.size(), mesh->materials.size());
+        for (size_t index = 0; index < count; ++index)
+        {
+            if (mesh->materialNames[index] == name)
+            {
+                return static_cast<int>(index);
+            }
+        }
+        return -1;
+    };
+    for (const LightingParams::EmissiveOverride& emissiveOverride : m_lightingParams.emissiveOverrides)
+    {
+        const int materialIndex = findMaterialIndex(emissiveOverride.materialName);
+        if (materialIndex < 0 || materialIndex >= static_cast<int>(m_materialData.size()))
+        {
+            continue;
+        }
+        int textureMaterialIndex = materialIndex;
+        if (!emissiveOverride.emissiveTextureFromMaterial.empty())
+        {
+            const int donorIndex = findMaterialIndex(emissiveOverride.emissiveTextureFromMaterial);
+            if (donorIndex >= 0 && donorIndex < static_cast<int>(m_materialData.size()))
+            {
+                textureMaterialIndex = donorIndex;
+            }
+        }
+        Engine::EmissiveMaterialOverride resolved;
+        resolved.materialIndex = static_cast<uint32_t>(materialIndex);
+        resolved.emissiveFactor[0] = emissiveOverride.emissiveFactor[0];
+        resolved.emissiveFactor[1] = emissiveOverride.emissiveFactor[1];
+        resolved.emissiveFactor[2] = emissiveOverride.emissiveFactor[2];
+        resolved.emissiveScale = emissiveOverride.emissiveScale;
+        resolved.emissiveTexIndex = m_materialData[textureMaterialIndex].emissiveTexIndex;
+        resolved.emissiveSceneTexIndex = mesh->materials[textureMaterialIndex].emissiveTexIndex;
+        m_resolvedEmissiveOverrides.push_back(resolved);
+    }
 }
 
 void RtPbrSurveyEngine::UpdateEmissiveTriangleBuffer()
@@ -4469,6 +4547,23 @@ void RtPbrSurveyEngine::UpdateEmissiveTriangleBuffer()
             m_materialData[index].emissiveScale * m_lightingParams.emissiveMultiplier;
         effectiveMaterials[index].emissiveFactor = {m_materialData[index].emissiveFactor[0],
             m_materialData[index].emissiveFactor[1], m_materialData[index].emissiveFactor[2]};
+    }
+    // Keep the sampling table consistent with the material buffer: the same
+    // resolved overrides, including the borrowed emissive texture the table
+    // requires before a material can emit at all.
+    for (const Engine::EmissiveMaterialOverride& emissiveOverride : m_resolvedEmissiveOverrides)
+    {
+        if (emissiveOverride.materialIndex >= effectiveMaterials.size() ||
+            emissiveOverride.materialIndex >= m_materialData.size() ||
+            (m_materialData[emissiveOverride.materialIndex].flags & Engine::kMaterialFlagUnlit) != 0)
+        {
+            continue;
+        }
+        Engine::SceneMaterial& material = effectiveMaterials[emissiveOverride.materialIndex];
+        material.emissiveScale = emissiveOverride.emissiveScale * m_lightingParams.emissiveMultiplier;
+        material.emissiveFactor = {emissiveOverride.emissiveFactor[0], emissiveOverride.emissiveFactor[1],
+            emissiveOverride.emissiveFactor[2]};
+        material.emissiveTexIndex = emissiveOverride.emissiveSceneTexIndex;
     }
     bool changed = m_emissiveTriangleVersion == 0 || mesh != m_emissiveSourceMesh ||
         instanceCount != m_emissiveSourceInstances.size() ||
