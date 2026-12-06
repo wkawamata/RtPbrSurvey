@@ -156,6 +156,10 @@ void RtPbrSurveyEngine::AddFrameScenePasses(const Engine::PathTracingReconstruct
         if (!m_rasterBenchmarkMode)
         {
             AddPass(MakeDebugLinePass());
+            if (m_particleSettings.enabled)
+            {
+                AddPass(MakeParticlePass());
+            }
         }
         if (ShouldRunTemporalUpscaler())
         {
@@ -1574,6 +1578,18 @@ auto RtPbrSurveyEngine::MakeDebugLinePass() -> RenderPass
         .Rtv(RtvName::LightPass)
         .Dsv(DsvName::Depth)
         .Operation(Op::DebugLine, &RtPbrSurveyEngine::ExecuteDebugLinePass)
+        .Build();
+}
+
+auto RtPbrSurveyEngine::MakeParticlePass() -> RenderPass
+{
+    return m_renderGraphRuntime.Authoring()
+        .CreatePass(L"ParticlePass")
+        .Reads({{kDepthStencilResourceName, D3D12_RESOURCE_STATE_DEPTH_READ}})
+        .Writes({{kLightPassRenderTargetResourceName, D3D12_RESOURCE_STATE_RENDER_TARGET}})
+        .Rtv(RtvName::LightPass)
+        .Dsv(DsvName::Depth)
+        .Operation(Op::Particle, &RtPbrSurveyEngine::ExecuteParticlePass)
         .Build();
 }
 
