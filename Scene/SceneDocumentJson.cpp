@@ -98,9 +98,230 @@ bool Float4FromJson(const json& value, SceneFloat4& destination)
     return IsFinite(destination);
 }
 
+bool Float2FromJson(const json& value, SceneFloat2& destination)
+{
+    if (!value.is_array() || value.size() != 2 || !value[0].is_number() || !value[1].is_number())
+    {
+        return false;
+    }
+    destination = {value[0].get<float>(), value[1].get<float>()};
+    return IsFinite(destination.x) && IsFinite(destination.y);
+}
+
+json Float2ToJson(const SceneFloat2& value)
+{
+    return {value.x, value.y};
+}
+
 json Float3ToJson(const SceneFloat3& value)
 {
     return {value.x, value.y, value.z};
+}
+
+const char* ParticleBlendModeName(SceneParticleBlendMode mode)
+{
+    switch (mode)
+    {
+    case SceneParticleBlendMode::Alpha:
+        return "alpha";
+    case SceneParticleBlendMode::Additive:
+        return "additive";
+    }
+    return "unknown";
+}
+
+bool ParticleBlendModeFromJson(const json& value, SceneParticleBlendMode& mode)
+{
+    if (!value.is_string())
+    {
+        return false;
+    }
+    const std::string name = value.get<std::string>();
+    if (name == "alpha")
+    {
+        mode = SceneParticleBlendMode::Alpha;
+        return true;
+    }
+    if (name == "additive")
+    {
+        mode = SceneParticleBlendMode::Additive;
+        return true;
+    }
+    return false;
+}
+
+const char* ParticleGeneratorKindName(SceneParticleGeneratorKind kind)
+{
+    switch (kind)
+    {
+    case SceneParticleGeneratorKind::List:
+        return "list";
+    case SceneParticleGeneratorKind::Sphere:
+        return "sphere";
+    case SceneParticleGeneratorKind::Grid:
+        return "grid";
+    }
+    return "unknown";
+}
+
+bool ParticleGeneratorKindFromJson(const json& value, SceneParticleGeneratorKind& kind)
+{
+    if (!value.is_string())
+    {
+        return false;
+    }
+    const std::string name = value.get<std::string>();
+    if (name == "list")
+    {
+        kind = SceneParticleGeneratorKind::List;
+        return true;
+    }
+    if (name == "sphere")
+    {
+        kind = SceneParticleGeneratorKind::Sphere;
+        return true;
+    }
+    if (name == "grid")
+    {
+        kind = SceneParticleGeneratorKind::Grid;
+        return true;
+    }
+    return false;
+}
+
+bool UnsignedFromJson(const json& value, uint32_t& destination)
+{
+    if (!value.is_number_unsigned() && !value.is_number_integer())
+    {
+        return false;
+    }
+    const int64_t signedValue = value.get<int64_t>();
+    if (signedValue < 0 || signedValue > 0xffffffffLL)
+    {
+        return false;
+    }
+    destination = static_cast<uint32_t>(signedValue);
+    return true;
+}
+
+bool ParseParticles(const json& value, SceneParticles& particles, std::string* error)
+{
+    auto fail = [error](const char* message)
+    {
+        if (error != nullptr)
+        {
+            *error = message;
+        }
+        return false;
+    };
+    if (!IsKnownFields(value, {"blendMode", "capacity", "texture", "defaultSize", "defaultColor", "generator"}))
+    {
+        return fail("Invalid particles fields.");
+    }
+    if (value.contains("blendMode") && !ParticleBlendModeFromJson(value.at("blendMode"), particles.blendMode))
+    {
+        return fail("Invalid particle blend mode.");
+    }
+    if (value.contains("capacity") && !UnsignedFromJson(value.at("capacity"), particles.capacity))
+    {
+        return fail("Invalid particle capacity.");
+    }
+    if (value.contains("texture") && !RequireString(value, "texture", particles.texturePath, error))
+    {
+        return false;
+    }
+    if (value.contains("defaultSize") && !Float2FromJson(value.at("defaultSize"), particles.defaultSize))
+    {
+        return fail("Invalid particle default size.");
+    }
+    if (value.contains("defaultColor") && !Float4FromJson(value.at("defaultColor"), particles.defaultColor))
+    {
+        return fail("Invalid particle default color.");
+    }
+    if (!value.contains("generator") || !value.at("generator").is_object())
+    {
+        return fail("Particles require a generator object.");
+    }
+    const json& generator = value.at("generator");
+    SceneParticleGenerator& parsed = particles.generator;
+    if (!generator.contains("kind") || !ParticleGeneratorKindFromJson(generator.at("kind"), parsed.kind))
+    {
+        return fail("Invalid particle generator kind.");
+    }
+    switch (parsed.kind)
+    {
+    case SceneParticleGeneratorKind::Sphere:
+        if (!IsKnownFields(generator, {"kind", "center", "radius", "count"}) ||
+            !generator.contains("center") || !Float3FromJson(generator.at("center"), parsed.center) ||
+            !generator.contains("radius") || !generator.at("radius").is_number() ||
+            !generator.contains("count") || !UnsignedFromJson(generator.at("count"), parsed.count))
+        {
+            return fail("Invalid sphere particle generator.");
+        }
+        parsed.radius = generator.at("radius").get<float>();
+        break;
+    case SceneParticleGeneratorKind::Grid:
+        if (!IsKnownFields(generator, {"kind", "center", "spacing", "counts"}) ||
+            !generator.contains("center") || !Float3FromJson(generator.at("center"), parsed.center) ||
+            !generator.contains("spacing") || !Float3FromJson(generator.at("spacing"), parsed.spacing) ||
+            !generator.contains("counts") || !generator.at("counts").is_array() ||
+            generator.at("counts").size() != 3)
+        {
+            return fail("Invalid grid particle generator.");
+        }
+        for (size_t i = 0; i < 3; ++i)
+        {
+            if (!UnsignedFromJson(generator.at("counts")[i], parsed.counts[i]))
+            {
+                return fail("Invalid grid particle counts.");
+            }
+        }
+        break;
+    case SceneParticleGeneratorKind::List:
+        if (!IsKnownFields(generator, {"kind", "items"}) || !generator.contains("items") ||
+            !generator.at("items").is_array())
+        {
+            return fail("Invalid list particle generator.");
+        }
+        for (const json& itemValue : generator.at("items"))
+        {
+            SceneParticleItem item;
+            if (!IsKnownFields(itemValue, {"position", "size", "rotation", "color"}) ||
+                !itemValue.contains("position") || !Float3FromJson(itemValue.at("position"), item.position))
+            {
+                return fail("Invalid particle list item.");
+            }
+            if (itemValue.contains("size"))
+            {
+                SceneFloat2 size;
+                if (!Float2FromJson(itemValue.at("size"), size))
+                {
+                    return fail("Invalid particle list item size.");
+                }
+                item.size = size;
+            }
+            if (itemValue.contains("rotation"))
+            {
+                if (!itemValue.at("rotation").is_number())
+                {
+                    return fail("Invalid particle list item rotation.");
+                }
+                item.rotation = itemValue.at("rotation").get<float>();
+            }
+            if (itemValue.contains("color"))
+            {
+                SceneFloat4 color;
+                if (!Float4FromJson(itemValue.at("color"), color))
+                {
+                    return fail("Invalid particle list item color.");
+                }
+                item.color = color;
+            }
+            parsed.items.push_back(item);
+        }
+        break;
+    }
+    return true;
 }
 
 json Float4ToJson(const SceneFloat4& value)
@@ -412,6 +633,49 @@ bool ValidateSceneDocument(const SceneDocument& document, std::string* error)
             return fail("Turntable requires a visible root mesh node without children and finite rotation/translation settings and a positive translation period.");
         }
     }
+    if (document.particles)
+    {
+        const SceneParticles& particles = *document.particles;
+        const SceneParticleGenerator& generator = particles.generator;
+        constexpr uint32_t kMaxSceneParticles = 1000000;
+        uint64_t generatedCount = 0;
+        bool generatorValid = IsFinite(generator.center);
+        switch (generator.kind)
+        {
+        case SceneParticleGeneratorKind::Sphere:
+            generatedCount = generator.count;
+            generatorValid = generatorValid && IsFinite(generator.radius) && generator.radius > 0.0f &&
+                generator.count > 0;
+            break;
+        case SceneParticleGeneratorKind::Grid:
+            generatedCount = static_cast<uint64_t>(generator.counts[0]) * generator.counts[1] * generator.counts[2];
+            generatorValid = generatorValid && IsFinite(generator.spacing) && generator.spacing.x > 0.0f &&
+                generator.spacing.y > 0.0f && generator.spacing.z > 0.0f && generator.counts[0] > 0 &&
+                generator.counts[1] > 0 && generator.counts[2] > 0;
+            break;
+        case SceneParticleGeneratorKind::List:
+            generatedCount = generator.items.size();
+            generatorValid = generatorValid && !generator.items.empty();
+            for (const SceneParticleItem& item : generator.items)
+            {
+                generatorValid = generatorValid && IsFinite(item.position) &&
+                    (!item.size || (IsFinite(item.size->x) && IsFinite(item.size->y) && item.size->x > 0.0f &&
+                                    item.size->y > 0.0f)) &&
+                    (!item.rotation || IsFinite(*item.rotation)) && (!item.color || IsFinite(*item.color));
+            }
+            break;
+        }
+        if (!generatorValid || generatedCount == 0 || generatedCount > kMaxSceneParticles ||
+            particles.capacity > kMaxSceneParticles ||
+            (particles.capacity != 0 && particles.capacity < generatedCount) ||
+            !IsFinite(particles.defaultSize.x) || !IsFinite(particles.defaultSize.y) ||
+            particles.defaultSize.x <= 0.0f || particles.defaultSize.y <= 0.0f ||
+            !IsFinite(particles.defaultColor) ||
+            (!particles.texturePath.empty() && !IsRelativePath(particles.texturePath)))
+        {
+            return fail("Particle values are invalid.");
+        }
+    }
     if (!IsFinite(document.camera.position) || !IsFinite(document.camera.target) || !IsFinite(document.camera.up) ||
         !IsFinite(document.camera.verticalFovDegrees) || !IsFinite(document.camera.orthographicHeight) ||
         !IsFinite(document.camera.lensShiftX) || !IsFinite(document.camera.lensShiftY) ||
@@ -523,6 +787,54 @@ bool SerializeSceneDocument(const SceneDocument& document, std::string& jsonText
             {"translationAmplitude", Float3ToJson(document.turntable->translationAmplitude)},
             {"translationPeriodSeconds", document.turntable->translationPeriodSeconds}};
     }
+    if (document.particles)
+    {
+        const SceneParticles& particles = *document.particles;
+        const SceneParticleGenerator& generator = particles.generator;
+        json generatorJson = {{"kind", ParticleGeneratorKindName(generator.kind)}};
+        switch (generator.kind)
+        {
+        case SceneParticleGeneratorKind::Sphere:
+            generatorJson["center"] = Float3ToJson(generator.center);
+            generatorJson["radius"] = generator.radius;
+            generatorJson["count"] = generator.count;
+            break;
+        case SceneParticleGeneratorKind::Grid:
+            generatorJson["center"] = Float3ToJson(generator.center);
+            generatorJson["spacing"] = Float3ToJson(generator.spacing);
+            generatorJson["counts"] = {generator.counts[0], generator.counts[1], generator.counts[2]};
+            break;
+        case SceneParticleGeneratorKind::List:
+        {
+            json items = json::array();
+            for (const SceneParticleItem& item : generator.items)
+            {
+                json itemJson = {{"position", Float3ToJson(item.position)}};
+                if (item.size)
+                {
+                    itemJson["size"] = Float2ToJson(*item.size);
+                }
+                if (item.rotation)
+                {
+                    itemJson["rotation"] = *item.rotation;
+                }
+                if (item.color)
+                {
+                    itemJson["color"] = Float4ToJson(*item.color);
+                }
+                items.push_back(std::move(itemJson));
+            }
+            generatorJson["items"] = std::move(items);
+            break;
+        }
+        }
+        root["particles"] = {{"blendMode", ParticleBlendModeName(particles.blendMode)},
+                             {"capacity", particles.capacity},
+                             {"texture", particles.texturePath},
+                             {"defaultSize", Float2ToJson(particles.defaultSize)},
+                             {"defaultColor", Float4ToJson(particles.defaultColor)},
+                             {"generator", std::move(generatorJson)}};
+    }
     jsonText = root.dump(indent, ' ', false, json::error_handler_t::replace);
     if (error != nullptr)
     {
@@ -536,7 +848,7 @@ bool DeserializeSceneDocument(std::string_view jsonText, SceneDocument& document
     try
     {
         const json root = json::parse(jsonText);
-        if (!IsKnownFields(root, {"schemaVersion", "sceneId", "name", "description", "renderPreset", "assets", "materials", "nodes", "camera", "environment", "turntable"}) ||
+        if (!IsKnownFields(root, {"schemaVersion", "sceneId", "name", "description", "renderPreset", "assets", "materials", "nodes", "camera", "environment", "turntable", "particles"}) ||
             !root.contains("schemaVersion") || !root.at("schemaVersion").is_number_integer() ||
             root.at("schemaVersion").get<int>() != SceneDocument::kSchemaVersion)
         {
@@ -699,6 +1011,15 @@ bool DeserializeSceneDocument(std::string_view jsonText, SceneDocument& document
                 turntable.translationPeriodSeconds = value.at("translationPeriodSeconds").get<float>();
             }
             parsed.turntable = turntable;
+        }
+        if (root.contains("particles"))
+        {
+            SceneParticles particles;
+            if (!ParseParticles(root.at("particles"), particles, error))
+            {
+                return false;
+            }
+            parsed.particles = particles;
         }
         if (!root.contains("camera") || !IsKnownFields(root.at("camera"), {"position", "target", "up", "projection", "verticalFovDegrees", "orthographicHeight", "nearZ", "farZ", "lensShiftX", "lensShiftY"}) ||
             !root.at("camera").contains("position") || !Float3FromJson(root.at("camera").at("position"), parsed.camera.position) ||
