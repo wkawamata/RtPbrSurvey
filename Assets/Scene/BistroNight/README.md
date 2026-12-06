@@ -62,6 +62,35 @@ original scale and 418.2 after calibration. This matches the
 reference luminance when interpreting linear luminance in nits. Total
 luminous flux has not been calibrated.
 
+## Windows viewer smoke test
+
+The Windows CLI smoke test passed on December 6, 2026 against checkout
+`6fe5067`, which included main through `a432ce9` and the local scene-config
+compatibility change `c444cc5`. The Release run used an NVIDIA GeForce
+RTX 3090, the bundled Bistro Night viewer defaults, and a 1920 × 1080
+capture after 60 warm-up frames.
+
+| Mode | Result |
+| --- | --- |
+| Native PT | Capture completed with 60 accumulated samples. |
+| DLSS RR | Capture completed after 30 RR evaluations, with verified RR output and zero SDK failures. |
+
+For CMake builds, point `RTPBRSURVEY_STREAMLINE_SDK_DIR` at the local
+Streamline SDK and set `RTPBRSURVEY_RR_CONVERSION_DIAGNOSTICS=ON`.
+A successful screenshot alone is insufficient to verify RR. Check that
+the capture log reports `reconstructionOutput: rr` and
+`ptRr.outputVerified: true`.
+
+From the directory containing the built executable and its assets:
+
+```powershell
+.\RtPbrSurvey.exe -AutoSelectGltfAsset "Bistro Night" -UseSceneDefaults -WindowSize 1920 1080 -PathTracingReconstruction native -CaptureAfterFrames 60 -CapturePath bistro-night-native.png -LogToFile bistro-night-native.log -ExitAfterCapture
+.\RtPbrSurvey.exe -AutoSelectGltfAsset "Bistro Night" -UseSceneDefaults -WindowSize 1920 1080 -PathTracingReconstruction rr -EnableExperimentalNativeRayReconstruction -PathTracingRrContinuous -PathTracingRrTransmissionMotionExperiment -PathTracingRrSchedule chained -PathTracingRrSeparateCompletionFence -PathTracingRrVerifiedPresent -CaptureAfterFrames 60 -CapturePath bistro-night-rr.png -LogToFile bistro-night-rr.log -ExitAfterCapture
+```
+
+The glTF Viewer menu order and the GUI PT + RR button still require a
+manual check.
+
 ## Not yet verified
 
 - The scene loads on Windows and resolves the relative Bistro glTF
