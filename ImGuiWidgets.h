@@ -78,14 +78,38 @@ inline bool SliderFloatWithControls(const char* label,
                                     float delta,
                                     float defaultValue,
                                     const char* format = "%.3f",
-                                    ImGuiSliderFlags flags = 0)
+                                    ImGuiSliderFlags flags = 0,
+                                    bool applyOnRelease = false)
 {
     const float btnW = CalcButtonWidth(">");
     const float totalButtons = btnW * 3.0f;
     const float sliderWidth = BeginSliderControl(label, totalButtons);
 
     ImGui::PushItemWidth(sliderWidth);
-    bool changed = ImGui::SliderFloat("##slider", value, min, max, format, flags);
+    bool changed = false;
+    if (applyOnRelease)
+    {
+        ImGuiStorage* storage = ImGui::GetStateStorage();
+        const ImGuiID draftId = ImGui::GetID("##draft");
+        const ImGuiID editingId = ImGui::GetID("##editing");
+        float draft = storage->GetBool(editingId) ? storage->GetFloat(draftId, *value) : *value;
+        ImGui::SliderFloat("##slider", &draft, min, max, format, flags);
+        const bool editing = ImGui::IsItemActive();
+        storage->SetBool(editingId, editing);
+        if (editing)
+        {
+            storage->SetFloat(draftId, draft);
+        }
+        if (ImGui::IsItemDeactivatedAfterEdit() && draft != *value)
+        {
+            *value = draft;
+            changed = true;
+        }
+    }
+    else
+    {
+        changed = ImGui::SliderFloat("##slider", value, min, max, format, flags);
+    }
     ImGui::PopItemWidth();
 
     ImGui::SameLine(0.0f, 0.0f);
