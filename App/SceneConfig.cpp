@@ -477,43 +477,6 @@ SceneConfig SceneConfigManager::CaptureCodeDefaults(const RtPbrSurveyApp& app,
         defaults.renderer.toneMap.operatorIndex = 3;
         defaults.renderer.pathTracing.emissiveSamplingMode = 2;
     }
-    else if (sceneName == "Bistro Night")
-    {
-        // No sun: only the scene's emissive sources light it (ThreeRT night setup,
-        // transcribed from Assets/Scene/BistroNight/scene.json and render-preset.json).
-        auto& sun = defaults.renderer.lighting.lights.front();
-        sun.name = "Sun";
-        sun.enabled = false;
-        sun.intensity = 0.0f;
-        sun.angularDiameterDegrees = 0.0f;
-
-        // ProceduralStudio, matching what the scene-document path applies.
-        defaults.environment.source = static_cast<int>(Engine::EnvironmentSource::ProceduralStudio);
-        defaults.environment.skyColor = {0.35f, 0.45f, 0.8f};
-        defaults.environment.groundColor = defaults.environment.skyColor;
-        defaults.environment.backgroundIntensity = 0.04f;
-        defaults.environment.lightIntensity = 0.0f;
-        defaults.environment.lightColor = {1.0f, 0.96f, 0.86f};
-        defaults.environment.lightDirection = {0.35f, 0.75f, 0.25f};
-        defaults.environment.lightSize = 0.12f;
-        defaults.environment.fillIntensity = 0.0f;
-        defaults.environment.colorPanelIntensity = 0.0f;
-        defaults.environment.horizonSharpness = 0.08f;
-        defaults.renderer.lighting.iblIntensity = 1.0f;
-
-        if (engine.GetUiFrameContext().pathTracingExecutionAvailable)
-        {
-            defaults.renderer.renderingPath = RtPbrSurveyEngine::RenderingPath::PathTracing;
-            defaults.renderer.pathTracing.reconstructionBackend = Engine::PathTracingReconstructionBackend::Native;
-        }
-
-        // Exposure for viewing the night scene with the ACES RRT/ODT fit.
-        defaults.renderer.toneMap.exposure = 50.0f;
-        defaults.renderer.toneMap.operatorIndex = 3;
-        defaults.renderer.pathTracing.emissiveSamplingMode = 2;
-        defaults.renderer.pathTracing.russianRouletteEnabled = true;
-        defaults.renderer.pathTracing.russianRouletteRtxgi = true;
-    }
     return defaults;
 }
 
@@ -676,6 +639,8 @@ bool SceneConfigManager::SaveAsDefault(int sceneIndex,
         {
         }
     }
+
+    inFile.close();
 
     // Update the entry for this scene
     root["scenes"][name] = SceneConfigToJson(cfg);
