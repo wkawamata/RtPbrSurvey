@@ -49,6 +49,7 @@ struct GltfMaterial
     DirectX::XMFLOAT3 specularFactor = {1.0f, 1.0f, 1.0f};
     float glossinessFactor = 1.0f;
     int specularGlossinessTexIndex = -1;
+    std::string name;
 };
 
 struct GltfTextureData
