@@ -557,7 +557,7 @@
               100.0,
               100.0
             ],
-            "emissiveScale": 1.0,
+            "emissiveScale": 0.29,
             "emissiveTextureFrom": "LMBR_000018b_bulb",
             "material": "LMBR_0000189_glass"
           },
@@ -675,9 +675,9 @@
         "sharpness": 0.0
       },
       "toneMap": {
-        "exposure": 4.0,
+        "exposure": 1.0,
         "maxDisplayNits": 1000.0,
-        "operatorIndex": 3,
+        "operatorIndex": 1,
         "paperWhiteNits": 300.0
       }
     },
