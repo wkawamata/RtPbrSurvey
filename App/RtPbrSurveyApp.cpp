@@ -4570,11 +4570,12 @@ void RtPbrSurveyApp::UpdateUiFrame()
                                         m_debugTextureInspectors.Inspectors().end(),
                                         [](const auto& inspector) { return inspector.open; });
     if (m_sceneRenderer.IsDebugTexturePreviewEnabled() && !hasOpenInspector && !hasThumbnail &&
-        m_commandLineOptions.enableDebugTexturePreview)
+        m_commandLineOptions.enableDebugTexturePreview && !m_startupDebugTexturePreviewOpened)
     {
         m_debugTextureInspectors.OpenPreview("LightPass.RenderTarget",
                                              "LightPass",
                                              RtPbrSurvey::DebugTextureSemantic::Color);
+        m_startupDebugTexturePreviewOpened = true;
         hasOpenInspector = true;
     }
 
