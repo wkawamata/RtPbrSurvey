@@ -3144,6 +3144,14 @@ void RtPbrSurveyEngine::LoadAssets()
             CD3DX12_SHADER_BYTECODE(debugLineVs.data, debugLineVs.size),
             CD3DX12_SHADER_BYTECODE(debugLinePs.data, debugLinePs.size));
     }
+    {
+        const ShaderBytecode particleVs = LoadShaderBytecode(L"shaders_Particle_VSMain.cso");
+        const ShaderBytecode particlePs = LoadShaderBytecode(L"shaders_Particle_PSMain.cso");
+        m_particlePass.Create(
+            m_graphicsDevice.Device(),
+            CD3DX12_SHADER_BYTECODE(particleVs.data, particleVs.size),
+            CD3DX12_SHADER_BYTECODE(particlePs.data, particlePs.size));
+    }
     CreateSpecularDebugRayQueryResources();
     CreatePipelineStates();
     CreateGBuffer();
@@ -6607,6 +6615,45 @@ void RtPbrSurveyEngine::ReadCompletedFrameData(bool verifiedProduction)
 
 }
 
+void RtPbrSurveyEngine::SetParticleSystem(const RtPbrSurvey::ParticleSystemSettings& settings)
+{
+    if (settings == m_particleSettings && !m_particleSettingsDirty)
+    {
+        return;
+    }
+    m_particleSettings = settings;
+    m_particleSettingsDirty = true;
+}
+
+void RtPbrSurveyEngine::ApplyPendingParticleSettings()
+{
+    if (!m_particleSettingsDirty)
+    {
+        return;
+    }
+    m_particleSettingsDirty = false;
+    m_particlePass.ReleaseBuffers();
+    if (!m_particleSettings.enabled || m_particleSettings.capacity == 0)
+    {
+        return;
+    }
+    m_particlePass.CreateBuffers(m_graphicsDevice.Device(), m_particleSettings.capacity);
+    if (m_particleSettings.particles.empty())
+    {
+        return;
+    }
+    // Record the initial upload on the engine command list and wait for
+    // it, mirroring ReloadSceneResources. BeginFrame resets the list again
+    // before the frame graph is recorded.
+    ThrowIfFailed(m_commandList->Reset(m_frameResources[m_currentFrameIndex].commandAllocator.Get(), nullptr));
+    ID3D12GraphicsCommandList* commandList = m_commandList.Get();
+    m_particlePass.UploadParticles(commandList, m_particleSettings.particles);
+    ThrowIfFailed(m_commandList->Close());
+    ID3D12CommandList* commandLists[] = {commandList};
+    m_graphicsDevice.CommandQueue()->ExecuteCommandLists(1, commandLists);
+    WaitForGpu();
+}
+
 void RtPbrSurveyEngine::SetSceneViewport(UINT x, UINT y, UINT width, UINT height)
 {
     const Engine::SceneViewport previous = ResolvedSceneViewport();
@@ -6688,6 +6735,7 @@ void RtPbrSurveyEngine::RunFrame(const UiRenderHandler& uiRenderHandler, bool ad
     // Direct diagnostic callers retain a safe blocking fallback. The normal
     // application loop tests readiness before entering this function.
     AcquireFrameResources(true);
+    ApplyPendingParticleSettings();
     RtPbrSurvey::g_rrFenceTrace.BeginFrame(m_graphicsDevice.CommandQueue());
     if (RtPbrSurvey::g_rrFenceTrace.Capturing())
     {
@@ -9047,6 +9095,30 @@ void RtPbrSurveyEngine::ExecuteDebugLinePass(const RenderPass& pass)
     m_debugLinePass.UpdateLines(m_debugLineVertices.depthTested, m_debugLineVertices.overlay, m_commandList.Get());
     m_debugLinePass.RecordDraw(m_commandList.Get(),
                                 m_frameResources[m_currentFrameIndex].cameraCB.buffer->GetGPUVirtualAddress());
+    m_commandList->SetGraphicsRootSignature(m_rootSignature.Get());
+}
+
+void RtPbrSurveyEngine::ExecuteParticlePass(const RenderPass& pass)
+{
+    UNREFERENCED_PARAMETER(pass);
+
+    if (!m_particlePass.HasBuffers())
+    {
+        return;
+    }
+    // Reuse the frame's uploaded camera constants (already transposed for
+    // HLSL, including temporal jitter) and derive the billboard axes from
+    // the view matrix columns.
+    DirectX::XMFLOAT4X4 view;
+    DirectX::XMStoreFloat4x4(&view, Engine::CreateCameraViewMatrix(m_scene.camera));
+    Engine::ParticleDrawDesc drawDesc;
+    drawDesc.viewProjection = m_constantBufferData.viewProjection;
+    drawDesc.cameraRight = {view.m[0][0], view.m[1][0], view.m[2][0]};
+    drawDesc.cameraUp = {view.m[0][1], view.m[1][1], view.m[2][1]};
+    drawDesc.cameraPosition = m_constantBufferData.cameraPosition;
+    drawDesc.blendMode = m_particleSettings.blendMode;
+    m_particlePass.UpdateConstants(drawDesc);
+    m_particlePass.RecordDraw(m_commandList.Get(), drawDesc);
     m_commandList->SetGraphicsRootSignature(m_rootSignature.Get());
 }
 

@@ -67,6 +67,8 @@
 #include "Renderer/DiffuseEnvironmentVisibilityPass.h"
 #include "Shared/DiffuseEnvironmentVisibility.h"
 #include "Renderer/DebugLinePass.h"
+#include "Renderer/ParticleRenderPass.h"
+#include "Shared/ParticleData.h"
 #include "Runtime/DebugLine.h"
 #include "Renderer/RayReconstructionSupport.h"
 #include "Renderer/TemporalUpscalerSupport.h"
@@ -499,6 +501,10 @@ public:
     UINT LastPresentFlags() const { return m_graphicsDevice.LastPresentFlags(); }
     void Shutdown();
     void SetScene(const Scene& scene);
+    // Replaces the particle system rendered by the particle pass. The
+    // upload is recorded on an internal command list and waited on, so
+    // this is a scene-load-time call, not a per-frame one.
+    void SetParticleSystem(const RtPbrSurvey::ParticleSystemSettings& settings);
     void SetCamera(const CameraState& camera);
 #ifdef RTPBRSURVEY_NRD_SDK_DIAGNOSTICS
     void SetNrdContinuousCameraHistory(bool enabled);
@@ -529,6 +535,7 @@ public:
     void SetUpdateHandler(UpdateHandler handler);
     void SetNonblockingFrameAcquisition(bool enabled) { m_nonblockingFrameAcquisition = enabled; }
     bool AcquireFrameResources(bool wait = false);
+    void ApplyPendingParticleSettings();
     uint64_t FrameAcquisitionDeferrals() const { return m_frameAcquisitionDeferrals; }
     uint64_t FrameAcquisitionPolls() const { return m_frameAcquisitionPolls; }
     uint64_t FrameAcquisitionFallbackWaits() const { return m_frameAcquisitionFallbackWaits; }
@@ -810,6 +817,7 @@ private:
             static constexpr const char* GBufferDebug = "GBufferDebug";
             static constexpr const char* ShadowMaskDebug = "ShadowMaskDebug";
             static constexpr const char* DebugLine = "DebugLine";
+            static constexpr const char* Particle = "Particle";
             static constexpr const char* HybridReflection = "HybridReflection";
             static constexpr const char* ReflectionRayHitDebug = "ReflectionRayHitDebug";
             static constexpr const char* RayQueryShadow = "RayQueryShadow";
@@ -1469,6 +1477,9 @@ private:
     Engine::StreamlineEvaluateResult m_temporalUpscalerLastEvaluateResult;
     Engine::ToneMapPass m_toneMapPass;
     Engine::DebugLinePass m_debugLinePass;
+    Engine::ParticleRenderPass m_particlePass;
+    RtPbrSurvey::ParticleSystemSettings m_particleSettings;
+    bool m_particleSettingsDirty = false;
 
     ComPtr<ID3D12GraphicsCommandList> m_commandList;
     UINT m_rtvDescriptorSize;
@@ -2150,6 +2161,7 @@ private:
     RenderPass MakeReflectionRayHitDebugPass();
     RenderPass MakeShadowMaskDebugPass();
     RenderPass MakeDebugLinePass();
+    RenderPass MakeParticlePass();
     RenderPass MakeImGuiPass();
     RenderPass MakeScreenshotPass();
     void BuildRenderPasses(FramePasses passes);
@@ -2265,6 +2277,7 @@ private:
     void ExecuteReflectionRayHitDebugPass(const RenderPass& pass);
     void ExecuteShadowMaskDebugPass(const RenderPass& pass);
     void ExecuteDebugLinePass(const RenderPass& pass);
+    void ExecuteParticlePass(const RenderPass& pass);
     void ExecuteImGuiPass(const RenderPass& pass);
     void ExecuteScreenshotPass(const RenderPass& pass);
     void RecordDebugDumpPass();
