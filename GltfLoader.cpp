@@ -5,11 +5,16 @@
 
 #include "MyDx12Utils.h"
 
+#include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <functional>
+#include <mutex>
+#include <thread>
 #include <tiny_gltf.h>
 #include <cstdio>
 #include <nlohmann/json.hpp>
@@ -1103,29 +1108,141 @@ static bool ValidateGltfImport(const tinygltf::Model& model, std::vector<GltfImp
     return valid;
 }
 
+struct PendingGltfImage
+{
+    int index;
+    int width;
+    int height;
+    std::string error;
+    std::string warning;
+    std::exception_ptr exception;
+};
+
+static bool DecodeGltfImages(tinygltf::Model& model,
+                             std::vector<PendingGltfImage>& pendingImages,
+                             const std::function<void(int)>& reportProgress,
+                             std::string& error,
+                             std::string& warning)
+{
+    if (pendingImages.empty())
+    {
+        return true;
+    }
+
+    // Bound the number of simultaneous decoder allocations and leave CPUs
+    // available for the render thread and the window message loop.
+    const unsigned int hardwareThreads = std::thread::hardware_concurrency();
+    const size_t workerCount = (std::min)(pendingImages.size(),
+        static_cast<size_t>(std::clamp(hardwareThreads / 2, 1u, 8u)));
+    std::atomic<size_t> nextImage{0};
+    std::atomic<size_t> completed{0};
+    std::atomic<bool> stopped{false};
+    std::mutex progressMutex;
+    const auto decode = [&](std::stop_token stopToken)
+    {
+        while (!stopToken.stop_requested() && !stopped.load(std::memory_order_relaxed))
+        {
+            const size_t pos = nextImage.fetch_add(1, std::memory_order_relaxed);
+            if (pos >= pendingImages.size())
+            {
+                return;
+            }
+
+            auto& request = pendingImages[pos];
+            try
+            {
+                if (reportProgress)
+                {
+                    const std::lock_guard lock(progressMutex);
+                    if (stopped.load(std::memory_order_relaxed))
+                    {
+                        return;
+                    }
+                    reportProgress(15 + static_cast<int>(30 * completed.load(std::memory_order_relaxed) /
+                                                        pendingImages.size()));
+                }
+
+                auto& image = model.images[static_cast<size_t>(request.index)];
+                // Keep the encoded bytes separate while the decoder writes into image.image.
+                auto encoded = std::move(image.image);
+                if (!tinygltf::LoadImageData(&image, request.index, &request.error, &request.warning,
+                                            request.width, request.height, encoded.data(),
+                                            static_cast<int>(encoded.size()), nullptr))
+                {
+                    stopped.store(true, std::memory_order_relaxed);
+                    return;
+                }
+                completed.fetch_add(1, std::memory_order_relaxed);
+            }
+            catch (...)
+            {
+                request.exception = std::current_exception();
+                stopped.store(true, std::memory_order_relaxed);
+                return;
+            }
+        }
+    };
+
+    std::vector<std::jthread> workers;
+    workers.reserve(workerCount - 1);
+    for (size_t i = 1; i < workerCount; ++i)
+    {
+        workers.emplace_back(decode);
+    }
+    decode(std::stop_token{});
+    for (auto& worker : workers)
+    {
+        worker.join();
+    }
+
+    for (const auto& request : pendingImages)
+    {
+        if (request.exception)
+        {
+            std::rethrow_exception(request.exception);
+        }
+        error += request.error;
+        warning += request.warning;
+    }
+    return !stopped.load(std::memory_order_relaxed);
+}
+
 static bool LoadGltfModel(const std::string& path, tinygltf::Model& model, std::string& message,
                           std::vector<GltfImportDiagnostic>& diagnostics,
                           const std::function<void(int)>& reportProgress = {})
 {
     tinygltf::TinyGLTF loader;
     loader.SetStoreOriginalJSONForExtrasAndExtensions(true);
-    if (reportProgress)
-    {
-        loader.SetImageLoader(
-            [&reportProgress](tinygltf::Image* image, int index, std::string* error, std::string* warning,
-                              int width, int height, const unsigned char* bytes, int size, void*)
+    std::vector<PendingGltfImage> pendingImages;
+    loader.SetImageLoader(
+        [&](tinygltf::Image* image, int index, std::string* error, std::string*,
+            int width, int height, const unsigned char* bytes, int size, void*)
+        {
+            if (reportProgress)
             {
-                reportProgress(15);
-                return tinygltf::LoadImageData(image, index, error, warning, width, height, bytes, size, nullptr);
-            },
-            nullptr);
-    }
+                reportProgress(10);
+            }
+            if (size <= 0)
+            {
+                if (error)
+                {
+                    *error += "Empty glTF image data for image[" + std::to_string(index) + "].\n";
+                }
+                return false;
+            }
+            // The parser can invalidate the byte pointer after this callback.
+            image->image.assign(bytes, bytes + size);
+            pendingImages.push_back({index, width, height});
+            return true;
+        },
+        nullptr);
     std::string warn;
     std::string error;
     const std::string resolvedPath = ResolveGltfPath(path);
     const bool isGlb = resolvedPath.size() >= 4 && resolvedPath.substr(resolvedPath.size() - 4) == ".glb";
-    const bool loaded = isGlb ? loader.LoadBinaryFromFile(&model, &error, &warn, resolvedPath)
-                              : loader.LoadASCIIFromFile(&model, &error, &warn, resolvedPath);
+    const bool loaded = (isGlb ? loader.LoadBinaryFromFile(&model, &error, &warn, resolvedPath)
+                               : loader.LoadASCIIFromFile(&model, &error, &warn, resolvedPath)) &&
+                        DecodeGltfImages(model, pendingImages, reportProgress, error, warn);
 
     if (!warn.empty())
     {
@@ -1260,7 +1377,7 @@ bool LoadGltfMesh(const std::string& path, GltfMeshData& outMesh,
 
     if (reportProgress)
     {
-        reportProgress(25);
+        reportProgress(45);
     }
     size_t visitedNodes = 0;
     int matIndex = -1;
@@ -1273,7 +1390,8 @@ bool LoadGltfMesh(const std::string& path, GltfMeshData& outMesh,
         if (reportProgress)
         {
             ++visitedNodes;
-            reportProgress(25 + static_cast<int>(40 * (std::min)(visitedNodes, model.nodes.size()) / model.nodes.size()));
+            reportProgress(45 + static_cast<int>(25 * (std::min)(visitedNodes, model.nodes.size()) /
+                                                 model.nodes.size()));
         }
         const tinygltf::Node& node = model.nodes[nodeIndex];
         const DirectX::XMMATRIX nodeTransform = GetNodeLocalTransform(node) * parentTransform;
@@ -1314,7 +1432,7 @@ bool LoadGltfMesh(const std::string& path, GltfMeshData& outMesh,
             {
                 if (reportProgress)
                 {
-                    reportProgress(25);
+                    reportProgress(45);
                 }
                 if (!AppendPrimitive(model, primitive, DirectX::XMMatrixIdentity(), outMesh, matIndex))
                     return false;
@@ -1331,12 +1449,12 @@ bool LoadGltfMesh(const std::string& path, GltfMeshData& outMesh,
 
     if (reportProgress)
     {
-        reportProgress(70);
+        reportProgress(75);
     }
     CopyMaterialsAndTextures(model, outMesh);
     if (reportProgress)
     {
-        reportProgress(80);
+        reportProgress(85);
     }
 
     return true;
