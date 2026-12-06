@@ -8,11 +8,15 @@
 #include "imgui_impl_dx12.h"
 #include "imgui_impl_win32.h"
 
+#include <imm.h>
+
 #include <string>
 #include <cmath>
 #include <unordered_map>
 #include <utility>
 #include <vector>
+
+#pragma comment(lib, "Imm32.lib")
 
 namespace Engine
 {
@@ -20,6 +24,42 @@ namespace Engine
 namespace
 {
 SimpleDescriptorHeapAllocator* g_allocator = nullptr;
+void (*g_positionIme)(ImGuiContext*, ImGuiViewport*, ImGuiPlatformImeData*) = nullptr;
+
+void SetWindowImeEnabled(HWND hwnd, bool enabled)
+{
+    if (hwnd == nullptr)
+    {
+        return;
+    }
+
+    if (HIMC inputContext = ImmGetContext(hwnd))
+    {
+        if (!enabled)
+        {
+            // Clear unfinished composition when leaving the text field.
+            ImmNotifyIME(inputContext, NI_COMPOSITIONSTR, CPS_CANCEL, 0);
+        }
+        ImmReleaseContext(hwnd, inputContext);
+        if (!enabled)
+        {
+            ImmAssociateContext(hwnd, nullptr);
+        }
+    }
+    else if (enabled)
+    {
+        ImmAssociateContextEx(hwnd, nullptr, IACE_DEFAULT);
+    }
+}
+
+void SetTextInputImeData(ImGuiContext* context, ImGuiViewport* viewport, ImGuiPlatformImeData* data)
+{
+    SetWindowImeEnabled(static_cast<HWND>(viewport->PlatformHandleRaw), data->WantTextInput);
+    if (g_positionIme)
+    {
+        g_positionIme(context, viewport, data);
+    }
+}
 
 float DecodeSrgb(ImU32 color, unsigned shift)
 {
@@ -147,6 +187,11 @@ void ImGuiSystem::Initialize(HWND hwnd,
     ImGui::StyleColorsDark();
 
     ImGui_ImplWin32_Init(hwnd);
+    ImGuiPlatformIO& platformIO = ImGui::GetPlatformIO();
+    g_positionIme = platformIO.Platform_SetImeDataFn;
+    platformIO.Platform_SetImeDataFn = SetTextInputImeData;
+    // Prevent typing into the IME when the initial UI has no active input field.
+    SetWindowImeEnabled(hwnd, false);
 
     ImGui_ImplDX12_InitInfo initInfo = {};
     initInfo.Device = device.Device();
@@ -286,6 +331,9 @@ void ImGuiSystem::Shutdown()
 
     ClearTextures();
     ImGui_ImplDX12_Shutdown();
+    SetWindowImeEnabled(static_cast<HWND>(ImGui::GetMainViewport()->PlatformHandleRaw), true);
+    ImGui::GetPlatformIO().Platform_SetImeDataFn = g_positionIme;
+    g_positionIme = nullptr;
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();
     m_initialized = false;
