@@ -1223,7 +1223,8 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
             app.m_renderingPath != RtPbrSurveyEngine::RenderingPath::PathTracing);
         ImGui::Checkbox("Emissive", &app.m_lightingParams.emissiveEnabled);
         ImGuiWidgets::SliderFloatWithControls(
-            "Emissive Multiplier", &app.m_lightingParams.emissiveMultiplier, 0.0f, 20.0f, 0.1f, 1.0f);
+            "Emissive Multiplier", &app.m_lightingParams.emissiveMultiplier, 0.0f, 20.0f, 0.1f, 1.0f,
+            "%.3f", ImGuiSliderFlags_AlwaysClamp, true);
     }
     if (ImGui::CollapsingHeader("Image Based Lighting (IBL)"))
     {
