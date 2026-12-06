@@ -62,6 +62,62 @@ original scale and 418.2 after calibration. This matches the
 reference luminance when interpreting linear luminance in nits. Total
 luminous flux has not been calibrated.
 
+## Lighting: which surfaces emit
+
+The calibration above matched luminance, but luminance is only half of
+what a lamp contributes; the scene is lit by flux. The two Bistro
+conversions assign emission to different surfaces:
+
+- ThreeRT converts the original ORCA FBX with Blender, preserving the
+  FBX material assignment, in which the streetlamp globe itself is the
+  emitter.
+- The glTF used here comes from a different conversion, which splits
+  the lamp into a non-emissive transmission glass globe
+  (`LMBR_0000189_glass`) around small inner bulb meshes
+  (`LMBR_000018b_bulb`, emissive factor 100 with an emissive texture).
+
+Neither decomposition is a bug; they are different conversion styles
+for the same lamp. But they emit from very different areas. Measured
+on this asset, the bulb's area-weighted mean linear luminance is
+about 60.7 at the original scale over about 0.0212 m2 of emissive
+area per lamp, roughly 4 lm per lamp as a Lambert emitter. Raising
+the bulb to the reference 420 nits lifts its flux only to about
+28 lm, because the area stays small. ThreeRT's roughly 370 lm at
+420 nits implies about 0.280 m2 of emissive area per lamp
+(420 x 0.280 x pi is about 370), i.e. the whole globe. Matching the
+reference therefore requires matching which surfaces emit, not just
+the intensity scale.
+
+This scene now does that with `lighting.emissiveOverrides`, declared
+in this preset and in the Bistro Night viewer defaults:
+
+- `LMBR_0000189_glass` (the globe) gains emission, borrowing the
+  bulb's emissive texture and its factor of 100 at scale 1.0, so the
+  existing 10.4 multiplier drives it exactly as it drove the
+  calibrated bulb: expected luminance near 420 nits, now over the
+  globe's full area, i.e. roughly 370 lm per lamp.
+- `LMBR_000018b_bulb` has its emission set to zero, so the lamp is
+  not counted twice.
+
+The globe has no emissive texture of its own, and in this renderer a
+material without one emits nothing (the fallback emissive texture is
+black, and the path tracing emissive triangle table also requires a
+texture), so borrowing is the only way to light the globe. The
+globe's UVs differ from the bulb's, so the borrowed texture is
+sampled at different coordinates: the drive (texture x factor x
+scale x multiplier) is identical, but the globe's mean luminance can
+drift from the bulb's if the texture's bright texels land
+differently. Verify with an HDR probe of the globe pixels (expect
+about 420 nits area-weighted, with the bulb pixels dark) and trim
+the override factor if needed.
+
+Daytime Bistro and every other scene declare no overrides and are
+unchanged; the shared glTF asset is not modified. Note that the PT
+reference renders under `Tests/PathTracing/References/BistroNight/`
+(and the `scene_config.json` snapshot beside them) predate this
+change - they were rendered with bulb-only emission - and must be
+re-rendered before DeltaE/SSIM numbers are compared again.
+
 ## Windows viewer smoke test
 
 The Windows CLI smoke test passed on December 6, 2026 against checkout
