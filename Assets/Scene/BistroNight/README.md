@@ -47,19 +47,20 @@ python Tests/PathTracing/measure_deltae_ssim.py candidate.pfm reference.pfm
   once it exists; ThreeRT names five regions but publishes no
   rectangle coordinates.
 
-## Open point: emissive scale
+## Emissive calibration
 
-ThreeRT sets `EMISSIVE_POWER = 1000` (emissive texture values read
-as nits; street lamp globes ~420 nits). RtPbrSurvey has no preset or
-scene knob for a global emissive scale: final emissive radiance is
-`SrgbToLinear(texel) * emissiveScale(1.0) * emissiveFactor`, and the
-scene document's material overrides do not include emissive. The
-Bistro glTF has 24 emissive materials (of 254), with factors already
-up to 100 (e.g. a bulb material at [100, 100, 100], Paris wall bulbs
-at [30, 30, 30], string lights up to 20). Whether lamp brightness
-matches ThreeRT can only be checked from a capture: render one PFM
-and read the lamp pixels' luminance. If they are systematically off,
-adjust the glTF factors or add an emissive scale then.
+ThreeRT applies `EMISSIVE_POWER = 1000` and reports roughly 420 nits
+and 370 lm per streetlamp globe. This preset uses
+`lighting.emissiveMultiplier = 10.4`, also the Bistro Night viewer
+default. The multiplier is applied to the material emission before
+lighting and tone mapping.
+
+A Native PT probe at 640 x 360 and 256 spp sampled the projected bulb
+of `paris_streetlight_01d` through its glass. The mean linear
+luminance in the silhouette, inset by two pixels, was 40.2 at the
+original scale and 418.2 after calibration. This matches the
+reference luminance when interpreting linear luminance in nits. Total
+luminous flux has not been calibrated.
 
 ## Not yet verified
 

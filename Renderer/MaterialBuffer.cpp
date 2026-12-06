@@ -9,7 +9,7 @@ namespace Engine
 
 void MaterialBuffer::Create(ID3D12Device* device,
                             SimpleDescriptorHeapAllocator& descriptorHeapAllocator,
-                            const std::vector<Material>& materials)
+                            const std::vector<Material>& materials, float emissiveMultiplier)
 {
     assert(materials.size() >= kMaterialCount);
     const UINT materialBufferSize = sizeof(Material) * kMaterialCount;
@@ -35,10 +35,10 @@ void MaterialBuffer::Create(ID3D12Device* device,
     m_rawSrv = descriptorHeapAllocator.Allocate();
     device->CreateShaderResourceView(m_buffer.Get(), &rawSrvDesc, m_rawSrv.Cpu());
 
-    Update(materials);
+    Update(materials, emissiveMultiplier);
 }
 
-void MaterialBuffer::Update(const std::vector<Material>& materials)
+void MaterialBuffer::Update(const std::vector<Material>& materials, float emissiveMultiplier)
 {
     assert(materials.size() >= kMaterialCount);
     assert(m_buffer != nullptr);
@@ -47,6 +47,13 @@ void MaterialBuffer::Update(const std::vector<Material>& materials)
     Material* pMaterialDataBegin = nullptr;
     m_buffer->Map(0, nullptr, reinterpret_cast<void**>(&pMaterialDataBegin));
     memcpy(pMaterialDataBegin, materials.data(), materialBufferSize);
+    if (emissiveMultiplier != 1.0f)
+    {
+        for (UINT index = 0; index < kMaterialCount; ++index)
+        {
+            pMaterialDataBegin[index].emissiveScale = materials[index].emissiveScale * emissiveMultiplier;
+        }
+    }
     m_buffer->Unmap(0, nullptr);
 }
 

@@ -15,8 +15,8 @@ class MaterialBuffer
 public:
     void Create(ID3D12Device* device,
                 SimpleDescriptorHeapAllocator& descriptorHeapAllocator,
-                const std::vector<Material>& materials);
-    void Update(const std::vector<Material>& materials);
+                const std::vector<Material>& materials, float emissiveMultiplier);
+    void Update(const std::vector<Material>& materials, float emissiveMultiplier);
     void Reset();
 
     DescriptorHeapHandle Srv() const

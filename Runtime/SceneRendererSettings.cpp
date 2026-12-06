@@ -47,6 +47,7 @@ nlohmann::json SceneRendererSettingsToJson(const SceneRendererSettings& settings
     lighting["diffuseIblEnabled"] = settings.lighting.diffuseIblEnabled;
     lighting["specularIblEnabled"] = settings.lighting.specularIblEnabled;
     lighting["emissiveEnabled"] = settings.lighting.emissiveEnabled;
+    lighting["emissiveMultiplier"] = settings.lighting.emissiveMultiplier;
     lighting["iblDebugMip"] = settings.lighting.iblDebugMip;
     lighting["iblDebugExposure"] = settings.lighting.iblDebugExposure;
 
@@ -258,6 +259,7 @@ bool SceneRendererSettingsFromJson(const nlohmann::json& value,
             parsed.lighting.specularIblEnabled =
                 lighting.value("specularIblEnabled", parsed.lighting.specularIblEnabled);
             parsed.lighting.emissiveEnabled = lighting.value("emissiveEnabled", parsed.lighting.emissiveEnabled);
+            parsed.lighting.emissiveMultiplier = lighting.value("emissiveMultiplier", parsed.lighting.emissiveMultiplier);
             parsed.lighting.iblDebugMip = lighting.value("iblDebugMip", parsed.lighting.iblDebugMip);
             parsed.lighting.iblDebugExposure = lighting.value("iblDebugExposure", parsed.lighting.iblDebugExposure);
         }

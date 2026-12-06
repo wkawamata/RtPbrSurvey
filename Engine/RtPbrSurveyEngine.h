@@ -195,6 +195,7 @@ public:
         bool diffuseIblEnabled = true;
         bool specularIblEnabled = true;
         bool emissiveEnabled = true;
+        float emissiveMultiplier = 1.0f;
         float iblDebugMip = 0.0f;
         float iblDebugExposure = 0.25f;
     };
