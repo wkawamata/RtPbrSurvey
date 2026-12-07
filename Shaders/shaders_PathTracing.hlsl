@@ -458,18 +458,39 @@ ThinShadowResult TraceThinDirectShadow(float3 worldPosition, float3 normal, Path
         const uint primitiveIndex =
             ResolveMeshPrimitiveIndex(instanceId, query.CommittedGeometryIndex(), query.CommittedPrimitiveIndex());
         LoadPrimitiveVertexIndices(primitiveIndex, instanceId, i0, i1, i2);
-        const HitMaterialSample material = LoadCommittedHitMaterialSample(i0, i1, i2,
-            query.CommittedTriangleBarycentrics(), instanceId);
-        if ((material.flags & MaterialFlagVolumeTransmission) != 0 ||
-            ((material.flags & MaterialFlagThinTransmission) != 0 &&
-             material.roughness > 0.0 && material.transmissionIor != 1.0))
+        const float2 barycentrics = query.CommittedTriangleBarycentrics();
+        const Material material = g_materialData[LoadCommittedHitMaterialId(i0, i1, i2, barycentrics, instanceId)];
+        if ((material.flags & MaterialFlagVolumeTransmission) != 0)
         {
             result.status = 2;
             result.transmittance = 0.0;
             return result;
         }
-        if ((material.flags & MaterialFlagThinTransmission) == 0 ||
-            material.transmissionFactor <= 0.0 || material.metallic >= 1.0)
+        if ((material.flags & MaterialFlagThinTransmission) == 0)
+        {
+            result.transmittance = 0.0;
+            return result;
+        }
+        // Only thin transmission needs surface textures to resolve the shadow.
+        const float2 uv = LoadCommittedHitUv(i0, i1, i2, barycentrics) * material.uvScale + material.uvOffset;
+        const float4 metallicRoughness =
+            g_texture[NonUniformResourceIndex(material.metallicRoughnessTexIndex)].SampleLevel(g_sampler, uv, 0);
+        const float roughness = saturate(metallicRoughness.g * material.roughnessFactor);
+        if (roughness > 0.0 && material.transmissionIor != 1.0)
+        {
+            result.status = 2;
+            result.transmittance = 0.0;
+            return result;
+        }
+        const float metallic = saturate(metallicRoughness.b * material.metallicFactor);
+        if (metallic >= 1.0)
+        {
+            result.transmittance = 0.0;
+            return result;
+        }
+        const float transmissionFactor = saturate(material.transmissionFactor *
+            g_texture[NonUniformResourceIndex(material.transmissionTexIndex)].SampleLevel(g_sampler, uv, 0).r);
+        if (transmissionFactor <= 0.0)
         {
             result.transmittance = 0.0;
             return result;
@@ -480,9 +501,11 @@ ThinShadowResult TraceThinDirectShadow(float3 worldPosition, float3 normal, Path
             result.transmittance = 0.0;
             return result;
         }
+        const float3 transmissionTint = saturate(material.transmissionTint) * SrgbToLinear(
+            g_texture[NonUniformResourceIndex(material.transmissionTintTexIndex)].SampleLevel(g_sampler, uv, 0).rgb);
         const float3 geometryNormal = LoadCommittedHitGeometricNormal(i0, i1, i2, query.CommittedObjectToWorld3x4());
         result.transmittance *= EvaluateSmoothThinShadowTransmission(dot(-ray.Direction, geometryNormal),
-            material.transmissionIor, material.transmissionTint, material.transmissionFactor, material.metallic);
+            material.transmissionIor, transmissionTint, transmissionFactor, metallic);
         ++result.interfaces;
         const float hitT = query.CommittedRayT();
         const float nextT = asfloat(asuint(hitT) + 1u);
