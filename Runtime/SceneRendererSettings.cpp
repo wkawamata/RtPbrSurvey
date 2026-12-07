@@ -135,6 +135,9 @@ nlohmann::json SceneRendererSettingsToJson(const SceneRendererSettings& settings
         pathTracing["reconstructionBackend"] =
             Engine::PathTracingReconstructionBackendName(settings.pathTracing.reconstructionBackend);
     pathTracing["reconstructionDiagnostics"] = settings.pathTracing.reconstructionDiagnostics;
+    pathTracing["svgfHistoryCap"] = settings.pathTracing.svgfHistoryCap;
+    pathTracing["svgfIterations"] = settings.pathTracing.svgfIterations;
+    pathTracing["svgfSigmaLuminance"] = settings.pathTracing.svgfSigmaLuminance;
     pathTracing["rrQualityMode"] = static_cast<int>(settings.pathTracing.rrQualityMode);
     pathTracing["rrContinuous"] = settings.pathTracing.rrContinuous;
     pathTracing["rrThinExperiment"] = settings.pathTracing.rrThinExperiment;
@@ -433,6 +436,12 @@ bool SceneRendererSettingsFromJson(const nlohmann::json& value,
             parsed.pathTracing.nrdPreview = pathTracing.value("nrdPreview", parsed.pathTracing.nrdPreview);
             parsed.pathTracing.reconstructionDiagnostics =
                 pathTracing.value("reconstructionDiagnostics", parsed.pathTracing.reconstructionDiagnostics);
+            parsed.pathTracing.svgfHistoryCap =
+                (std::clamp)(pathTracing.value("svgfHistoryCap", parsed.pathTracing.svgfHistoryCap), 1u, 256u);
+            parsed.pathTracing.svgfIterations =
+                (std::clamp)(pathTracing.value("svgfIterations", parsed.pathTracing.svgfIterations), 1u, 5u);
+            parsed.pathTracing.svgfSigmaLuminance =
+                (std::clamp)(pathTracing.value("svgfSigmaLuminance", parsed.pathTracing.svgfSigmaLuminance), 0.1f, 64.0f);
             using Quality = Engine::TemporalUpscalerQualityMode;
             const Quality rrQuality = EnumValue(pathTracing, "rrQualityMode", parsed.pathTracing.rrQualityMode);
             parsed.pathTracing.rrQualityMode =
@@ -456,6 +465,8 @@ bool SceneRendererSettingsFromJson(const nlohmann::json& value,
                     parsed.pathTracing.reconstructionBackend = Backend::Nrd;
                 else if (name == "rr")
                     parsed.pathTracing.reconstructionBackend = Backend::Rr;
+                else if (name == "svgf")
+                    parsed.pathTracing.reconstructionBackend = Backend::Svgf;
                 else
                 {
                     if (error)
