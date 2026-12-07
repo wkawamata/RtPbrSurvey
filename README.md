@@ -25,6 +25,14 @@ incomplete.
 
 *Bistro from the default startup camera, captured at 1920 × 1080 with path tracing and NVIDIA DLSS Ray Reconstruction.*
 
+![Bistro Night rendered with path tracing and NVIDIA DLSS Ray Reconstruction](doc/images/bistro-night-pt-rr.png)
+
+*Bistro Night, lit only by its street lamps and signs, captured at 1920 × 1080 with path tracing and NVIDIA DLSS Ray Reconstruction.*
+
+![Bistro Night rendered with native path tracing](doc/images/bistro-night-native-pt.png)
+
+*Bistro Night with native path tracing only, captured at 1920 × 1080.*
+
 ## Features
 
 - Deferred rendering with 6 GBuffer targets (Albedo, Normal, Material, MotionVector, PBRParams, Emissive)
