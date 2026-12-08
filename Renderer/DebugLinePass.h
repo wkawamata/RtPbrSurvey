@@ -27,29 +27,34 @@ public:
     void Create(
         ID3D12Device* device,
         D3D12_SHADER_BYTECODE vs,
-        D3D12_SHADER_BYTECODE ps);
+        D3D12_SHADER_BYTECODE ps,
+        DXGI_FORMAT presentationFormat,
+        UINT frameCount);
 
     void UpdateLines(
         const std::vector<DebugLineVertex>& depthTested,
         const std::vector<DebugLineVertex>& overlay,
-        ID3D12GraphicsCommandList* commandList);
+        UINT frameIndex);
 
     void RecordDraw(
         ID3D12GraphicsCommandList* commandList,
-        D3D12_GPU_VIRTUAL_ADDRESS viewProjCbv) const;
+        D3D12_GPU_VIRTUAL_ADDRESS viewProjCbv, bool presentation, float hdrWhiteScale) const;
 
     ID3D12RootSignature* RootSignature() const { return m_rootSignature.Get(); }
 
 private:
     void CreateRootSignature(ID3D12Device* device);
-    void CreatePipelineStates(ID3D12Device* device, D3D12_SHADER_BYTECODE vs, D3D12_SHADER_BYTECODE ps);
-    void CreateVertexBuffer(ID3D12Device* device);
+    void CreatePipelineStates(ID3D12Device* device, D3D12_SHADER_BYTECODE vs, D3D12_SHADER_BYTECODE ps, DXGI_FORMAT presentationFormat);
+    void CreateVertexBuffer(ID3D12Device* device, UINT frameCount);
 
     Microsoft::WRL::ComPtr<ID3D12RootSignature> m_rootSignature;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_depthTestedPipelineState;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_overlayPipelineState;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> m_presentationDepthPipelineState;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> m_presentationOverlayPipelineState;
     Microsoft::WRL::ComPtr<ID3D12Resource> m_vertexBuffer;
     D3D12_VERTEX_BUFFER_VIEW m_vertexBufferView = {};
+    UINT m_frameCount = 0;
     UINT m_depthTestedVertexCount = 0;
     UINT m_overlayVertexCount = 0;
 };

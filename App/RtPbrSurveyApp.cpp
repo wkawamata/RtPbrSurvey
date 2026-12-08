@@ -32,6 +32,7 @@
 #include "../Renderer/StreamlineAdapter.h"
 #include "../Renderer/ReflectionHdrDiagnosticStatistics.h"
 #include "../Scene/SceneFactory.h"
+#include "../Scene/SceneBuilder.h"
 #include "../Scene/SceneGraph.h"
 #include "../Scene/SceneDocumentJson.h"
 #include "../Scene/SceneDocumentRuntimeScene.h"
@@ -46,6 +47,52 @@ void RunStagedAllocatorTests(ID3D12Device* device);
 
 namespace
 {
+class ParticleTestScene : public Engine::SampleScene
+{
+public:
+    const char* Name() const override { return "Particle Test"; }
+
+    void Load() override
+    {
+        m_builder.Clear();
+        const Engine::SceneMeshId cube = m_builder.AddCube(1.0f);
+        const uint32_t floor = m_builder.AddSolidColorMaterial(70, 76, 86, 255);
+        const uint32_t blocker = m_builder.AddSolidColorMaterial(130, 140, 155, 255);
+        const uint32_t backdrop = m_builder.AddSolidColorMaterial(24, 28, 36, 255);
+        m_builder.AddInstance(cube, DirectX::XMMatrixScaling(8.0f, 0.1f, 8.0f) *
+            DirectX::XMMatrixTranslation(0.0f, -0.7f, 0.0f), floor);
+        m_builder.AddInstance(cube, DirectX::XMMatrixScaling(0.85f, 1.2f, 0.35f) *
+            DirectX::XMMatrixTranslation(0.0f, -0.05f, 0.0f), blocker);
+        m_builder.AddInstance(cube, DirectX::XMMatrixScaling(16.0f, 8.0f, 0.1f) *
+            DirectX::XMMatrixTranslation(0.0f, 2.0f, -4.0f), backdrop);
+        Reset();
+    }
+
+    void Reset() override
+    {
+        Engine::Scene& scene = m_builder.GetScene();
+        scene.camera.pos = {0.0f, 0.0f, 5.5f};
+        scene.camera.gazePoint = {0.0f, 0.0f, 0.0f};
+        scene.camera.fov = 50.0f;
+    }
+
+    void Update(float, const Engine::SampleSceneUpdateContext&) override
+    {
+    }
+
+    Engine::Scene& GetScene() override { return m_builder.GetScene(); }
+    const Engine::Scene& GetScene() const override { return m_builder.GetScene(); }
+    Engine::SceneMesh& GetMesh() override { return m_builder.GetMesh(); }
+    const Engine::SceneMesh& GetMesh() const override { return m_builder.GetMesh(); }
+    int DisplayInstanceCount() const override { return static_cast<int>(m_builder.GetScene().instances.size()); }
+    int MaxDisplayInstanceCount() const override { return DisplayInstanceCount(); }
+    void SetDisplayInstanceCount(int) override {}
+    float DefaultMeshScale() const override { return 1.0f; }
+
+private:
+    Engine::SceneBuilder m_builder;
+};
+
 const char* RenderingPathMetadataName(RtPbrSurveyEngine::RenderingPath renderingPath)
 {
     switch (renderingPath)
@@ -1818,6 +1865,63 @@ void RtPbrSurveyApp::UpdateCaptureSessionTiming()
     }
 }
 
+bool RtPbrSurveyApp::DrawParticleTestUi()
+{
+    bool changed = false;
+    ImGui::SetNextWindowPos(ImVec2(475.0f, 60.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(410.0f, 0.0f), ImGuiCond_FirstUseEver);
+    if (ImGui::Begin("Particle Test###ParticleTestControls"))
+    {
+        ImGui::SliderInt("Particle", &m_selectedParticleTestMarker, 0, _countof(m_particleTestMarkers) - 1);
+        ParticleTestMarker& marker = m_particleTestMarkers[m_selectedParticleTestMarker];
+        changed |= ImGui::DragFloat3("Position (XYZ)", &marker.position.x, 0.025f);
+        changed |= ImGui::DragFloat("Diameter (world units)", &marker.diameter, 0.01f, 0.01f, 5.0f,
+                                    "%.2f", ImGuiSliderFlags_AlwaysClamp);
+        changed |= ImGui::ColorEdit4("RGBA", &marker.color.x);
+        changed |= ImGui::Checkbox("Depth test", &m_particleTestDepth);
+        if (m_renderingPath == RtPbrSurveyEngine::RenderingPath::PathTracing)
+        {
+            ImGui::TextUnformatted("Path tracing markers require full-size rendering and Native reconstruction.");
+        }
+    }
+    ImGui::End();
+    return changed;
+}
+
+void RtPbrSurveyApp::UpdateParticleTestLines()
+{
+    for (ParticleTestMarker& marker : m_particleTestMarkers)
+    {
+        const auto depthMode = m_particleTestDepth ? RtPbrSurvey::DebugLineDepthMode::DepthTested
+                                                  : RtPbrSurvey::DebugLineDepthMode::Overlay;
+        const auto lines = RtPbrSurvey::MakeDebugParticleLines(marker.position, marker.diameter, marker.color, depthMode);
+        for (size_t axis = 0; axis < lines.size(); ++axis)
+        {
+            const auto& line = lines[axis];
+            auto& handle = marker.lines[axis];
+            if (handle == RtPbrSurvey::kInvalidDebugLineHandle || !m_sceneRenderer.UpdateDebugLine(handle, line))
+            {
+                handle = m_sceneRenderer.AddDebugLine(line);
+            }
+        }
+    }
+}
+
+void RtPbrSurveyApp::ClearParticleTestLines()
+{
+    for (ParticleTestMarker& marker : m_particleTestMarkers)
+    {
+        for (auto& line : marker.lines)
+        {
+            if (line != RtPbrSurvey::kInvalidDebugLineHandle)
+            {
+                m_sceneRenderer.RemoveDebugLine(line);
+                line = RtPbrSurvey::kInvalidDebugLineHandle;
+            }
+        }
+    }
+}
+
 void RtPbrSurveyApp::DrawCaptureSessionUi()
 {
     const RtPbrSurvey::CaptureSessionStatus& status = m_sceneRenderer.GetCaptureSessionStatus();
@@ -3245,6 +3349,8 @@ void RtPbrSurveyApp::CreateSampleScenes()
     m_sampleScenes.push_back(Engine::SceneFactory::CreateHostPrimitiveMeshes());
     m_sampleScenes.push_back(Engine::SceneFactory::CreateHybridReflectionEstimatorTest());
     m_sampleScenes.push_back(Engine::SceneFactory::CreateHybridReflectionSpatialFilterTest());
+    m_sampleScenes.push_back(std::make_unique<ParticleTestScene>());
+    m_particleTestScene = m_sampleScenes.back().get();
 }
 
 void RtPbrSurveyApp::LoadSceneCpuData(int sceneIndex, bool cpuDataLoaded)
@@ -3847,6 +3953,7 @@ void RtPbrSurveyApp::ApplySceneEditorEnvironmentSettings()
 
 void RtPbrSurveyApp::ReturnToTopMenu()
 {
+    ClearParticleTestLines();
     ClearSceneEditorSelectionOverlay();
     m_sceneEditorObjectPickPending = false;
     m_appMode = AppMode::TopMenu;
@@ -4662,6 +4769,21 @@ void RtPbrSurveyApp::UpdateUiFrame()
             }
             ImGui::End();
         }
+    }
+    const bool particleTestActive =
+        m_appMode == AppMode::Running && m_loadedScene != nullptr && m_loadedScene == m_particleTestScene;
+    m_sceneRenderer.EngineForDebugTools().SetCompositeDebugLinesAfterToneMap(particleTestActive);
+    if (particleTestActive)
+    {
+        const bool edited = m_debugUiVisible && DrawParticleTestUi();
+        if (edited || m_particleTestMarkers[0].lines[0] == RtPbrSurvey::kInvalidDebugLineHandle)
+        {
+            UpdateParticleTestLines();
+        }
+    }
+    else
+    {
+        ClearParticleTestLines();
     }
     DrawMenuSceneLoadDialog();
     m_sceneRenderer.DrawToolUi();

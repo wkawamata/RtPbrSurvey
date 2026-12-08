@@ -3171,7 +3171,7 @@ void RtPbrSurveyEngine::LoadAssets()
         m_debugLinePass.Create(
             m_graphicsDevice.Device(),
             CD3DX12_SHADER_BYTECODE(debugLineVs.data, debugLineVs.size),
-            CD3DX12_SHADER_BYTECODE(debugLinePs.data, debugLinePs.size));
+            CD3DX12_SHADER_BYTECODE(debugLinePs.data, debugLinePs.size), m_backBufferFormat, kFrameCount);
     }
     CreateSpecularDebugRayQueryResources();
     CreatePipelineStates();
@@ -9113,8 +9113,6 @@ void RtPbrSurveyEngine::ExecuteShadowMaskDebugPass(const RenderPass& pass)
 
 void RtPbrSurveyEngine::ExecuteDebugLinePass(const RenderPass& pass)
 {
-    UNREFERENCED_PARAMETER(pass);
-
     UpdateDebugLines();
     static size_t lastDepthTestedVertexCount = static_cast<size_t>(-1);
     static size_t lastOverlayVertexCount = static_cast<size_t>(-1);
@@ -9139,9 +9137,12 @@ void RtPbrSurveyEngine::ExecuteDebugLinePass(const RenderPass& pass)
         return;
     }
 
-    m_debugLinePass.UpdateLines(m_debugLineVertices.depthTested, m_debugLineVertices.overlay, m_commandList.Get());
+    m_debugLinePass.UpdateLines(m_debugLineVertices.depthTested, m_debugLineVertices.overlay, m_currentFrameIndex);
+    const bool presentation =
+        std::wstring_view(pass.name) == L"DebugLinePresentationPass";
     m_debugLinePass.RecordDraw(m_commandList.Get(),
-                                m_frameResources[m_currentFrameIndex].cameraCB.buffer->GetGPUVirtualAddress());
+                               m_frameResources[m_currentFrameIndex].cameraCB.buffer->GetGPUVirtualAddress(),
+                               presentation, presentation && IsHdr10OutputActive() ? m_toneMapPass.settings.paperWhiteNits / 10000.0f : 0.0f);
     m_commandList->SetGraphicsRootSignature(m_rootSignature.Get());
 }
 

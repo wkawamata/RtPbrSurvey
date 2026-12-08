@@ -144,6 +144,9 @@ private:
     // Future reservation or in-flight output only; a completed or failed automation is released.
     bool IsAutomatedCaptureBlocking() const;
     void DrawCaptureSessionUi();
+    bool DrawParticleTestUi();
+    void UpdateParticleTestLines();
+    void ClearParticleTestLines();
     void UpdateCaptureRequestGate();
     // Returns true when the application is closing and the frame loop must stop.
     bool ResolvePendingHostAction();
@@ -230,6 +233,22 @@ private:
     bool m_sceneEditorPendingDecisionApplied = false;
     // A rebuild request that could not run while capture output was being processed.
     bool m_sceneEditorPreviewRebuildPending = false;
+    struct ParticleTestMarker
+    {
+        DirectX::XMFLOAT3 position;
+        float diameter;
+        DirectX::XMFLOAT4 color;
+        RtPbrSurvey::DebugLineHandle lines[3] = {};
+    };
+    ParticleTestMarker m_particleTestMarkers[3] = {
+        {{-1.15f, 0.1f, 1.1f}, 0.45f, {1.0f, 0.24f, 0.12f, 1.0f}},
+        {{0.0f, 0.15f, -0.75f}, 0.45f, {0.2f, 1.0f, 0.35f, 1.0f}},
+        {{1.15f, 0.1f, -1.75f}, 0.45f, {0.3f, 0.65f, 1.0f, 0.7f}},
+    };
+    Engine::SampleScene* m_particleTestScene = nullptr;
+    int m_selectedParticleTestMarker = 0;
+    bool m_particleTestDepth = true;
+
     std::vector<RtPbrSurvey::DebugLineHandle> m_sceneEditorSelectionLineHandles;
 
     RtPbrSurveyEngine::LightingParams m_lightingParams;

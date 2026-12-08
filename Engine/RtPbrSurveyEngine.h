@@ -661,6 +661,7 @@ public:
     const SpecularDebugLineSettings& GetSpecularDebugLineSettings() const { return m_specularDebugLineSettings; }
     RtPbrSurvey::DebugLineHandle AddDebugLine(const RtPbrSurvey::DebugLineDesc& desc);
     bool UpdateDebugLine(RtPbrSurvey::DebugLineHandle handle, const RtPbrSurvey::DebugLineDesc& desc);
+    void SetCompositeDebugLinesAfterToneMap(bool enabled) { m_compositeDebugLinesAfterToneMap = enabled; }
     void RemoveDebugLine(RtPbrSurvey::DebugLineHandle handle);
     void ClearDebugLines();
 
@@ -2166,7 +2167,9 @@ private:
     RenderPass MakeGBufferDebugPass();
     RenderPass MakeReflectionRayHitDebugPass();
     RenderPass MakeShadowMaskDebugPass();
-    RenderPass MakeDebugLinePass();
+    RenderPass MakeDebugLinePass(bool presentation = false);
+    bool CanCompositeDebugLinesAfterToneMap() const;
+    bool m_compositeDebugLinesAfterToneMap = false;
     RenderPass MakeImGuiPass();
     RenderPass MakeScreenshotPass();
     void BuildRenderPasses(FramePasses passes);

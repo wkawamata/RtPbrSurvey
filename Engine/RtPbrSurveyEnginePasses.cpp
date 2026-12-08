@@ -153,7 +153,7 @@ void RtPbrSurveyEngine::AddFrameScenePasses(const Engine::PathTracingReconstruct
         {
             AddPass(MakeReflectionHdrDiagnosticPass());
         }
-        if (!m_rasterBenchmarkMode)
+        if (!m_rasterBenchmarkMode && !CanCompositeDebugLinesAfterToneMap())
         {
             AddPass(MakeDebugLinePass());
         }
@@ -164,11 +164,31 @@ void RtPbrSurveyEngine::AddFrameScenePasses(const Engine::PathTracingReconstruct
     }
 }
 
+bool RtPbrSurveyEngine::CanCompositeDebugLinesAfterToneMap() const
+{
+    const Engine::SceneViewport viewport = ResolvedSceneViewport();
+    return m_compositeDebugLinesAfterToneMap && m_sceneResourcesAvailable && !m_rasterBenchmarkMode &&
+           viewport.x == 0 && viewport.y == 0 &&
+           m_renderWidth == m_width && m_renderHeight == m_height &&
+           viewport.width == m_width && viewport.height == m_height &&
+           (m_renderingPath != RenderingPath::PathTracing ||
+            MakePathTracingReconstructionPlan().backend == Engine::PathTracingReconstructionBackend::Native);
+}
+
 void RtPbrSurveyEngine::AddFramePresentationPasses()
 {
     if (m_sceneResourcesAvailable)
     {
+        const bool compositeDebugLines = CanCompositeDebugLinesAfterToneMap();
+        if (compositeDebugLines && m_renderingPath == RenderingPath::PathTracing)
+        {
+            AddPass(MakeDepthPrePass());
+        }
         AddPass(MakeToneMapPass());
+        if (compositeDebugLines)
+        {
+            AddPass(MakeDebugLinePass(true));
+        }
         for (UINT i = 0; i < kMaxDebugTextureOutputCount; ++i)
         {
             if ((m_debugTexturePreviewUpdateSlotMask & (1u << i)) != 0)
@@ -371,7 +391,8 @@ DescriptorKey RtPbrSurveyEngine::DescriptorId(const std::string& name)
 
 auto RtPbrSurveyEngine::MakeClearPass() -> RenderPass
 {
-    if (m_renderingPath == RenderingPath::PathTracing && !m_toneMapPass.settings.highlight.enabled)
+    if (m_renderingPath == RenderingPath::PathTracing && !m_toneMapPass.settings.highlight.enabled &&
+        !CanCompositeDebugLinesAfterToneMap())
     {
         return m_renderGraphRuntime.Authoring()
             .CreatePass(L"Clear")
@@ -1565,13 +1586,14 @@ auto RtPbrSurveyEngine::MakeReflectionRayHitDebugPass() -> RenderPass
     return builder.Build();
 }
 
-auto RtPbrSurveyEngine::MakeDebugLinePass() -> RenderPass
+auto RtPbrSurveyEngine::MakeDebugLinePass(bool presentation) -> RenderPass
 {
     return m_renderGraphRuntime.Authoring()
-        .CreatePass(L"DebugLinePass")
+        .CreatePass(presentation ? L"DebugLinePresentationPass" : L"DebugLinePass")
         .Reads({{kDepthStencilResourceName, D3D12_RESOURCE_STATE_DEPTH_READ}})
-        .Writes({{kLightPassRenderTargetResourceName, D3D12_RESOURCE_STATE_RENDER_TARGET}})
-        .Rtv(RtvName::LightPass)
+        .Writes({{presentation ? kBackBufferResourceName : kLightPassRenderTargetResourceName,
+                  D3D12_RESOURCE_STATE_RENDER_TARGET}})
+        .Rtv(presentation ? RtvName::BackBuffer : RtvName::LightPass)
         .Dsv(DsvName::Depth)
         .Operation(Op::DebugLine, &RtPbrSurveyEngine::ExecuteDebugLinePass)
         .Build();
