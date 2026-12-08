@@ -92,6 +92,7 @@ void ScreenshotReadback::Reset()
     height = 0;
     hdr10 = false;
     paperWhiteNits = 300.0f;
+    normalizeAccumulation = false;
     diagnosticMetadata.clear();
     allocationCount = 0;
 }
@@ -101,6 +102,7 @@ void RecordScreenshotCapture(ID3D12GraphicsCommandList* commandList,
                              ID3D12Resource* source,
                              bool hdr10,
                              float paperWhiteNits,
+                             bool normalizeAccumulation,
                              const std::optional<RtPbrSurvey::ScreenshotRegion>& region,
                              ScreenshotReadback& readback)
 {
@@ -153,6 +155,7 @@ void RecordScreenshotCapture(ID3D12GraphicsCommandList* commandList,
     readback.height = captureHeight;
     readback.hdr10 = hdr10;
     readback.paperWhiteNits = paperWhiteNits;
+    readback.normalizeAccumulation = normalizeAccumulation;
 }
 
 bool IsScreenshotRegionValid(UINT sourceWidth,
@@ -225,6 +228,57 @@ std::vector<float> ConvertRgba16fToRgba32f(const std::uint8_t* sourceData, UINT 
         for (UINT x = 0; x < width * 4; ++x)
         {
             destinationRow[x] = DirectX::PackedVector::XMConvertHalfToFloat(sourceRow[x]);
+        }
+    }
+    return rgba32f;
+}
+
+std::vector<float> ConvertRgba32fToRgba32f(const std::uint8_t* sourceData,
+                                           UINT width,
+                                           UINT height,
+                                           UINT rowPitch,
+                                           bool normalizeAccumulation)
+{
+    if (sourceData == nullptr || width == 0 || height == 0 ||
+        static_cast<size_t>(rowPitch) < static_cast<size_t>(width) * 4 * sizeof(float))
+    {
+        return {};
+    }
+
+    std::vector<float> rgba32f(static_cast<size_t>(width) * height * 4);
+    for (UINT y = 0; y < height; ++y)
+    {
+        const float* sourceRow =
+            reinterpret_cast<const float*>(sourceData + static_cast<size_t>(y) * rowPitch);
+        float* destinationRow = rgba32f.data() + static_cast<size_t>(y) * width * 4;
+        for (UINT x = 0; x < width; ++x)
+        {
+            const float* sourcePixel = sourceRow + static_cast<size_t>(x) * 4;
+            float* destinationPixel = destinationRow + static_cast<size_t>(x) * 4;
+            if (!normalizeAccumulation)
+            {
+                destinationPixel[0] = sourcePixel[0];
+                destinationPixel[1] = sourcePixel[1];
+                destinationPixel[2] = sourcePixel[2];
+                destinationPixel[3] = sourcePixel[3];
+                continue;
+            }
+
+            const float sampleCount = sourcePixel[3];
+            if (!std::isfinite(sampleCount) || sampleCount <= 0.0f)
+            {
+                return {};
+            }
+            for (UINT channel = 0; channel < 3; ++channel)
+            {
+                const float value = sourcePixel[channel] / sampleCount;
+                if (!std::isfinite(value))
+                {
+                    return {};
+                }
+                destinationPixel[channel] = value;
+            }
+            destinationPixel[3] = 1.0f;
         }
     }
     return rgba32f;
@@ -311,8 +365,12 @@ bool SaveRgba8Png(
     return true;
 }
 
-bool SaveRgba32fExr(
-    const std::filesystem::path& path, UINT width, UINT height, const float* rgba32f, std::string& error)
+bool SaveRgba32fExr(const std::filesystem::path& path,
+                    UINT width,
+                    UINT height,
+                    const float* rgba32f,
+                    std::string& error,
+                    bool saveAsHalf)
 {
     error.clear();
     if (path.empty() || width == 0 || height == 0 || rgba32f == nullptr)
@@ -335,7 +393,13 @@ bool SaveRgba32fExr(
     }
 
     const char* tinyExrError = nullptr;
-    const int result = SaveEXR(rgba32f, static_cast<int>(width), static_cast<int>(height), 4, 1, path.string().c_str(), &tinyExrError);
+    const int result = SaveEXR(rgba32f,
+                               static_cast<int>(width),
+                               static_cast<int>(height),
+                               4,
+                               saveAsHalf ? 1 : 0,
+                               path.string().c_str(),
+                               &tinyExrError);
     if (result != TINYEXR_SUCCESS)
     {
         error = tinyExrError != nullptr ? tinyExrError : "TinyEXR failed to save the image.";
@@ -525,9 +589,15 @@ bool SaveExrScreenshotReadback(ScreenshotReadback& readback, const std::filesyst
         error = "Screenshot readback is not available.";
         return false;
     }
-    if (readback.format != DXGI_FORMAT_R16G16B16A16_FLOAT)
+    if (readback.format != DXGI_FORMAT_R16G16B16A16_FLOAT &&
+        readback.format != DXGI_FORMAT_R32G32B32A32_FLOAT)
     {
-        error = "EXR capture requires R16G16B16A16_FLOAT scene color.";
+        error = "EXR capture requires RGBA16F or RGBA32F scene color.";
+        return false;
+    }
+    if (readback.normalizeAccumulation && readback.format != DXGI_FORMAT_R32G32B32A32_FLOAT)
+    {
+        error = "Accumulation EXR capture requires RGBA32F scene color.";
         return false;
     }
 
@@ -541,10 +611,17 @@ bool SaveExrScreenshotReadback(ScreenshotReadback& readback, const std::filesyst
         return false;
     }
 
-    const std::vector<float> rgba32f = ConvertRgba16fToRgba32f(mappedData + readback.layout.Offset,
-                                                                readback.width,
-                                                                readback.height,
-                                                                readback.layout.Footprint.RowPitch);
+    const bool halfFloat = readback.format == DXGI_FORMAT_R16G16B16A16_FLOAT;
+    const std::vector<float> rgba32f =
+        halfFloat ? ConvertRgba16fToRgba32f(mappedData + readback.layout.Offset,
+                                            readback.width,
+                                            readback.height,
+                                            readback.layout.Footprint.RowPitch)
+                  : ConvertRgba32fToRgba32f(mappedData + readback.layout.Offset,
+                                            readback.width,
+                                            readback.height,
+                                            readback.layout.Footprint.RowPitch,
+                                            readback.normalizeAccumulation);
     const D3D12_RANGE writtenRange = {0, 0};
     readback.resource->Unmap(0, &writtenRange);
 
@@ -553,6 +630,6 @@ bool SaveExrScreenshotReadback(ScreenshotReadback& readback, const std::filesyst
         error = "Failed to convert EXR scene color readback.";
         return false;
     }
-    return SaveRgba32fExr(path, readback.width, readback.height, rgba32f.data(), error);
+    return SaveRgba32fExr(path, readback.width, readback.height, rgba32f.data(), error, halfFloat);
 }
 } // namespace Engine

@@ -1506,6 +1506,12 @@ private:
     Engine::ReflectionHdrDiagnosticRoi m_reflectionHdrDiagnosticRoi;
     Engine::ReflectionHdrDiagnosticCapture m_reflectionHdrDiagnosticCapture;
     std::optional<Engine::ReflectionHdrDiagnosticFrame> m_reflectionHdrDiagnosticFrame;
+    struct PreToneMapCaptureSource
+    {
+        const char* resourceName = nullptr;
+        ID3D12Resource* resource = nullptr;
+        bool normalizeAccumulation = false;
+    };
     struct PendingScreenshotCapture
     {
 #ifdef RTPBRSURVEY_RR_CONVERSION_DIAGNOSTICS
@@ -1521,6 +1527,7 @@ private:
     };
     Engine::ScreenshotRequestQueue m_screenshotRequestQueue;
     std::array<PendingScreenshotCapture, 2> m_screenshotCaptures;
+    PreToneMapCaptureSource m_screenshotPreToneMapSource = {};
     UINT64 m_screenshotCaptureSequence = 0;
     UINT64 m_mp4ReadbackAllocations = 0;
     UINT64 m_mp4ReadbackReuses = 0;
@@ -2116,6 +2123,7 @@ private:
     bool ShouldRunTemporalUpscaler() const;
     bool ShouldRunRayReconstruction() const;
     D3D12_GPU_DESCRIPTOR_HANDLE ResolveToneMapSceneColorSrv() const;
+    PreToneMapCaptureSource ResolvePreToneMapCaptureSource() const;
     Engine::NrdRelaxPresentationStatus ResolvePathTracingNrdPresentation() const;
     Engine::PathTracingReconstructionPresentation ResolvePathTracingReconstructionPresentation() const;
     Engine::PathTracingReconstructionPlan MakePathTracingReconstructionPlan() const;
