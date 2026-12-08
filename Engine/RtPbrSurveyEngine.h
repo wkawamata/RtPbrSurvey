@@ -67,6 +67,7 @@
 #include "Renderer/DiffuseEnvironmentVisibilityPass.h"
 #include "Shared/DiffuseEnvironmentVisibility.h"
 #include "Renderer/DebugLinePass.h"
+#include "Renderer/SvgfDenoiserPass.h"
 #include "Runtime/DebugLine.h"
 #include "Renderer/RayReconstructionSupport.h"
 #include "Renderer/TemporalUpscalerSupport.h"
@@ -333,6 +334,10 @@ public:
         Engine::PathTracingReconstructionBackend reconstructionBackend =
             Engine::PathTracingReconstructionBackend::Legacy;
         bool reconstructionDiagnostics = false;
+        // Built-in SVGF backend parameters (Phase 1: combined radiance).
+        UINT svgfHistoryCap = 32;
+        UINT svgfIterations = 5;
+        float svgfSigmaLuminance = 4.0f;
         Engine::TemporalUpscalerQualityMode rrQualityMode = Engine::TemporalUpscalerQualityMode::Native;
         bool rrContinuous = false;
         bool rrThinExperiment = false;
@@ -804,6 +809,8 @@ private:
             static constexpr const char* NrdAdmission = "NrdAdmission";
             static constexpr const char* NrdRelax = "NrdRelax";
             static constexpr const char* NrdComposition = "NrdComposition";
+            static constexpr const char* SvgfTemporal = "SvgfTemporal";
+            static constexpr const char* SvgfAtrous = "SvgfAtrous";
             static constexpr const char* DepthPrePass = "DepthPrePass";
             static constexpr const char* GBuffer = "GBuffer";
             static constexpr const char* Forward = "Forward";
@@ -1484,6 +1491,8 @@ private:
     Engine::StreamlineEvaluateResult m_temporalUpscalerLastEvaluateResult;
     Engine::ToneMapPass m_toneMapPass;
     Engine::DebugLinePass m_debugLinePass;
+    Engine::SvgfDenoiserPass m_svgfDenoiser;
+    bool m_svgfOutputValid = false;
 
     ComPtr<ID3D12GraphicsCommandList> m_commandList;
     UINT m_rtvDescriptorSize;
@@ -2147,6 +2156,8 @@ private:
     RenderPass MakeNrdAdmissionPass();
     RenderPass MakeNrdRelaxPass();
     RenderPass MakeNrdCompositionPass();
+    RenderPass MakeSvgfTemporalPass();
+    RenderPass MakeSvgfAtrousPass();
     RenderPass MakeDepthPrePass();
     RenderPass MakeGBufferPass();
     RenderPass MakeHybridReflectionPass();
@@ -2252,6 +2263,11 @@ private:
     void ExecuteNrdAdmissionPass(const RenderPass& pass);
     void ExecuteNrdRelaxPass(const RenderPass& pass);
     void ExecuteNrdCompositionPass(const RenderPass& pass);
+    void ExecuteSvgfTemporalPass(const RenderPass& pass);
+    void ExecuteSvgfAtrousPass(const RenderPass& pass);
+    Engine::SvgfDenoiserInputs MakeSvgfDenoiserInputs() const;
+    Engine::SvgfDenoiserSettings MakeSvgfDenoiserSettings() const;
+    void RestoreDescriptorHeapAfterSvgf();
     void ExecutePathTracingPass(const RenderPass& pass);
     static bool IsPtNrdOnlyGuide(std::string_view name);
     static bool IsPtGuide(std::string_view name);

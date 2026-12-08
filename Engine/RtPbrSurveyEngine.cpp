@@ -875,6 +875,10 @@ void RtPbrSurveyEngine::SetPathTracingSettings(const PathTracingSettings& settin
     validated.emissiveSamplingMode = (std::min)(validated.emissiveSamplingMode, 2u);
     validated.samplesPerFrame = (std::clamp)(validated.samplesPerFrame, 1u, 16u);
     validated.maxBounces = (std::clamp)(validated.maxBounces, 1u, 16u);
+    validated.svgfHistoryCap = (std::clamp)(validated.svgfHistoryCap, 1u, 256u);
+    validated.svgfIterations = (std::clamp)(validated.svgfIterations, 1u, 5u);
+    validated.svgfSigmaLuminance = std::isfinite(validated.svgfSigmaLuminance)
+        ? (std::clamp)(validated.svgfSigmaLuminance, 0.1f, 64.0f) : 4.0f;
     validated.primaryGlassMaxBounces = (std::clamp)(validated.primaryGlassMaxBounces, 1u, 16u);
     validated.throughputThreshold = std::isfinite(validated.throughputThreshold)
         ? (std::clamp)(validated.throughputThreshold, 0.0f, 1.0f) : 0.0f;
@@ -989,6 +993,14 @@ Engine::PathTracingReconstructionPresentation RtPbrSurveyEngine::ResolvePathTrac
         return Engine::ResolvePathTracingReconstructionPresentation(backend, false, false, false, false);
 #endif
     }
+    if (backend == Engine::PathTracingReconstructionBackend::Svgf)
+    {
+        // Built-in backend: always built, no SDK or surface restrictions.
+        const bool compatible = m_renderingPath == RenderingPath::PathTracing && m_sceneResourcesAvailable &&
+                                m_pathTracingSettings.debugOutput == PathTracingDebugOutput::Radiance;
+        return Engine::ResolvePathTracingReconstructionPresentation(backend, true, true, compatible,
+                                                                    m_svgfOutputValid);
+    }
     const bool compatible = m_renderingPath == RenderingPath::PathTracing && m_sceneResourcesAvailable &&
                             SupportsPathTracingReconstructionSurfaces() &&
                             m_pathTracingSettings.debugOutput == PathTracingDebugOutput::Radiance &&
@@ -1080,6 +1092,13 @@ RtPbrSurveyEngine::PreToneMapCaptureSource RtPbrSurveyEngine::ResolvePreToneMapC
                 false};
     }
 #endif
+
+    if (ResolvePathTracingReconstructionPresentation().output == Engine::PathTracingReconstructionBackend::Svgf)
+    {
+        // SVGF writes its denoised result into SceneColor (the same surface
+        // ResolveToneMapSceneColorSrv presents), already normalized.
+        return {kPathTracingSceneColorResourceName, m_pathTracingSceneColor.Get(), false};
+    }
 
     // Native PT presentation is the normalized accumulation image. Capture the
     // float32 accumulation directly instead of the half-float SceneColor copy
@@ -2422,9 +2441,24 @@ void RtPbrSurveyEngine::InvalidatePathTracingHistory(PathTracingResetReason reas
     const bool preserveCamera = preserveNrdCameraHistory && reason == PathTracingResetReason::Camera;
     const bool preserveRr = preserveRrCameraHistory &&
         (reason == PathTracingResetReason::Camera || reason == PathTracingResetReason::Scene);
-    m_pathTracingReconstructionHistory.Invalidate(preserveRr       ? Engine::PathTracingReconstructionBackend::Rr
-                                                  : preserveCamera ? Engine::PathTracingReconstructionBackend::Nrd
-                                                                   : Engine::PathTracingReconstructionBackend::Native);
+    {
+        // SVGF reprojects with motion vectors, so camera motion alone keeps
+        // its history; scene/settings changes still reset it.
+        std::array<Engine::PathTracingReconstructionBackend, 3> preserved = {
+            Engine::PathTracingReconstructionBackend::Native, Engine::PathTracingReconstructionBackend::Native,
+            Engine::PathTracingReconstructionBackend::Native};
+        size_t preservedCount = 0;
+        if (preserveRr)
+            preserved[preservedCount++] = Engine::PathTracingReconstructionBackend::Rr;
+        if (preserveCamera)
+            preserved[preservedCount++] = Engine::PathTracingReconstructionBackend::Nrd;
+        if (reason == PathTracingResetReason::Camera)
+            preserved[preservedCount++] = Engine::PathTracingReconstructionBackend::Svgf;
+        m_pathTracingReconstructionHistory.InvalidatePreserving(
+            std::span<const Engine::PathTracingReconstructionBackend>(preserved.data(), preservedCount));
+        if (reason != PathTracingResetReason::Camera)
+            m_svgfOutputValid = false;
+    }
 #ifdef RTPBRSURVEY_NRD_SDK_DIAGNOSTICS
     m_nrdComposedOutputValid = false;
     if (!preserveCamera)
@@ -3212,6 +3246,13 @@ void RtPbrSurveyEngine::LoadAssets()
             m_graphicsDevice.Device(),
             CD3DX12_SHADER_BYTECODE(debugLineVs.data, debugLineVs.size),
             CD3DX12_SHADER_BYTECODE(debugLinePs.data, debugLinePs.size));
+    }
+    {
+        const ShaderBytecode svgfTemporal = LoadShaderBytecode(L"shaders_SvgfDenoiser_TemporalMain.cso");
+        const ShaderBytecode svgfAtrous = LoadShaderBytecode(L"shaders_SvgfDenoiser_AtrousMain.cso");
+        m_svgfDenoiser.Create(m_graphicsDevice.Device(),
+                              CD3DX12_SHADER_BYTECODE(svgfTemporal.data, svgfTemporal.size),
+                              CD3DX12_SHADER_BYTECODE(svgfAtrous.data, svgfAtrous.size));
     }
     CreateSpecularDebugRayQueryResources();
     CreatePipelineStates();
@@ -8690,6 +8731,66 @@ void RtPbrSurveyEngine::ExecuteNrdCompositionPass(const RenderPass& pass)
     m_nrdComposedOutputValid =
         m_nrdFailureReason.empty() && m_pathTracingSampleCommitPending && m_nrdLastDispatchCount > 0;
 #endif
+}
+
+Engine::SvgfDenoiserInputs RtPbrSurveyEngine::MakeSvgfDenoiserInputs() const
+{
+    Engine::SvgfDenoiserInputs inputs;
+    inputs.currentRadiance = m_pathTracingGuideTextures[PathTracingGuideCurrentFrameRadiance].Get();
+    inputs.normalRoughness = m_pathTracingGuideTextures[PathTracingGuideNormalRoughness].Get();
+    inputs.viewZ = m_pathTracingGuideTextures[PathTracingGuideViewZ].Get();
+    inputs.motionVectors = m_pathTracingGuideTextures[PathTracingGuideMotionVectors].Get();
+    inputs.sceneColor = m_pathTracingSceneColor.Get();
+    return inputs;
+}
+
+Engine::SvgfDenoiserSettings RtPbrSurveyEngine::MakeSvgfDenoiserSettings() const
+{
+    Engine::SvgfDenoiserSettings settings;
+    settings.historyCap = static_cast<UINT>(m_pathTracingSettings.svgfHistoryCap);
+    settings.iterations = static_cast<UINT>(m_pathTracingSettings.svgfIterations);
+    settings.sigmaLuminance = m_pathTracingSettings.svgfSigmaLuminance;
+    return settings;
+}
+
+void RtPbrSurveyEngine::RestoreDescriptorHeapAfterSvgf()
+{
+    // The SVGF pass binds its own descriptor heap and compute root
+    // signature; restore the engine heap for subsequent passes.
+    ID3D12DescriptorHeap* heaps[] = {m_heap.Get()};
+    m_commandList->SetDescriptorHeaps(1, heaps);
+    m_commandList->SetGraphicsRootSignature(m_rootSignature.Get());
+}
+
+void RtPbrSurveyEngine::ExecuteSvgfTemporalPass(const RenderPass& pass)
+{
+    UNREFERENCED_PARAMETER(pass);
+    const bool reset = m_pathTracingReconstructionHistory.ResetRequired(
+        Engine::PathTracingReconstructionBackend::Svgf);
+    const bool recorded = m_svgfDenoiser.RecordTemporal(m_commandList.Get(),
+                                                        MakeSvgfDenoiserInputs(),
+                                                        m_renderWidth,
+                                                        m_renderHeight,
+                                                        reset,
+                                                        MakeSvgfDenoiserSettings());
+    RestoreDescriptorHeapAfterSvgf();
+    if (recorded)
+    {
+        m_pathTracingReconstructionHistory.AcknowledgeReset(Engine::PathTracingReconstructionBackend::Svgf);
+    }
+    else
+    {
+        m_svgfOutputValid = false;
+    }
+}
+
+void RtPbrSurveyEngine::ExecuteSvgfAtrousPass(const RenderPass& pass)
+{
+    UNREFERENCED_PARAMETER(pass);
+    const bool recorded =
+        m_svgfDenoiser.RecordAtrous(m_commandList.Get(), MakeSvgfDenoiserInputs(), MakeSvgfDenoiserSettings());
+    RestoreDescriptorHeapAfterSvgf();
+    m_svgfOutputValid = recorded;
 }
 
 void RtPbrSurveyEngine::ExecuteDepthPrePass(const RenderPass& pass)

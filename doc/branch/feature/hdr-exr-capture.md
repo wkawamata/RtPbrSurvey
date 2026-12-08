@@ -30,6 +30,7 @@ The capture applies no tone mapping, display transfer, HDR10 conversion, paper-w
 | Forward or Deferred | `LightPass.RenderTarget` (`R16G16B16A16_FLOAT`) | Half |
 | Path Tracing, Native/Legacy or reconstruction fallback | `PathTracing.Accumulation` (`R32G32B32A32_FLOAT`), RGB normalized by the alpha sample count and alpha written as 1 | Float |
 | Path Tracing, NRD | `PathTracing.NrdSceneColor` (`R32G32B32A32_FLOAT`) | Float |
+| Path Tracing, SVGF | `PathTracing.SceneColor` (`R16G16B16A16_FLOAT`), the denoised presentation surface | Half |
 | Path Tracing, Ray Reconstruction | The published `PathTracing.RrOutput` slot (`R32G32B32A32_FLOAT`) | Float |
 
 Raster and Path Tracing Native/NRD captures are at render resolution. Ray Reconstruction capture follows its output resource resolution. Direct float sources preserve their alpha; Native accumulation alpha is a sample count, so it is converted to alpha 1 after normalization. A zero or non-finite accumulation sample count, or non-finite normalized radiance, fails the capture instead of writing an invalid ground-truth image.

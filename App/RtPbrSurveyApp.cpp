@@ -4476,9 +4476,10 @@ void RtPbrSurveyApp::ApplyPathTracingCommandLineOptions()
     if (!m_commandLineOptions.pathTracingReconstruction.empty())
     {
         const auto& name = m_commandLineOptions.pathTracingReconstruction;
-        settings.reconstructionBackend = name == "nrd"  ? Engine::PathTracingReconstructionBackend::Nrd
-                                         : name == "rr" ? Engine::PathTracingReconstructionBackend::Rr
-                                                        : Engine::PathTracingReconstructionBackend::Native;
+        settings.reconstructionBackend = name == "nrd"    ? Engine::PathTracingReconstructionBackend::Nrd
+                                         : name == "rr"   ? Engine::PathTracingReconstructionBackend::Rr
+                                         : name == "svgf" ? Engine::PathTracingReconstructionBackend::Svgf
+                                                          : Engine::PathTracingReconstructionBackend::Native;
         settings.nrdPreview = name == "nrd";
         if (name == "rr" && (strcmp(LoadedScene().Name(), "Bistro") == 0 || strcmp(LoadedScene().Name(), "Bistro Night") == 0))
         {
