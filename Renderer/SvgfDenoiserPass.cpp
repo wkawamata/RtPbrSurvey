@@ -29,8 +29,9 @@ static_assert(sizeof(SvgfConstants) == 12 * sizeof(UINT));
 constexpr UINT kSrvCount = 8;
 constexpr UINT kUavCount = 5;
 constexpr UINT kDescriptorsPerRecord = kSrvCount + kUavCount;
-// Two records per frame (temporal + a-trous) with two frames in flight.
-constexpr UINT kDescriptorRingSets = 8;
+constexpr UINT kMaxAtrousIterations = 5;
+// Each of the two in-flight frames needs a temporal record and one per a-trous iteration.
+constexpr UINT kDescriptorRingSets = 2 * (1 + kMaxAtrousIterations);
 
 } // namespace
 
@@ -239,7 +240,7 @@ bool SvgfDenoiserPass::RecordAtrous(ID3D12GraphicsCommandList* commandList,
     {
         return false;
     }
-    const UINT iterations = (std::clamp)(settings.iterations, 1u, 5u);
+    const UINT iterations = (std::clamp)(settings.iterations, 1u, kMaxAtrousIterations);
     UINT inputIndex = 0;
     for (UINT iteration = 0; iteration < iterations; ++iteration)
     {

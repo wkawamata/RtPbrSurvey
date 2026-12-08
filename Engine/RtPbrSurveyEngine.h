@@ -1410,7 +1410,6 @@ private:
     UINT m_pathTracingReferenceComponent = 0;
     std::string m_pathTracingReferenceComponentName;
     bool m_nrdComposedOutputValid = false;
-    bool m_svgfOutputValid = false;
     std::string m_nrdFailureReason;
     UINT m_nrdPreparedDispatches = 0;
     UINT m_nrdPlannedDispatches = 0;
@@ -1493,6 +1492,7 @@ private:
     Engine::ToneMapPass m_toneMapPass;
     Engine::DebugLinePass m_debugLinePass;
     Engine::SvgfDenoiserPass m_svgfDenoiser;
+    bool m_svgfOutputValid = false;
 
     ComPtr<ID3D12GraphicsCommandList> m_commandList;
     UINT m_rtvDescriptorSize;
