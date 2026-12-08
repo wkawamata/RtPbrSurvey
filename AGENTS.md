@@ -37,6 +37,10 @@ Read these documents only when the related workflow is used:
 - Debug build command: [doc/build.md](doc/build.md)
 - Native Windows automation: [doc/windows-gui-automation.md](doc/windows-gui-automation.md)
 
+## Test Process Cleanup
+
+- At the end of validation, close each test application or helper process you started. Prefer normal shutdown and verify the process has exited. Leave it running only if the user explicitly asks. Preserve processes started by the user or another task.
+
 ## Git Hygiene
 
 - Check `git status --short` before committing.
