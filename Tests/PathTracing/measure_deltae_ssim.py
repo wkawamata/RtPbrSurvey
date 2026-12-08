@@ -2,12 +2,18 @@
 ThreeRT night-Bistro comparison (see bistro-night-comparison.md).
 
 Inputs are linear-HDR PFM files (RGB, little-endian, scale -1.0,
-bottom-up rows) or RtPbrSurvey .ptbuf native-buffer captures
+bottom-up rows), RtPbrSurvey .ptbuf native-buffer captures
 (PTBUF1 header + JSON metadata, top-down RGBA half/float; the alpha
-channel is dropped). The .ptbuf route is how denoised output is
-measured: PFM always reads the pre-denoise accumulation buffer,
-while -DebugPreviewResource PathTracing.SceneColor (native/SVGF)
-and PathTracing.NrdSceneColor (NRD) capture the denoised result.
+channel is dropped), or scanline OpenEXR files as written by the
+engine's TinyEXR capture (channels R/G/B, optional A dropped, half
+or float, no/ZIP/ZIPS compression; top-down). The .ptbuf route is
+how denoised output is measured: PFM always reads the pre-denoise
+accumulation buffer, while -DebugPreviewResource
+PathTracing.SceneColor (native/SVGF) and PathTracing.NrdSceneColor
+(NRD) capture the denoised result. EXR capture (PR #169) reads the
+presented output directly, so an EXR candidate is denoised when a
+denoiser is presented and an EXR reference is the normalized
+float32 accumulation buffer.
 Only numpy + stdlib are used, matching the
 existing test scripts (no scikit-image / OpenCV dependency).
 
@@ -41,7 +47,9 @@ Exit code 0 on success; prints a one-line JSON summary to stdout.
 import argparse
 import json
 import math
+import struct
 import sys
+import zlib
 from array import array
 from pathlib import Path
 
@@ -94,9 +102,114 @@ def read_ptbuf(path):
     return rgb
 
 
+# --- OpenEXR input (scanline, as written by TinyEXR SaveEXR) ---
+# Supported subset: single-part scanline image, increasing-Y line
+# order, channels sampled 1x1, pixel types half (1) / float (2),
+# compression none (0), ZIPS (2, one line per chunk) or ZIP (3,
+# 16 lines per chunk). Anything else is rejected loudly rather
+# than misread. No OpenEXR package dependency: header + zlib only.
+
+_EXR_PIXEL_TYPES = {1: "<f2", 2: "<f4"}
+_EXR_LINES_PER_CHUNK = {0: 1, 2: 1, 3: 16}
+
+
+def _exr_unzip(data, raw_size):
+    if len(data) >= raw_size:
+        raw = data[:raw_size]  # stored uncompressed when not smaller
+    else:
+        raw = zlib.decompress(data)
+    if len(raw) != raw_size:
+        raise ValueError("EXR ZIP chunk has unexpected size")
+    # Undo the byte predictor, then the even/odd interleave.
+    buf = bytearray(raw)
+    for i in range(1, len(buf)):
+        buf[i] = (buf[i - 1] + buf[i] - 128) & 0xFF
+    out = bytearray(len(buf))
+    half = (len(buf) + 1) // 2
+    out[0::2] = buf[:half]
+    out[1::2] = buf[half:]
+    return bytes(out)
+
+
+def read_exr(path):
+    blob = Path(path).read_bytes()
+    if blob[:4] != b"\x76\x2f\x31\x01":
+        raise ValueError(f"{path}: expected OpenEXR magic")
+    version = struct.unpack_from("<I", blob, 4)[0]
+    if version & 0xFF != 2 or version & 0x200:  # version 2, not tiled
+        raise ValueError(f"{path}: unsupported EXR version flags {version:#x}")
+    pos = 8
+    attrs = {}
+    while blob[pos] != 0:
+        name_end = blob.index(b"\x00", pos)
+        type_end = blob.index(b"\x00", name_end + 1)
+        size = struct.unpack_from("<i", blob, type_end + 1)[0]
+        value_start = type_end + 5
+        attrs[blob[pos:name_end].decode()] = (
+            blob[name_end + 1:type_end].decode(),
+            blob[value_start:value_start + size])
+        pos = value_start + size
+    pos += 1
+    if attrs.get("lineOrder", (None, b"\x00"))[1][0] != 0:
+        raise ValueError(f"{path}: only increasing-Y EXR is supported")
+    compression = attrs["compression"][1][0]
+    if compression not in _EXR_LINES_PER_CHUNK:
+        raise ValueError(f"{path}: unsupported EXR compression {compression}")
+    xmin, ymin, xmax, ymax = struct.unpack("<4i", attrs["dataWindow"][1])
+    width, height = xmax - xmin + 1, ymax - ymin + 1
+    channels = []  # (name, dtype) in file (alphabetical) order
+    chlist = attrs["channels"][1]
+    cpos = 0
+    while chlist[cpos] != 0:
+        name_end = chlist.index(b"\x00", cpos)
+        name = chlist[cpos:name_end].decode()
+        pixel_type, _plinear, _reserved, xsamp, ysamp = struct.unpack_from(
+            "<iB3sii", chlist, name_end + 1)
+        if pixel_type not in _EXR_PIXEL_TYPES or xsamp != 1 or ysamp != 1:
+            raise ValueError(f"{path}: unsupported EXR channel {name!r}")
+        channels.append((name, _EXR_PIXEL_TYPES[pixel_type]))
+        cpos = name_end + 17  # null + int + byte + 3 reserved + 2 ints
+    if not {"R", "G", "B"} <= {name for name, _ in channels}:
+        raise ValueError(f"{path}: EXR must carry R, G and B channels")
+    lines_per_chunk = _EXR_LINES_PER_CHUNK[compression]
+    chunk_count = (height + lines_per_chunk - 1) // lines_per_chunk
+    offsets = struct.unpack_from(f"<{chunk_count}Q", blob, pos)
+    row_bytes = sum(width * np.dtype(dtype).itemsize for _, dtype in channels)
+    img = np.zeros((height, width, 3), dtype=np.float64)
+    channel_index = {"R": 0, "G": 1, "B": 2}
+    for chunk, offset in enumerate(offsets):
+        y_coord, data_size = struct.unpack_from("<iI", blob, offset)
+        lines = min(lines_per_chunk, height - chunk * lines_per_chunk)
+        if y_coord != ymin + chunk * lines_per_chunk:
+            raise ValueError(f"{path}: unexpected EXR chunk y {y_coord}")
+        data = blob[offset + 8:offset + 8 + data_size]
+        if compression == 0:
+            raw = data
+        else:
+            raw = _exr_unzip(data, lines * row_bytes)
+        if len(raw) != lines * row_bytes:
+            raise ValueError(f"{path}: truncated EXR chunk")
+        cursor = 0
+        for line in range(lines):
+            for name, dtype in channels:
+                count = width
+                values = np.frombuffer(
+                    raw, dtype=dtype, count=count, offset=cursor)
+                cursor += count * np.dtype(dtype).itemsize
+                if name in channel_index:
+                    img[chunk * lines_per_chunk + line, :,
+                        channel_index[name]] = values.astype(np.float64)
+    if not np.isfinite(img).all():
+        raise ValueError(f"{path}: non-finite HDR data")
+    return img
+
+
 def read_image(path):
-    if str(path).lower().endswith(".ptbuf"):
+    lowered = str(path).lower()
+    if lowered.endswith(".ptbuf"):
         return read_ptbuf(path)
+    if lowered.endswith(".exr"):
+        return read_exr(path)
     return read_pfm(path)
 
 
