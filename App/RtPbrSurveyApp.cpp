@@ -1473,6 +1473,11 @@ void RtPbrSurveyApp::OnIdle()
             {
                 request.debugResourceName = m_commandLineOptions.debugPreviewResourceName;
             }
+            else if (request.path.extension() == L".exr")
+            {
+                request.outputFormat = RtPbrSurvey::ScreenshotOutputFormat::Exr;
+                request.source = RtPbrSurvey::ScreenshotCaptureSource::PreToneMapSceneColor;
+            }
             m_sceneRenderer.RequestScreenshot(std::move(request));
             m_automationScreenshotRequested = true;
         }
