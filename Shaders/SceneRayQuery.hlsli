@@ -319,15 +319,16 @@ float4 EncodeHitMaterialPayload(HitMaterialSample hitMaterial)
 uint LoadCommittedHitMaterialId(uint index0, uint index1, uint index2, float2 barycentric, uint instanceId)
 {
     float bary0 = 1.0 - barycentric.x - barycentric.y;
-    uint materialId = LoadSceneVertexMaterialId(index0);
+    uint vertexIndex = index0;
     if (barycentric.x > bary0 && barycentric.x >= barycentric.y)
     {
-        materialId = LoadSceneVertexMaterialId(index1);
+        vertexIndex = index1;
     }
     else if (barycentric.y > bary0 && barycentric.y > barycentric.x)
     {
-        materialId = LoadSceneVertexMaterialId(index2);
+        vertexIndex = index2;
     }
+    const uint materialId = LoadSceneVertexMaterialId(vertexIndex);
 
     return materialId == kMaterialFromInstance ? LoadInstanceMaterialId(instanceId) : materialId;
 }
