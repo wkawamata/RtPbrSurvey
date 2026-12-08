@@ -1607,7 +1607,11 @@ auto RtPbrSurveyEngine::MakeScreenshotPass() -> RenderPass
     }
     else if (request != nullptr && request->source == RtPbrSurvey::ScreenshotCaptureSource::PreToneMapSceneColor)
     {
-        sourceResourceName = kLightPassRenderTargetResourceName;
+        // Resolve once while building the graph so the declared copy source
+        // and ExecuteScreenshotPass cannot disagree if an RR output slot is
+        // published between graph construction and execution.
+        m_screenshotPreToneMapSource = ResolvePreToneMapCaptureSource();
+        sourceResourceName = m_screenshotPreToneMapSource.resourceName;
     }
 
     return m_renderGraphRuntime.Authoring()

@@ -1057,6 +1057,36 @@ D3D12_GPU_DESCRIPTOR_HANDLE RtPbrSurveyEngine::ResolveToneMapSceneColorSrv() con
     return m_lightPassColorSrv.gpu;
 }
 
+RtPbrSurveyEngine::PreToneMapCaptureSource RtPbrSurveyEngine::ResolvePreToneMapCaptureSource() const
+{
+    if (m_renderingPath != RenderingPath::PathTracing)
+    {
+        return {kLightPassRenderTargetResourceName, m_lightPassRenderTarget.Get(), false};
+    }
+
+#ifdef RTPBRSURVEY_RR_CONVERSION_DIAGNOSTICS
+    if (ResolvePathTracingReconstructionPresentation().output == Engine::PathTracingReconstructionBackend::Rr &&
+        m_ptRrLive != nullptr)
+    {
+        const UINT index = PathTracingGuideRrOutput + m_ptRrLive->PublishedSlot();
+        return {kPathTracingGuideTextureResourceNames[index], m_pathTracingGuideTextures[index].Get(), false};
+    }
+#endif
+#ifdef RTPBRSURVEY_NRD_SDK_DIAGNOSTICS
+    if (ResolvePathTracingReconstructionPresentation().output == Engine::PathTracingReconstructionBackend::Nrd)
+    {
+        return {kPathTracingGuideTextureResourceNames[PathTracingGuideNrdSceneColor],
+                m_pathTracingGuideTextures[PathTracingGuideNrdSceneColor].Get(),
+                false};
+    }
+#endif
+
+    // Native PT presentation is the normalized accumulation image. Capture the
+    // float32 accumulation directly instead of the half-float SceneColor copy
+    // so ground-truth EXR files do not lose precision before encoding.
+    return {kPathTracingAccumulationResourceName, m_pathTracingAccumulation.Get(), true};
+}
+
 D3D12_GPU_DESCRIPTOR_HANDLE RtPbrSurveyEngine::ResolveDebugTexturePreviewSourceSrv(UINT previewIndex) const
 {
     if (previewIndex >= kMaxDebugTextureOutputCount)
@@ -1965,6 +1995,16 @@ void RtPbrSurveyEngine::RequestScreenshot(RtPbrSurvey::ScreenshotRequest request
         if (request.path.extension() == L".pfm" && m_renderingPath != RenderingPath::PathTracing)
         {
             RtPbrSurvey::ScreenshotResult result = {request.path, false, "PFM capture requires Path Tracing."};
+            result.requestId = request.requestId;
+            m_screenshotRequestQueue.AddResult(std::move(result));
+            return;
+        }
+        if (request.path.extension() == L".exr" &&
+            (request.outputFormat != RtPbrSurvey::ScreenshotOutputFormat::Exr ||
+             request.source != RtPbrSurvey::ScreenshotCaptureSource::PreToneMapSceneColor))
+        {
+            RtPbrSurvey::ScreenshotResult result = {
+                request.path, false, "EXR capture requires the pre-tone-map scene color request contract."};
             result.requestId = request.requestId;
             m_screenshotRequestQueue.AddResult(std::move(result));
             return;
@@ -9186,6 +9226,7 @@ void RtPbrSurveyEngine::ExecuteScreenshotPass(const RenderPass& pass)
         ID3D12Resource* source = nullptr;
         bool hdr10 = false;
         float paperWhiteNits = 300.0f;
+        bool normalizeAccumulation = false;
         std::string diagnosticSource;
         D3D12_RESOURCE_STATES diagnosticRestoreState = D3D12_RESOURCE_STATE_COMMON;
         if (capture.request.path.extension() == L".ptbuf")
@@ -9277,11 +9318,12 @@ void RtPbrSurveyEngine::ExecuteScreenshotPass(const RenderPass& pass)
                 {
                     throw std::invalid_argument("Pre-tone-map screenshot capture supports EXR only.");
                 }
-                if (m_renderingPath == RenderingPath::PathTracing || m_lightPassRenderTarget == nullptr)
+                source = m_screenshotPreToneMapSource.resource;
+                normalizeAccumulation = m_screenshotPreToneMapSource.normalizeAccumulation;
+                if (source == nullptr)
                 {
                     throw std::runtime_error("Pre-tone-map scene color is unavailable for the active rendering path.");
                 }
-                source = m_lightPassRenderTarget.Get();
                 break;
             }
         }
@@ -9297,6 +9339,7 @@ void RtPbrSurveyEngine::ExecuteScreenshotPass(const RenderPass& pass)
                                         source,
                                         hdr10,
                                         paperWhiteNits,
+                                        normalizeAccumulation,
                                         capture.request.region,
                                         capture.readback);
         if (mp4)
