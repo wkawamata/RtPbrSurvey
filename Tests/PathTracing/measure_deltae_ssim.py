@@ -1,9 +1,14 @@
 """Draft: mean dE76 / SSIM against a high-spp reference, for the
 ThreeRT night-Bistro comparison (see bistro-night-comparison.md).
 
-Inputs are linear-HDR PFM files in the format RtPbrSurvey's
-Tests/PathTracing/compare_hdr.py writes (RGB, little-endian, scale
--1.0, bottom-up rows). Only numpy + stdlib are used, matching the
+Inputs are linear-HDR PFM files (RGB, little-endian, scale -1.0,
+bottom-up rows) or RtPbrSurvey .ptbuf native-buffer captures
+(PTBUF1 header + JSON metadata, top-down RGBA half/float; the alpha
+channel is dropped). The .ptbuf route is how denoised output is
+measured: PFM always reads the pre-denoise accumulation buffer,
+while -DebugPreviewResource PathTracing.SceneColor (native/SVGF)
+and PathTracing.NrdSceneColor (NRD) capture the denoised result.
+Only numpy + stdlib are used, matching the
 existing test scripts (no scikit-image / OpenCV dependency).
 
 Assumptions, stated so they can be challenged before use:
@@ -27,7 +32,7 @@ Assumptions, stated so they can be challenged before use:
   exists; do not guess them from vertical fifths.
 
 Usage:
-  python measure_deltae_ssim.py candidate.pfm reference.pfm
+  python measure_deltae_ssim.py candidate.ptbuf reference.pfm
       [--regions regions.json] [--output metrics.json]
 
 Exit code 0 on success; prints a one-line JSON summary to stdout.
@@ -61,6 +66,38 @@ def read_pfm(path):
     img = np.asarray(data, dtype=np.float64).reshape(height, width, 3)
     # PFM rows are bottom-up; row 0 of the result is the top of the image.
     return img[::-1, :, :]
+
+# --- .ptbuf input (native buffer capture, top-down RGBA) ---
+
+_PTBUF_FORMATS = {2: ("<f4", 4), 10: ("<f2", 4)}
+
+
+def read_ptbuf(path):
+    with open(path, "rb") as stream:
+        if stream.readline() != b"PTBUF1\n":
+            raise ValueError(f"{path}: expected PTBUF1 magic")
+        meta = json.loads(stream.readline())
+        if meta.get("schemaVersion") != 1 or meta.get("rowOrder") != "top-down":
+            raise ValueError(f"{path}: unsupported PTBUF schema or row order")
+        if meta.get("format") not in _PTBUF_FORMATS:
+            raise ValueError(f"{path}: unsupported PTBUF format {meta.get('format')}")
+        dtype, channels = _PTBUF_FORMATS[meta["format"]]
+        width, height = meta["width"], meta["height"]
+        data = stream.read()
+    expected = width * height * channels * np.dtype(dtype).itemsize
+    if len(data) != expected:
+        raise ValueError(f"{path}: truncated or trailing PTBUF data")
+    values = np.frombuffer(data, dtype=dtype).reshape(height, width, channels)
+    rgb = values[..., :3].astype(np.float64)
+    if not np.isfinite(rgb).all():
+        raise ValueError(f"{path}: non-finite HDR data")
+    return rgb
+
+
+def read_image(path):
+    if str(path).lower().endswith(".ptbuf"):
+        return read_ptbuf(path)
+    return read_pfm(path)
 
 
 # --- linear RGB -> CIELAB (D65), dE76 ---
@@ -181,7 +218,7 @@ def main():
     regions = None
     if args.regions:
         regions = json.loads(args.regions.read_text(encoding="utf-8"))
-    result = measure(read_pfm(args.candidate), read_pfm(args.reference), regions)
+    result = measure(read_image(args.candidate), read_image(args.reference), regions)
     payload = {"candidate": str(args.candidate), "reference": str(args.reference),
                "rows": result}
     if args.output:
