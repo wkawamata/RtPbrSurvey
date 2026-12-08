@@ -135,6 +135,7 @@ The project's development and validation history is recorded in the repository i
 - [Feature notes and work logs](doc/branch/feature/) - Per-feature design notes, implementation records, and review reports (hybrid reflections, DLSS, path tracing transmission, Bistro, and more)
 - [DLSS Ray Reconstruction RTX 4090 validation result](doc/branch/feature/dlss-rr-rtx4090-validation-result.md) - On-device Ray Reconstruction validation on an RTX 4090
 - [Cross-PC PT + DLSS RR stability test guide](doc/rr-cross-pc-test.md) and [cross-PC stability report (2026-11-26)](doc/rr-cross-pc-report-20261126.md) - Reproducible stability testing of path tracing with Ray Reconstruction on a second PC
+- [Smoke test results](doc/smoke-test-results.md) - Index of recent on-device smoke checks, including the PR #168 SVGF and Bistro Night viewer results
 - [Merged pull requests](https://github.com/wkawamata/RtPbrSurvey/pulls?q=is%3Apr+is%3Amerged) - Full change history on GitHub
 
 ## See Also
