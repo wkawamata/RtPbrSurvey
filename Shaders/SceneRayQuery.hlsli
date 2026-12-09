@@ -41,9 +41,7 @@ float3 LoadSceneVertexPosition(uint vertexIndex)
     }
 
     uint positionOffset = vertexIndex * kSceneVertexStride + kSceneVertexPositionOffset;
-    return asfloat(uint3(g_sceneVertices.Load(positionOffset),
-                         g_sceneVertices.Load(positionOffset + 4),
-                         g_sceneVertices.Load(positionOffset + 8)));
+    return asfloat(g_sceneVertices.Load3(positionOffset));
 }
 
 float3 LoadSceneVertexNormal(uint vertexIndex)
@@ -54,9 +52,7 @@ float3 LoadSceneVertexNormal(uint vertexIndex)
     }
 
     uint normalOffset = vertexIndex * kSceneVertexStride + kSceneVertexNormalOffset;
-    return normalize(asfloat(uint3(g_sceneVertices.Load(normalOffset),
-                                   g_sceneVertices.Load(normalOffset + 4),
-                                   g_sceneVertices.Load(normalOffset + 8))));
+    return normalize(asfloat(g_sceneVertices.Load3(normalOffset)));
 }
 
 float4 LoadSceneVertexTangent(uint vertexIndex)
@@ -67,10 +63,7 @@ float4 LoadSceneVertexTangent(uint vertexIndex)
     }
 
     uint tangentOffset = vertexIndex * kSceneVertexStride + kSceneVertexTangentOffset;
-    return asfloat(uint4(g_sceneVertices.Load(tangentOffset),
-                         g_sceneVertices.Load(tangentOffset + 4),
-                         g_sceneVertices.Load(tangentOffset + 8),
-                         g_sceneVertices.Load(tangentOffset + 12)));
+    return asfloat(g_sceneVertices.Load4(tangentOffset));
 }
 
 float2 LoadSceneVertexUv(uint vertexIndex)
@@ -81,7 +74,7 @@ float2 LoadSceneVertexUv(uint vertexIndex)
     }
 
     uint uvOffset = vertexIndex * kSceneVertexStride + kSceneVertexUvOffset;
-    return asfloat(uint2(g_sceneVertices.Load(uvOffset), g_sceneVertices.Load(uvOffset + 4)));
+    return asfloat(g_sceneVertices.Load2(uvOffset));
 }
 
 uint LoadSceneVertexMaterialId(uint vertexIndex)
