@@ -10,17 +10,18 @@ Alpha Mask 単体の難易度は中。Bistro Night には透過材もあり、NR
 
 ## 現状
 
-コード調査まで完了。対応コードの実装と実機検証は未着手。
+透過なしscene 41、自動検証、Alpha Mask制限3箇所の解除まで実装済み。Windows実機検証は未実施。
 
 ## 今後の作業
 
 | UID | 作業内容 | 作業難度 | 推奨モデル | わかったこと | 重要なこと | 方針の分岐 |
 | --- | --- | --- | --- | --- | --- | --- |
-| create-mask-fixture | 穴のある遮蔽物と奥の面を配置し、Native PT で穴・境界・奥の面を識別できる検証シーンを作る。 | 中 | GPT-6.2 Sol High | — | 透過材なしで Alpha Mask の影響を切り分ける。 | — |
-| enable-nrd-mask | 検証ブランチで Alpha Mask による一律の制限を外し、ログで NRD の処理と出力を確認する。 | 中 | GPT-6.2 Sol High | — | 既存の透過制限は維持する。 | フォールバック → ログから残る適用条件を特定する。 |
+| create-mask-fixture | [x] 穴のある遮蔽物と奥の面を配置し、Native PT で穴・境界・奥の面を識別できる検証シーンを作る。 | 中 | GPT-6.2 Sol High | scene 41を追加。左OPAQUE、中央・右MASK、奥は照明される格子。 | 透過材なしで Alpha Mask の影響を切り分ける。 | — |
+| enable-nrd-mask | [x] 検証ブランチで Alpha Mask による一律の制限を外し、ログで NRD の処理と出力を確認する。 | 中 | GPT-6.2 Sol High | 表示判定、reconstruction surface、履歴resetの3箇所を解除。自動検証でログとdispatchを確認する。 | 既存の透過制限は維持する。 | フォールバック → ログから残る適用条件を特定する。 |
 | validate-static-guides | 固定カメラで深度・法線と出力画像を比較し、穴越しのガイドが奥の面を指し、縁に色にじみが出ないことを確認する。 | 中 | GPT-6.2 Sol High | — | マスク境界と背景が新たに見える領域を確認する。 | ガイド不整合 → HLSL の交差判定とガイド生成を調査する。 |
 | validate-motion-history | カメラを動かしてモーションベクトルと履歴を確認し、奥の面が現れた箇所に手前の色や残像が残らないことを確認する。 | 高 | GPT-6.2 Astra High | — | 固定カメラでの確認を先に済ませる。 | 残像あり → ガイドと履歴の棄却条件を調査する。 |
 | run-nrd-regression | 不透明シーンと Bistro Night を実機で確認し、既存挙動と Bistro Night の NRD 適用可否を記録する。 | 高 | GPT-6.2 Sol High | Bistro の素材には Alpha Mask と透過拡張がある。 | NRD が実際に出力されたかをログで確認する。 | 透過でフォールバック → Alpha Mask 対応の結果と残る透過の課題を記録する。 |
+
 ## Alpha Mask 単体の合格条件
 
 - **実行** — NRD SDK を有効にしたビルドで、同じ構図の不透明版を先に確認する。両方とも PT Radiance、1 spp/フレーム、ピクセル中心サンプル、距離ガイド有効とする。撮影時に `reconstructionOutput=nrd`、`reconstructionStatus=ready`、空の `nrdFailure`、`nrdFailureCount=0`、実記録の `dispatchCount > 0` を確認する。
