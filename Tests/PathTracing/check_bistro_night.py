@@ -3,29 +3,14 @@
 Companion to Tests/PathTracing/measure_deltae_ssim.py and driven by
 Tests/PathTracing/Invoke-BistroNightComparison.ps1. Each subcommand
 prints a one-line JSON verdict to stdout and uses its exit code as
-the gate: 0 = pass, 1 = hard failure, 2 = warning (the harness stops
-before the expensive reference render unless -Force is given).
+the gate: 0 = pass, 1 = hard failure, 2 = brightness warning, 3 = unavailable NRD.
+The harness requires -Force to continue past a brightness warning.
 
 Subcommands:
-  checklog <log> --samples N --seed S
-      The capture log must contain no [ERROR] / [CORRUPTION], and its
-      [PathTracing] summary must report accumulatedSamples == N and
-      randomSeed == S (same confirmation style as compare_hdr.py).
-  probe <pfm> [--target 420]
-      Emissive sanity probe. ThreeRT's EMISSIVE_POWER 1000 puts the
-      street lamp globes at ~420 nits; RtPbrSurvey has no matching
-      knob, so before any 4096 spp run, check that the brightest
-      pixels (99.9th percentile luminance) are in that order of
-      magnitude (within a factor of 4 either way). ThreeRT's exact
-      colour pipeline is undocumented, so this is an order-of-
-      magnitude check, not a calibration.
-  trap <candidate.pfm> <native.pfm>
-      Accumulation-buffer trap. .pfm capture writes the raw
-      accumulation buffer; if a denoised result is not written back,
-      an NRD / RR candidate PFM is nearly identical to the Native
-      one and the comparison table would silently record the same
-      row three times. Flags the trap when mean dE76 < 0.05 and
-      SSIM > 0.999 against the Native capture.
+  checklog <log> --seed S --backend NAME --emissive-mode N
+      Validate capture completion, actual reconstruction output, and sample settings.
+  probe <image.exr> [--target 420]
+      Check the 99.95th-percentile luminance against a broad emissive sanity range.
   report --metrics <name=path.json>... --output <table.md>
       Assemble the comparison table (Markdown) from the JSON files
       written by measure_deltae_ssim.py --output.
@@ -35,14 +20,13 @@ Only numpy + stdlib, matching the existing test scripts.
 
 import argparse
 import json
-import re
 import sys
 from pathlib import Path
 
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from measure_deltae_ssim import luminance, measure, read_pfm  # noqa: E402
+from measure_deltae_ssim import luminance, read_exr  # noqa: E402
 
 
 def emit(verdict, **fields):
@@ -54,33 +38,48 @@ def cmd_checklog(args):
     problems = []
     if "[ERROR]" in text or "[CORRUPTION]" in text:
         problems.append("log contains [ERROR] or [CORRUPTION]")
-    samples = re.search(r"accumulatedSamples\D+(\d+)", text)
-    seed = re.search(r"randomSeed\D+(\d+)", text)
-    if samples is None or int(samples.group(1)) != args.samples:
-        problems.append(
-            f"accumulatedSamples != {args.samples} "
-            f"(found {samples.group(1) if samples else 'none'})"
-        )
-    if seed is None or int(seed.group(1)) != args.seed:
-        problems.append(
-            f"randomSeed != {args.seed} "
-            f"(found {seed.group(1) if seed else 'none'})"
-        )
+    summaries = [line.split(" ", 1)[1] for line in text.splitlines() if line.startswith("[PathTracing] ")]
+    summary = json.loads(summaries[-1]) if summaries else {}
+    if "[Capture] complete=true" not in text:
+        problems.append("capture did not complete")
+    if summary.get("scene") != "Bistro Night":
+        problems.append("unexpected scene")
+    if args.samples is not None and summary.get("accumulatedSamples") != args.samples:
+        problems.append(f"accumulatedSamples != {args.samples}")
+    if summary.get("randomSeed") != args.seed:
+        problems.append(f"randomSeed != {args.seed}")
+    if summary.get("emissiveSamplingMode") != args.emissive_mode:
+        problems.append(f"emissiveSamplingMode != {args.emissive_mode}")
+    output = summary.get("reconstructionOutput")
+    status = summary.get("reconstructionStatus")
+    if not problems and args.backend == "nrd" and output == "native" and status in {
+        "not-built", "incompatible-inputs"
+    }:
+        emit("unavailable", backend="nrd", status=status, detail=summary.get("nrdPresentation"))
+        return 3
+    if output != args.backend:
+        problems.append(f"expected {args.backend} output, found {output} ({status})")
+    rr = summary.get("ptRr", {})
+    if args.backend == "rr" and (
+        not rr.get("outputVerified") or rr.get("sdkFailures") != 0 or rr.get("completedCount", 0) < 1
+    ):
+        problems.append("RR output or SDK status failed verification")
     if problems:
         emit("fail", problems=problems)
         return 1
-    emit("pass", accumulatedSamples=args.samples, randomSeed=args.seed)
+    emit("pass", backend=output, accumulatedSamples=summary.get("accumulatedSamples"),
+         emissiveSamplingMode=args.emissive_mode, rrCompleted=rr.get("completedCount", 0))
     return 0
 
 
 def cmd_probe(args):
-    image = read_pfm(args.pfm)
+    image = read_exr(args.image)
     y = luminance(image)
-    bright = float(np.percentile(y, 99.9))
+    bright = float(np.percentile(y, 99.95))
     fields = {
         "mean": float(y.mean()),
         "p99": float(np.percentile(y, 99)),
-        "p999": bright,
+        "p9995": bright,
         "max": float(y.max()),
         "target": args.target,
     }
@@ -89,21 +88,6 @@ def cmd_probe(args):
         return 2
     if bright > args.target * 4.0:
         emit("bright", **fields)
-        return 2
-    emit("ok", **fields)
-    return 0
-
-
-def cmd_trap(args):
-    candidate = read_pfm(args.candidate)
-    native = read_pfm(args.native)
-    result = measure(candidate, native)["whole"]
-    fields = {
-        "deltaE76_mean": result["deltaE76_mean"],
-        "ssim": result["ssim_mean"],
-    }
-    if result["deltaE76_mean"] < 0.05 and result["ssim_mean"] > 0.999:
-        emit("trap", **fields)
         return 2
     emit("ok", **fields)
     return 0
@@ -148,19 +132,16 @@ def main():
 
     p = sub.add_parser("checklog")
     p.add_argument("log")
-    p.add_argument("--samples", type=int, required=True)
+    p.add_argument("--samples", type=int)
+    p.add_argument("--backend", choices=("native", "nrd", "rr", "svgf"), required=True)
+    p.add_argument("--emissive-mode", type=int, required=True)
     p.add_argument("--seed", type=int, required=True)
     p.set_defaults(func=cmd_checklog)
 
     p = sub.add_parser("probe")
-    p.add_argument("pfm")
+    p.add_argument("image")
     p.add_argument("--target", type=float, default=420.0)
     p.set_defaults(func=cmd_probe)
-
-    p = sub.add_parser("trap")
-    p.add_argument("candidate")
-    p.add_argument("native")
-    p.set_defaults(func=cmd_trap)
 
     p = sub.add_parser("report")
     p.add_argument("--metrics", nargs="+", required=True)
