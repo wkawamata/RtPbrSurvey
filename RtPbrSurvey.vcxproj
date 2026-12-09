@@ -223,6 +223,7 @@
     <ClInclude Include="Renderer\TextureMipChain.h" />
     <ClInclude Include="Renderer\ToneMap.h" />
     <ClInclude Include="Renderer\DebugLinePass.h" />
+    <ClInclude Include="Renderer\ParticleRenderPass.h" />
     <ClInclude Include="Renderer\SvgfDenoiserPass.h" />
     <ClInclude Include="Renderer\DebugTexturePreviewPass.h" />
     <ClInclude Include="Renderer\DebugResourceViewRegistry.h" />
@@ -249,6 +250,7 @@
     <ClInclude Include="Scene\CameraView.h" />
     <ClInclude Include="Scene\SceneDocument.h" />
     <ClInclude Include="Scene\SceneDocumentJson.h" />
+    <ClInclude Include="Scene\SceneParticles.h" />
     <ClInclude Include="Scene\SceneDocumentBuilder.h" />
     <ClInclude Include="Scene\SceneDocumentRuntimeScene.h" />
     <ClInclude Include="Scene\SceneGraph.h" />
@@ -280,6 +282,7 @@
     <ClInclude Include="Shared\Screenshot.h" />
     <ClInclude Include="Shared\DiffuseEnvironmentVisibility.h" />
     <ClInclude Include="Shared\DirectLight.h" />
+    <ClInclude Include="Shared\ParticleData.h" />
     <ClInclude Include="Shared\VolumeAbsorptionParameters.h" />
     <ClInclude Include="Runtime\DirectLightJson.h" />
     <ClInclude Include="Ui\DirectLightUi.h" />
@@ -366,6 +369,7 @@
     <ClCompile Include="Renderer\TextureMipChain.cpp" />
     <ClCompile Include="Renderer\ToneMap.cpp" />
     <ClCompile Include="Renderer\DebugLinePass.cpp" />
+    <ClCompile Include="Renderer\ParticleRenderPass.cpp" />
     <ClCompile Include="Renderer\SvgfDenoiserPass.cpp" />
     <ClCompile Include="Renderer\DebugTexturePreviewPass.cpp" />
     <ClCompile Include="Renderer\DebugResourceViewRegistry.cpp" />
@@ -382,6 +386,7 @@
     <ClCompile Include="Runtime\RenderGraphNodeEditorView.cpp" />
     <ClCompile Include="Runtime\SceneRendererSettings.cpp" />
     <ClCompile Include="Scene\SceneDocumentJson.cpp" />
+    <ClCompile Include="Scene\SceneParticles.cpp" />
     <ClCompile Include="Scene\SceneDocumentBuilder.cpp" />
     <ClCompile Include="Scene\SceneDocumentRuntimeScene.cpp" />
     <ClCompile Include="Scene\SceneGraph.cpp" />
@@ -530,6 +535,19 @@ dxc.exe -nologo -Tps_6_0 -E"PSConstant" -Zi -Qembed_debug -Fo"$(OutDir)%(Filenam
     </CustomBuild>
     <CustomBuild Include="Shaders\shaders_MaterialHighlightMask.hlsl">
       <AdditionalInputs>$(ProjectDir)Shaders\shaders_GBuffer.hlsl;$(ProjectDir)Shaders\SurfaceTransform.hlsli;$(ProjectDir)Shaders\Material.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <DeploymentContent Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">true</DeploymentContent>
+      <DeploymentContent Condition="'$(Configuration)|$(Platform)'=='Release|x64'">true</DeploymentContent>
+      <FileType>Document</FileType>
+      <Message Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">%(Identity)</Message>
+      <Message Condition="'$(Configuration)|$(Platform)'=='Release|x64'">%(Identity)</Message>
+      <Command Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">dxc.exe -nologo -Tvs_6_0 -E"VSMain" -Zi -Qembed_debug -Fo"$(OutDir)%(Filename)_VSMain.cso" "%(FullPath)"
+dxc.exe -nologo -Tps_6_0 -E"PSMain" -Zi -Qembed_debug -Fo"$(OutDir)%(Filename)_PSMain.cso" "%(FullPath)"</Command>
+      <Command Condition="'$(Configuration)|$(Platform)'=='Release|x64'">dxc.exe -nologo -Tvs_6_0 -E"VSMain" -Zi -Qembed_debug -Fo"$(OutDir)%(Filename)_VSMain.cso" "%(FullPath)"
+dxc.exe -nologo -Tps_6_0 -E"PSMain" -Zi -Qembed_debug -Fo"$(OutDir)%(Filename)_PSMain.cso" "%(FullPath)"</Command>
+      <Outputs Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">$(OutDir)%(Filename)_VSMain.cso;$(OutDir)%(Filename)_PSMain.cso</Outputs>
+      <Outputs Condition="'$(Configuration)|$(Platform)'=='Release|x64'">$(OutDir)%(Filename)_VSMain.cso;$(OutDir)%(Filename)_PSMain.cso</Outputs>
+    </CustomBuild>
+    <CustomBuild Include="Shaders\shaders_Particle.hlsl">
       <DeploymentContent Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">true</DeploymentContent>
       <DeploymentContent Condition="'$(Configuration)|$(Platform)'=='Release|x64'">true</DeploymentContent>
       <FileType>Document</FileType>

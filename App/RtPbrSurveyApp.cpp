@@ -915,6 +915,22 @@ void RtPbrSurveyApp::UpdateSceneSimulation(float deltaTime)
     sceneUpdate.meshScale = m_meshScale;
     sceneUpdate.dragRotation = m_dragRotation;
     LoadedScene().Update(deltaTime, sceneUpdate);
+    // Push scene document particle settings to the renderer once per
+    // document load; file scenes without a particles block clear any
+    // previous system, and non-document scenes leave it untouched.
+    if (const auto* documentScene = dynamic_cast<const Engine::SceneDocumentRuntimeScene*>(&LoadedScene()))
+    {
+        if (documentScene->DocumentGeneration() != m_particleSettingsGeneration)
+        {
+            m_particleSettingsGeneration = documentScene->DocumentGeneration();
+            m_sceneRenderer.SetParticleSystem(documentScene->BuildParticleSystemSettings());
+        }
+    }
+    else if (m_particleSettingsGeneration != 0)
+    {
+        m_particleSettingsGeneration = 0;
+        m_sceneRenderer.SetParticleSystem(RtPbrSurvey::ParticleSystemSettings{});
+    }
     if (dynamic_cast<const Engine::GltfGridBenchmarkScene*>(&LoadedScene()) == nullptr)
     {
         m_sceneRenderer.EngineForDebugTools().SetGeometryInstancing(false);
@@ -3307,6 +3323,7 @@ void RtPbrSurveyApp::LoadFileSceneCpuData(const std::filesystem::path& path)
     }
 
     m_fileScene = std::move(scene);
+    m_particleSettingsGeneration = 0;
     m_loadedScene = m_fileScene.get();
     m_loadedSceneIndex = -1;
     m_sceneResourcesLoaded = false;
@@ -3741,6 +3758,7 @@ bool RtPbrSurveyApp::RebuildSceneEditorPreview(std::string* error, bool preserve
     }
     m_sceneRenderer.ReloadSceneResources(candidate->GetScene());
     m_sceneEditorPreviewScene = std::move(candidate);
+    m_particleSettingsGeneration = 0;
     m_loadedScene = m_sceneEditorPreviewScene.get();
     m_loadedSceneIndex = -1;
     m_sceneResourcesLoaded = true;

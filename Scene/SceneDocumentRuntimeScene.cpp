@@ -3,6 +3,7 @@
 #include "Scene/SceneDocumentRuntimeScene.h"
 
 #include "Scene/SceneDocumentJson.h"
+#include "Scene/SceneParticles.h"
 
 #include <algorithm>
 #include <stdexcept>
@@ -36,6 +37,7 @@ bool SceneDocumentRuntimeScene::LoadFromDocument(const RtPbrSurvey::SceneDocumen
     }
 
     m_document = document;
+    ++m_documentGeneration;
     m_name = m_document.name;
     m_displayInstanceCount = static_cast<int>(m_builder.Builder().GetScene().instances.size());
     m_turntableInstance.reset();
@@ -70,6 +72,25 @@ const std::filesystem::path& SceneDocumentRuntimeScene::DocumentPath() const
 const RtPbrSurvey::SceneDocument& SceneDocumentRuntimeScene::Document() const
 {
     return m_document;
+}
+
+RtPbrSurvey::ParticleSystemSettings SceneDocumentRuntimeScene::BuildParticleSystemSettings() const
+{
+    RtPbrSurvey::ParticleSystemSettings settings;
+    if (!m_document.particles)
+    {
+        return settings;
+    }
+    const RtPbrSurvey::SceneParticles& particles = *m_document.particles;
+    settings.enabled = true;
+    settings.blendMode = particles.blendMode == RtPbrSurvey::SceneParticleBlendMode::Additive ?
+        RtPbrSurvey::ParticleBlendMode::Additive :
+        RtPbrSurvey::ParticleBlendMode::Alpha;
+    settings.texturePath = particles.texturePath;
+    settings.particles = RtPbrSurvey::GenerateSceneParticles(particles);
+    settings.capacity = particles.capacity != 0 ? particles.capacity :
+        static_cast<uint32_t>(settings.particles.size());
+    return settings;
 }
 
 std::optional<std::string> SceneDocumentRuntimeScene::FindNodeIdByInstanceIndex(size_t instanceIndex) const
