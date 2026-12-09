@@ -28,7 +28,7 @@
         ],
         "verticalFovDegrees": 33.97
     },
-    "description": "Purpose: validate the Phase 1 particle rendering pass with additive fireflies/dust around the Bistro Night street lamps.\nCheck: open this scene in the GUI; warm additive specks should be visible around the lamps in front of the camera. The render preset uses the Deferred raster path because Phase 1 particles render into the lighting render target and do not participate in path tracing.\nLimits: not yet verified on Windows. See README.md in this folder.",
+    "description": "Purpose: validate the Phase 1 particle rendering pass with additive fireflies/dust around the Bistro Night street lamps.\nCheck: open this scene in the GUI; warm additive specks should be visible around the lamps in front of the camera. The render preset uses the Deferred raster path because Phase 1 particles render into the lighting render target and do not participate in path tracing.\nValidation: Debug x64 Deferred Lit smoke-tested on Windows with an RTX 3090. See README.md in this folder.",
     "environment": {
         "backgroundIntensity": 0.04,
         "colorPanelIntensity": 0,

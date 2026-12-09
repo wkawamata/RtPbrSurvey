@@ -294,6 +294,9 @@
     <ClInclude Include="Renderer\DebugLinePass.h">
       <Filter>Source Files\Renderer</Filter>
     </ClInclude>
+    <ClInclude Include="Renderer\SvgfDenoiserPass.h">
+      <Filter>Source Files\Renderer</Filter>
+    </ClInclude>
     <ClInclude Include="Runtime\DebugLine.h">
       <Filter>Source Files\Runtime</Filter>
     </ClInclude>
@@ -627,6 +630,9 @@
     <ClCompile Include="Renderer\DebugLinePass.cpp">
       <Filter>Source Files\Renderer</Filter>
     </ClCompile>
+    <ClCompile Include="Renderer\SvgfDenoiserPass.cpp">
+      <Filter>Source Files\Renderer</Filter>
+    </ClCompile>
     <ClCompile Include="Runtime\DebugLine.cpp">
       <Filter>Source Files\Runtime</Filter>
     </ClCompile>
@@ -754,6 +760,9 @@
     </CustomBuild>
     <CustomBuild Include="Shaders\shaders_DebugBufferPreview.hlsl">
       <Filter>Shaders</Filter>
+    </CustomBuild>
+    <CustomBuild Include="Shaders\shaders_SvgfDenoiser.hlsl">
+      <Filter>Assets\Shaders</Filter>
     </CustomBuild>
     <CustomBuild Include="Shaders\shaders_DebugLine.hlsl">
       <Filter>Assets\Shaders</Filter>

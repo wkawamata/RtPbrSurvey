@@ -68,7 +68,6 @@ public:
         const std::vector<ParticleGpuData>& particles);
 
     // Maps and writes the per-draw constants consumed by RecordDraw.
-    void UpdateConstants(const ParticleDrawDesc& desc);
 
     void RecordDraw(
         ID3D12GraphicsCommandList* commandList,
@@ -100,7 +99,6 @@ private:
     void CreateRootSignature(ID3D12Device* device);
     void CreatePipelineStates(ID3D12Device* device, D3D12_SHADER_BYTECODE vs, D3D12_SHADER_BYTECODE ps);
     void CreateDescriptorHeap(ID3D12Device* device);
-    void CreateConstantsBuffer(ID3D12Device* device);
     void CreateDescriptors(ID3D12Device* device);
     void TransitionParticleBuffer(ID3D12GraphicsCommandList* commandList, D3D12_RESOURCE_STATES state) const;
 
@@ -109,7 +107,6 @@ private:
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_additivePipelineState;
     Microsoft::WRL::ComPtr<ID3D12CommandSignature> m_commandSignature;
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> m_descriptorHeap;
-    Microsoft::WRL::ComPtr<ID3D12Resource> m_constantsBuffer;
     Microsoft::WRL::ComPtr<ID3D12Resource> m_particleBuffer;
     Microsoft::WRL::ComPtr<ID3D12Resource> m_argsBuffer;
     std::vector<Microsoft::WRL::ComPtr<ID3D12Resource>> m_stagingBuffers;

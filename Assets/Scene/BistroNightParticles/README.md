@@ -27,4 +27,4 @@ Scope notes:
   tracing, so they are not visible on the PathTracing path.
 - Particles are static in Phase 1: no simulation, no sorting. Additive
   blending is order independent, which is why this scene uses it.
-- Status: not yet verified on Windows.
+- Windows validation: Debug x64 on an RTX 3090, Deferred Lit at 1024 × 576. The capture with 3000 additive particles showed warm billboards. A matching capture with the particles block removed showed no billboards. Both runs exited after capture with no D3D12 errors and six initial buffer-state warnings each.

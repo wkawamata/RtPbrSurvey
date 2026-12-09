@@ -62,13 +62,58 @@ original scale and 418.2 after calibration. This matches the
 reference luminance when interpreting linear luminance in nits. Total
 luminous flux has not been calibrated.
 
+## Lighting: which surfaces emit
+
+The calibration above matched luminance, but luminance is only half of
+what a lamp contributes; the scene is lit by flux. The two Bistro
+conversions assign emission to different surfaces:
+
+- ThreeRT converts the original ORCA FBX with Blender, preserving the
+  FBX material assignment, in which the streetlamp globe itself is the
+  emitter.
+- The glTF used here comes from a different conversion, which splits
+  the lamp into a non-emissive transmission glass globe
+  (`LMBR_0000189_glass`) around small inner bulb meshes
+  (`LMBR_000018b_bulb`, emissive factor 100 with an emissive texture).
+
+Neither decomposition is a bug; they are different conversion styles
+for the same lamp. But they emit from very different areas. Measured
+on this asset, the bulb's area-weighted mean linear luminance is
+about 60.7 at the original scale over about 0.0212 m2 of emissive
+area per lamp, roughly 4 lm per lamp as a Lambert emitter. Raising
+the bulb to the reference 420 nits lifts its flux only to about
+28 lm, because the area stays small. ThreeRT's roughly 370 lm at
+420 nits implies about 0.280 m2 of emissive area per lamp
+(420 x 0.280 x pi is about 370), i.e. the whole globe. Matching the
+reference therefore requires matching which surfaces emit, not just
+the intensity scale.
+
+This scene now does that with `lighting.emissiveOverrides`, declared
+in this preset and in the Bistro Night viewer defaults:
+
+- `LMBR_0000189_glass` (the globe) uses the bulb's emissive texture
+  and factor of 100, with a material emissive scale of **0.29** and the
+  scene emissive multiplier of **10.4**.
+- `LMBR_000018b_bulb` has zero emission.
+
+The globe's UVs sample the borrowed texture differently from the bulb.
+A 256 spp HDR probe of one globe measured an average linear luminance
+of 1,451.91 at scale 1.0 and **421.06** at scale 0.29 in the same
+projected region, inset two pixels from the edge. The 370 lm target
+still needs flux validation. See the [lighting calibration report](../../../doc/bistro-night-lighting-calibration.md).
+
+Daytime Bistro and every other scene declare no overrides and are
+unchanged; the shared glTF asset is not modified. The
+[4096 and 8192 spp PT references](../../../Tests/PathTracing/References/BistroNight/README.md)
+were regenerated with calibrated globe emission and the Bistro Night
+viewer startup camera.
+
 ## Windows viewer smoke test
 
-The Windows CLI smoke test passed on December 6, 2026 against checkout
-`6fe5067`, which included main through `a432ce9` and the local scene-config
-compatibility change `c444cc5`. The Release run used an NVIDIA GeForce
-RTX 3090, the bundled Bistro Night viewer defaults, and a 1920 × 1080
-capture after 60 warm-up frames.
+The Windows Release CLI smoke test passed on December 7, 2026 using main
+through `e4f1c6c` and the calibrated viewer settings in this change.
+On an NVIDIA GeForce RTX 3090, both backends captured 1920 × 1080 after
+60 warm-up frames with Reinhard tone mapping and exposure 1.0 (EV +0).
 
 | Mode | Result |
 | --- | --- |
@@ -91,11 +136,19 @@ From the directory containing the built executable and its assets:
 The glTF Viewer menu order and the GUI PT + RR button still require a
 manual check.
 
+## Calibrated startup captures
+
+Both captures use the bundled startup camera at 1920 × 1080, Reinhard
+tone mapping, exposure 1.0 (EV +0), and 1024 warm-up frames. Native PT
+accumulated 1024 samples. DLSS RR completed 512 verified evaluations
+with zero SDK failures.
+
+![Bistro Night with Native PT](../../../doc/images/bistro-night-native-pt.png)
+
+![Bistro Night with DLSS RR](../../../doc/images/bistro-night-pt-rr.png)
+
 ## Not yet verified
 
-- The scene loads on Windows and resolves the relative Bistro glTF
-  path (`../../Models/Bistro/glTF/Bistro.gltf`).
-- The render preset's partial overrides apply as intended.
 - `iblIntensity` 1.0 / `skyboxEnabled` true (daytime values kept) do
   not affect the PT capture.
 - `groundColor` is a guess (set equal to `skyColor`, following the

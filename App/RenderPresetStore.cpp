@@ -26,6 +26,7 @@ bool LoadRenderPresetFile(const std::filesystem::path& path,
     RtPbrSurvey::SceneRendererSettings parsed = defaults;
     // Older presets use the original emissive scale even when opened after a calibrated scene.
     parsed.lighting.emissiveMultiplier = 1.0f;
+    parsed.lighting.emissiveOverrides.clear();
     if (!RtPbrSurvey::DeserializeSceneRendererSettings(text, parsed, error))
     {
         return false;

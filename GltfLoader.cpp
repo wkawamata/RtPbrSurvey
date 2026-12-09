@@ -1299,6 +1299,7 @@ static void CopyMaterialsAndTextures(const tinygltf::Model& model, GltfMeshData&
         destination.roughnessFactor = static_cast<float>(pbr.roughnessFactor);
         destination.metallicFactor = static_cast<float>(pbr.metallicFactor);
         destination.occlusionStrength = static_cast<float>(material.occlusionTexture.strength);
+        destination.name = material.name;
         DBG_PRINT("model.materials[%zu].name = %s\n", materialIndex, material.name.c_str());
         DBG_PRINT("baseColorTexture.index: %d\n", destination.albedoTexIndex);
         DBG_PRINT("metallicRoughnessTexture.index: %d\n", destination.metallicRoughnessTexIndex);

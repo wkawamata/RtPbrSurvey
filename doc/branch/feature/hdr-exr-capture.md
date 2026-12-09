@@ -8,7 +8,7 @@
 renderer.RequestScreenshot({L"Screenshots/final.png"});
 ```
 
-The HDR path is explicit. It copies `LightPass.RenderTarget` before tone mapping and writes a half-float OpenEXR file:
+The HDR path is explicit. It copies the active pre-tone-map scene color and writes an OpenEXR file whose channel precision matches the source:
 
 ```cpp
 RtPbrSurvey::ScreenshotRequest request = {};
@@ -19,13 +19,23 @@ request.source = RtPbrSurvey::ScreenshotCaptureSource::PreToneMapSceneColor;
 renderer.RequestScreenshot(std::move(request));
 ```
 
-`Png` is valid only with `FinalOutput`; it captures the composed final back buffer after ImGui. `Exr` is valid only with `PreToneMapSceneColor`; it captures `LightPass.RenderTarget` and excludes ImGui by construction. The existing `.pfm` path remains a backward-compatible exception: in Path Tracing it captures the normalized accumulation buffer through its existing final-output request shape. Unsupported combinations, invalid ROI bounds, unavailable scene color, and unsupported rendering paths return a failed `ScreenshotResult` rather than changing the active rendering path.
+`Png` is valid only with `FinalOutput`; it captures the composed final back buffer after ImGui. `Exr` is valid only with `PreToneMapSceneColor` and excludes ImGui by construction. A `.exr` output path must use that explicit request contract; the command-line `-CapturePath frame.exr` route sets it automatically. Capture Session EXR output uses the same source. The existing `.pfm` path remains a backward-compatible exception: in Path Tracing it captures the normalized accumulation buffer through its existing final-output request shape. Unsupported combinations, invalid ROI bounds, and unavailable scene color return a failed `ScreenshotResult` rather than changing the active rendering path.
 
 ## Color and Resolution
 
-The EXR source is `R16G16B16A16_FLOAT` at render resolution. RGB and alpha are decoded from the source half values and saved as linear scene values. The capture applies no tone mapping, display transfer, HDR10 conversion, paper-white scaling, or exposure compensation. Values above 1.0 remain above 1.0.
+The capture applies no tone mapping, display transfer, HDR10 conversion, paper-white scaling, or exposure compensation. Values above 1.0 remain above 1.0. The source depends on the active rendering path and, for Path Tracing, on the reconstruction output actually presented:
 
-The current source is available for forward and deferred rendering. Path tracing does not yet expose the same pre-tone-map resource, so it reports that HDR scene color is unavailable.
+| Rendering path / presented output | Source | EXR channels |
+| --- | --- | --- |
+| Forward or Deferred | `LightPass.RenderTarget` (`R16G16B16A16_FLOAT`) | Half |
+| Path Tracing, Native/Legacy or reconstruction fallback | `PathTracing.Accumulation` (`R32G32B32A32_FLOAT`), RGB normalized by the alpha sample count and alpha written as 1 | Float |
+| Path Tracing, NRD | `PathTracing.NrdSceneColor` (`R32G32B32A32_FLOAT`) | Float |
+| Path Tracing, SVGF | `PathTracing.SceneColor` (`R16G16B16A16_FLOAT`), the denoised presentation surface | Half |
+| Path Tracing, Ray Reconstruction | The published `PathTracing.RrOutput` slot (`R32G32B32A32_FLOAT`) | Float |
+
+Raster and Path Tracing Native/NRD captures are at render resolution. Ray Reconstruction capture follows its output resource resolution. Direct float sources preserve their alpha; Native accumulation alpha is a sample count, so it is converted to alpha 1 after normalization. A zero or non-finite accumulation sample count, or non-finite normalized radiance, fails the capture instead of writing an invalid ground-truth image.
+
+Native Path Tracing deliberately reads the float32 accumulation rather than the half-float `PathTracing.SceneColor` presentation copy. The normalized RGB values are the same radiance the presentation copy carries, but ground-truth EXR files avoid half-float quantization (roughly three decimal digits and a finite maximum near 65504) before encoding. The tradeoff is larger files than half-float EXR. This Native capture is normalized radiance, not a Path Tracing debug visualization. If NRD or Ray Reconstruction is requested but presentation falls back to Native, EXR capture follows that fallback and reads the accumulation.
 
 ## Sequence Naming
 

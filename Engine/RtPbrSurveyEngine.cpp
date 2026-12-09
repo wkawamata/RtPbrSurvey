@@ -741,9 +741,37 @@ void RtPbrSurveyEngine::SetLightingParams(const LightingParams& params)
     {
         validated.emissiveMultiplier = 1.0f;
     }
+    for (LightingParams::EmissiveOverride& emissiveOverride : validated.emissiveOverrides)
+    {
+        // Invalid override values fail safe to no emission.
+        for (float& channel : emissiveOverride.emissiveFactor)
+        {
+            if (!std::isfinite(channel) || channel < 0.0f)
+            {
+                channel = 0.0f;
+            }
+        }
+        if (!std::isfinite(emissiveOverride.emissiveScale) || emissiveOverride.emissiveScale < 0.0f)
+        {
+            emissiveOverride.emissiveScale = 0.0f;
+        }
+    }
     const bool emissiveMultiplierChanged = m_lightingParams.emissiveMultiplier != validated.emissiveMultiplier;
+    bool emissiveOverridesChanged =
+        m_lightingParams.emissiveOverrides.size() != validated.emissiveOverrides.size();
+    for (size_t index = 0; !emissiveOverridesChanged && index < validated.emissiveOverrides.size(); ++index)
+    {
+        const LightingParams::EmissiveOverride& current = m_lightingParams.emissiveOverrides[index];
+        const LightingParams::EmissiveOverride& next = validated.emissiveOverrides[index];
+        emissiveOverridesChanged = current.materialName != next.materialName ||
+            current.emissiveTextureFromMaterial != next.emissiveTextureFromMaterial ||
+            current.emissiveScale != next.emissiveScale || current.emissiveFactor[0] != next.emissiveFactor[0] ||
+            current.emissiveFactor[1] != next.emissiveFactor[1] ||
+            current.emissiveFactor[2] != next.emissiveFactor[2];
+    }
+    const bool emissiveSettingsChanged = emissiveMultiplierChanged || emissiveOverridesChanged;
     const bool reflectionHistoryChanged =
-        emissiveMultiplierChanged ||
+        emissiveSettingsChanged ||
         m_lightingParams.lights != validated.lights ||
         m_lightingParams.primaryShadowLightId != validated.primaryShadowLightId ||
         m_lightingParams.iblIntensity != params.iblIntensity ||
@@ -755,10 +783,11 @@ void RtPbrSurveyEngine::SetLightingParams(const LightingParams& params)
         reflectionHistoryChanged || m_lightingParams.skyboxEnabled != params.skyboxEnabled;
 
     m_lightingParams = std::move(validated);
-    if (emissiveMultiplierChanged && m_materialBuffer.Resource() != nullptr)
+    if (emissiveSettingsChanged && m_materialBuffer.Resource() != nullptr)
     {
         WaitForGpu();
-        m_materialBuffer.Update(m_materialData, m_lightingParams.emissiveMultiplier);
+        ResolveEmissiveOverrides();
+        m_materialBuffer.Update(m_materialData, m_lightingParams.emissiveMultiplier, m_resolvedEmissiveOverrides);
     }
     if (reflectionHistoryChanged)
     {
@@ -846,6 +875,10 @@ void RtPbrSurveyEngine::SetPathTracingSettings(const PathTracingSettings& settin
     validated.emissiveSamplingMode = (std::min)(validated.emissiveSamplingMode, 2u);
     validated.samplesPerFrame = (std::clamp)(validated.samplesPerFrame, 1u, 16u);
     validated.maxBounces = (std::clamp)(validated.maxBounces, 1u, 16u);
+    validated.svgfHistoryCap = (std::clamp)(validated.svgfHistoryCap, 1u, 256u);
+    validated.svgfIterations = (std::clamp)(validated.svgfIterations, 1u, 5u);
+    validated.svgfSigmaLuminance = std::isfinite(validated.svgfSigmaLuminance)
+        ? (std::clamp)(validated.svgfSigmaLuminance, 0.1f, 64.0f) : 4.0f;
     validated.primaryGlassMaxBounces = (std::clamp)(validated.primaryGlassMaxBounces, 1u, 16u);
     validated.throughputThreshold = std::isfinite(validated.throughputThreshold)
         ? (std::clamp)(validated.throughputThreshold, 0.0f, 1.0f) : 0.0f;
@@ -960,6 +993,14 @@ Engine::PathTracingReconstructionPresentation RtPbrSurveyEngine::ResolvePathTrac
         return Engine::ResolvePathTracingReconstructionPresentation(backend, false, false, false, false);
 #endif
     }
+    if (backend == Engine::PathTracingReconstructionBackend::Svgf)
+    {
+        // Built-in backend: always built, no SDK or surface restrictions.
+        const bool compatible = m_renderingPath == RenderingPath::PathTracing && m_sceneResourcesAvailable &&
+                                m_pathTracingSettings.debugOutput == PathTracingDebugOutput::Radiance;
+        return Engine::ResolvePathTracingReconstructionPresentation(backend, true, true, compatible,
+                                                                    m_svgfOutputValid);
+    }
     const bool compatible = m_renderingPath == RenderingPath::PathTracing && m_sceneResourcesAvailable &&
                             SupportsPathTracingReconstructionSurfaces() &&
                             m_pathTracingSettings.debugOutput == PathTracingDebugOutput::Radiance &&
@@ -1026,6 +1067,43 @@ D3D12_GPU_DESCRIPTOR_HANDLE RtPbrSurveyEngine::ResolveToneMapSceneColorSrv() con
     }
 
     return m_lightPassColorSrv.gpu;
+}
+
+RtPbrSurveyEngine::PreToneMapCaptureSource RtPbrSurveyEngine::ResolvePreToneMapCaptureSource() const
+{
+    if (m_renderingPath != RenderingPath::PathTracing)
+    {
+        return {kLightPassRenderTargetResourceName, m_lightPassRenderTarget.Get(), false};
+    }
+
+#ifdef RTPBRSURVEY_RR_CONVERSION_DIAGNOSTICS
+    if (ResolvePathTracingReconstructionPresentation().output == Engine::PathTracingReconstructionBackend::Rr &&
+        m_ptRrLive != nullptr)
+    {
+        const UINT index = PathTracingGuideRrOutput + m_ptRrLive->PublishedSlot();
+        return {kPathTracingGuideTextureResourceNames[index], m_pathTracingGuideTextures[index].Get(), false};
+    }
+#endif
+#ifdef RTPBRSURVEY_NRD_SDK_DIAGNOSTICS
+    if (ResolvePathTracingReconstructionPresentation().output == Engine::PathTracingReconstructionBackend::Nrd)
+    {
+        return {kPathTracingGuideTextureResourceNames[PathTracingGuideNrdSceneColor],
+                m_pathTracingGuideTextures[PathTracingGuideNrdSceneColor].Get(),
+                false};
+    }
+#endif
+
+    if (ResolvePathTracingReconstructionPresentation().output == Engine::PathTracingReconstructionBackend::Svgf)
+    {
+        // SVGF writes its denoised result into SceneColor (the same surface
+        // ResolveToneMapSceneColorSrv presents), already normalized.
+        return {kPathTracingSceneColorResourceName, m_pathTracingSceneColor.Get(), false};
+    }
+
+    // Native PT presentation is the normalized accumulation image. Capture the
+    // float32 accumulation directly instead of the half-float SceneColor copy
+    // so ground-truth EXR files do not lose precision before encoding.
+    return {kPathTracingAccumulationResourceName, m_pathTracingAccumulation.Get(), true};
 }
 
 D3D12_GPU_DESCRIPTOR_HANDLE RtPbrSurveyEngine::ResolveDebugTexturePreviewSourceSrv(UINT previewIndex) const
@@ -1361,7 +1439,7 @@ void RtPbrSurveyEngine::SetMaterialParams(UINT materialIndex, const MaterialPara
         material.transmissionIor = params.transmissionIor;
         material.volumeAbsorption = params.volumeAbsorption;
     }
-    m_materialBuffer.Update(m_materialData, m_lightingParams.emissiveMultiplier);
+    m_materialBuffer.Update(m_materialData, m_lightingParams.emissiveMultiplier, m_resolvedEmissiveOverrides);
     if (reflectionHistoryChanged)
     {
         InvalidateReflectionHistory();
@@ -1940,6 +2018,16 @@ void RtPbrSurveyEngine::RequestScreenshot(RtPbrSurvey::ScreenshotRequest request
             m_screenshotRequestQueue.AddResult(std::move(result));
             return;
         }
+        if (request.path.extension() == L".exr" &&
+            (request.outputFormat != RtPbrSurvey::ScreenshotOutputFormat::Exr ||
+             request.source != RtPbrSurvey::ScreenshotCaptureSource::PreToneMapSceneColor))
+        {
+            RtPbrSurvey::ScreenshotResult result = {
+                request.path, false, "EXR capture requires the pre-tone-map scene color request contract."};
+            result.requestId = request.requestId;
+            m_screenshotRequestQueue.AddResult(std::move(result));
+            return;
+        }
         if (request.outputFormat == RtPbrSurvey::ScreenshotOutputFormat::Mp4)
         {
             std::string error;
@@ -2353,9 +2441,24 @@ void RtPbrSurveyEngine::InvalidatePathTracingHistory(PathTracingResetReason reas
     const bool preserveCamera = preserveNrdCameraHistory && reason == PathTracingResetReason::Camera;
     const bool preserveRr = preserveRrCameraHistory &&
         (reason == PathTracingResetReason::Camera || reason == PathTracingResetReason::Scene);
-    m_pathTracingReconstructionHistory.Invalidate(preserveRr       ? Engine::PathTracingReconstructionBackend::Rr
-                                                  : preserveCamera ? Engine::PathTracingReconstructionBackend::Nrd
-                                                                   : Engine::PathTracingReconstructionBackend::Native);
+    {
+        // SVGF reprojects with motion vectors, so camera motion alone keeps
+        // its history; scene/settings changes still reset it.
+        std::array<Engine::PathTracingReconstructionBackend, 3> preserved = {
+            Engine::PathTracingReconstructionBackend::Native, Engine::PathTracingReconstructionBackend::Native,
+            Engine::PathTracingReconstructionBackend::Native};
+        size_t preservedCount = 0;
+        if (preserveRr)
+            preserved[preservedCount++] = Engine::PathTracingReconstructionBackend::Rr;
+        if (preserveCamera)
+            preserved[preservedCount++] = Engine::PathTracingReconstructionBackend::Nrd;
+        if (reason == PathTracingResetReason::Camera)
+            preserved[preservedCount++] = Engine::PathTracingReconstructionBackend::Svgf;
+        m_pathTracingReconstructionHistory.InvalidatePreserving(
+            std::span<const Engine::PathTracingReconstructionBackend>(preserved.data(), preservedCount));
+        if (reason != PathTracingResetReason::Camera)
+            m_svgfOutputValid = false;
+    }
 #ifdef RTPBRSURVEY_NRD_SDK_DIAGNOSTICS
     m_nrdComposedOutputValid = false;
     if (!preserveCamera)
@@ -3151,6 +3254,13 @@ void RtPbrSurveyEngine::LoadAssets()
             m_graphicsDevice.Device(),
             CD3DX12_SHADER_BYTECODE(particleVs.data, particleVs.size),
             CD3DX12_SHADER_BYTECODE(particlePs.data, particlePs.size));
+    }
+    {
+        const ShaderBytecode svgfTemporal = LoadShaderBytecode(L"shaders_SvgfDenoiser_TemporalMain.cso");
+        const ShaderBytecode svgfAtrous = LoadShaderBytecode(L"shaders_SvgfDenoiser_AtrousMain.cso");
+        m_svgfDenoiser.Create(m_graphicsDevice.Device(),
+                              CD3DX12_SHADER_BYTECODE(svgfTemporal.data, svgfTemporal.size),
+                              CD3DX12_SHADER_BYTECODE(svgfAtrous.data, svgfAtrous.size));
     }
     CreateSpecularDebugRayQueryResources();
     CreatePipelineStates();
@@ -4455,8 +4565,57 @@ void RtPbrSurveyEngine::CreateSceneMaterialResources()
         m_materialData.push_back(m);
     }
 
+    ResolveEmissiveOverrides();
     m_materialBuffer.Create(m_graphicsDevice.Device(), m_descriptorHeapAllocator, m_materialData,
-                            m_lightingParams.emissiveMultiplier);
+                            m_lightingParams.emissiveMultiplier, m_resolvedEmissiveOverrides);
+}
+
+void RtPbrSurveyEngine::ResolveEmissiveOverrides()
+{
+    m_resolvedEmissiveOverrides.clear();
+    const Engine::SceneMesh* mesh = m_scene.mesh;
+    if (mesh == nullptr || m_lightingParams.emissiveOverrides.empty())
+    {
+        return;
+    }
+    const auto findMaterialIndex = [&mesh](const std::string& name) -> int
+    {
+        const size_t count = (std::min)(mesh->materialNames.size(), mesh->materials.size());
+        for (size_t index = 0; index < count; ++index)
+        {
+            if (mesh->materialNames[index] == name)
+            {
+                return static_cast<int>(index);
+            }
+        }
+        return -1;
+    };
+    for (const LightingParams::EmissiveOverride& emissiveOverride : m_lightingParams.emissiveOverrides)
+    {
+        const int materialIndex = findMaterialIndex(emissiveOverride.materialName);
+        if (materialIndex < 0 || materialIndex >= static_cast<int>(m_materialData.size()))
+        {
+            continue;
+        }
+        int textureMaterialIndex = materialIndex;
+        if (!emissiveOverride.emissiveTextureFromMaterial.empty())
+        {
+            const int donorIndex = findMaterialIndex(emissiveOverride.emissiveTextureFromMaterial);
+            if (donorIndex >= 0 && donorIndex < static_cast<int>(m_materialData.size()))
+            {
+                textureMaterialIndex = donorIndex;
+            }
+        }
+        Engine::EmissiveMaterialOverride resolved;
+        resolved.materialIndex = static_cast<uint32_t>(materialIndex);
+        resolved.emissiveFactor[0] = emissiveOverride.emissiveFactor[0];
+        resolved.emissiveFactor[1] = emissiveOverride.emissiveFactor[1];
+        resolved.emissiveFactor[2] = emissiveOverride.emissiveFactor[2];
+        resolved.emissiveScale = emissiveOverride.emissiveScale;
+        resolved.emissiveTexIndex = m_materialData[textureMaterialIndex].emissiveTexIndex;
+        resolved.emissiveSceneTexIndex = mesh->materials[textureMaterialIndex].emissiveTexIndex;
+        m_resolvedEmissiveOverrides.push_back(resolved);
+    }
 }
 
 void RtPbrSurveyEngine::UpdateEmissiveTriangleBuffer()
@@ -4477,6 +4636,23 @@ void RtPbrSurveyEngine::UpdateEmissiveTriangleBuffer()
             m_materialData[index].emissiveScale * m_lightingParams.emissiveMultiplier;
         effectiveMaterials[index].emissiveFactor = {m_materialData[index].emissiveFactor[0],
             m_materialData[index].emissiveFactor[1], m_materialData[index].emissiveFactor[2]};
+    }
+    // Keep the sampling table consistent with the material buffer: the same
+    // resolved overrides, including the borrowed emissive texture the table
+    // requires before a material can emit at all.
+    for (const Engine::EmissiveMaterialOverride& emissiveOverride : m_resolvedEmissiveOverrides)
+    {
+        if (emissiveOverride.materialIndex >= effectiveMaterials.size() ||
+            emissiveOverride.materialIndex >= m_materialData.size() ||
+            (m_materialData[emissiveOverride.materialIndex].flags & Engine::kMaterialFlagUnlit) != 0)
+        {
+            continue;
+        }
+        Engine::SceneMaterial& material = effectiveMaterials[emissiveOverride.materialIndex];
+        material.emissiveScale = emissiveOverride.emissiveScale * m_lightingParams.emissiveMultiplier;
+        material.emissiveFactor = {emissiveOverride.emissiveFactor[0], emissiveOverride.emissiveFactor[1],
+            emissiveOverride.emissiveFactor[2]};
+        material.emissiveTexIndex = emissiveOverride.emissiveSceneTexIndex;
     }
     bool changed = m_emissiveTriangleVersion == 0 || mesh != m_emissiveSourceMesh ||
         instanceCount != m_emissiveSourceInstances.size() ||
@@ -6632,16 +6808,17 @@ void RtPbrSurveyEngine::ApplyPendingParticleSettings()
         return;
     }
     m_particleSettingsDirty = false;
+    if (m_particlePass.HasBuffers())
+    {
+        WaitForGpu();
+    }
     m_particlePass.ReleaseBuffers();
     if (!m_particleSettings.enabled || m_particleSettings.capacity == 0)
     {
         return;
     }
     m_particlePass.CreateBuffers(m_graphicsDevice.Device(), m_particleSettings.capacity);
-    if (m_particleSettings.particles.empty())
-    {
-        return;
-    }
+
     // Record the initial upload on the engine command list and wait for
     // it, mirroring ReloadSceneResources. BeginFrame resets the list again
     // before the frame graph is recorded.
@@ -8605,6 +8782,66 @@ void RtPbrSurveyEngine::ExecuteNrdCompositionPass(const RenderPass& pass)
 #endif
 }
 
+Engine::SvgfDenoiserInputs RtPbrSurveyEngine::MakeSvgfDenoiserInputs() const
+{
+    Engine::SvgfDenoiserInputs inputs;
+    inputs.currentRadiance = m_pathTracingGuideTextures[PathTracingGuideCurrentFrameRadiance].Get();
+    inputs.normalRoughness = m_pathTracingGuideTextures[PathTracingGuideNormalRoughness].Get();
+    inputs.viewZ = m_pathTracingGuideTextures[PathTracingGuideViewZ].Get();
+    inputs.motionVectors = m_pathTracingGuideTextures[PathTracingGuideMotionVectors].Get();
+    inputs.sceneColor = m_pathTracingSceneColor.Get();
+    return inputs;
+}
+
+Engine::SvgfDenoiserSettings RtPbrSurveyEngine::MakeSvgfDenoiserSettings() const
+{
+    Engine::SvgfDenoiserSettings settings;
+    settings.historyCap = static_cast<UINT>(m_pathTracingSettings.svgfHistoryCap);
+    settings.iterations = static_cast<UINT>(m_pathTracingSettings.svgfIterations);
+    settings.sigmaLuminance = m_pathTracingSettings.svgfSigmaLuminance;
+    return settings;
+}
+
+void RtPbrSurveyEngine::RestoreDescriptorHeapAfterSvgf()
+{
+    // The SVGF pass binds its own descriptor heap and compute root
+    // signature; restore the engine heap for subsequent passes.
+    ID3D12DescriptorHeap* heaps[] = {m_heap.Get()};
+    m_commandList->SetDescriptorHeaps(1, heaps);
+    m_commandList->SetGraphicsRootSignature(m_rootSignature.Get());
+}
+
+void RtPbrSurveyEngine::ExecuteSvgfTemporalPass(const RenderPass& pass)
+{
+    UNREFERENCED_PARAMETER(pass);
+    const bool reset = m_pathTracingReconstructionHistory.ResetRequired(
+        Engine::PathTracingReconstructionBackend::Svgf);
+    const bool recorded = m_svgfDenoiser.RecordTemporal(m_commandList.Get(),
+                                                        MakeSvgfDenoiserInputs(),
+                                                        m_renderWidth,
+                                                        m_renderHeight,
+                                                        reset,
+                                                        MakeSvgfDenoiserSettings());
+    RestoreDescriptorHeapAfterSvgf();
+    if (recorded)
+    {
+        m_pathTracingReconstructionHistory.AcknowledgeReset(Engine::PathTracingReconstructionBackend::Svgf);
+    }
+    else
+    {
+        m_svgfOutputValid = false;
+    }
+}
+
+void RtPbrSurveyEngine::ExecuteSvgfAtrousPass(const RenderPass& pass)
+{
+    UNREFERENCED_PARAMETER(pass);
+    const bool recorded =
+        m_svgfDenoiser.RecordAtrous(m_commandList.Get(), MakeSvgfDenoiserInputs(), MakeSvgfDenoiserSettings());
+    RestoreDescriptorHeapAfterSvgf();
+    m_svgfOutputValid = recorded;
+}
+
 void RtPbrSurveyEngine::ExecuteDepthPrePass(const RenderPass& pass)
 {
     Engine::RecordDepthPrePass(m_commandList.Get(), MakeSceneGeometryDrawDesc());
@@ -9117,8 +9354,9 @@ void RtPbrSurveyEngine::ExecuteParticlePass(const RenderPass& pass)
     drawDesc.cameraUp = {view.m[0][1], view.m[1][1], view.m[2][1]};
     drawDesc.cameraPosition = m_constantBufferData.cameraPosition;
     drawDesc.blendMode = m_particleSettings.blendMode;
-    m_particlePass.UpdateConstants(drawDesc);
     m_particlePass.RecordDraw(m_commandList.Get(), drawDesc);
+    ID3D12DescriptorHeap* heaps[] = {m_heap.Get()};
+    m_commandList->SetDescriptorHeaps(_countof(heaps), heaps);
     m_commandList->SetGraphicsRootSignature(m_rootSignature.Get());
 }
 
@@ -9163,6 +9401,7 @@ void RtPbrSurveyEngine::ExecuteScreenshotPass(const RenderPass& pass)
         ID3D12Resource* source = nullptr;
         bool hdr10 = false;
         float paperWhiteNits = 300.0f;
+        bool normalizeAccumulation = false;
         std::string diagnosticSource;
         D3D12_RESOURCE_STATES diagnosticRestoreState = D3D12_RESOURCE_STATE_COMMON;
         if (capture.request.path.extension() == L".ptbuf")
@@ -9254,11 +9493,12 @@ void RtPbrSurveyEngine::ExecuteScreenshotPass(const RenderPass& pass)
                 {
                     throw std::invalid_argument("Pre-tone-map screenshot capture supports EXR only.");
                 }
-                if (m_renderingPath == RenderingPath::PathTracing || m_lightPassRenderTarget == nullptr)
+                source = m_screenshotPreToneMapSource.resource;
+                normalizeAccumulation = m_screenshotPreToneMapSource.normalizeAccumulation;
+                if (source == nullptr)
                 {
                     throw std::runtime_error("Pre-tone-map scene color is unavailable for the active rendering path.");
                 }
-                source = m_lightPassRenderTarget.Get();
                 break;
             }
         }
@@ -9274,6 +9514,7 @@ void RtPbrSurveyEngine::ExecuteScreenshotPass(const RenderPass& pass)
                                         source,
                                         hdr10,
                                         paperWhiteNits,
+                                        normalizeAccumulation,
                                         capture.request.region,
                                         capture.readback);
         if (mp4)

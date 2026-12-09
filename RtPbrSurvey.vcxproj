@@ -224,6 +224,7 @@
     <ClInclude Include="Renderer\ToneMap.h" />
     <ClInclude Include="Renderer\DebugLinePass.h" />
     <ClInclude Include="Renderer\ParticleRenderPass.h" />
+    <ClInclude Include="Renderer\SvgfDenoiserPass.h" />
     <ClInclude Include="Renderer\DebugTexturePreviewPass.h" />
     <ClInclude Include="Renderer\DebugResourceViewRegistry.h" />
     <ClInclude Include="Renderer\DepthVisualization.h" />
@@ -369,6 +370,7 @@
     <ClCompile Include="Renderer\ToneMap.cpp" />
     <ClCompile Include="Renderer\DebugLinePass.cpp" />
     <ClCompile Include="Renderer\ParticleRenderPass.cpp" />
+    <ClCompile Include="Renderer\SvgfDenoiserPass.cpp" />
     <ClCompile Include="Renderer\DebugTexturePreviewPass.cpp" />
     <ClCompile Include="Renderer\DebugResourceViewRegistry.cpp" />
     <ClCompile Include="Runtime\DebugLine.cpp" />
@@ -862,6 +864,19 @@ dxc.exe -nologo -Tcs_6_5 -E"CSMain" -Zi -Qembed_debug -D RTPBRSURVEY_PT_NATIVE_R
       <Command Condition="'$(Configuration)|$(Platform)'=='Release|x64'">dxc.exe -nologo -Tcs_6_5 -E"CSMain" -Zi -Qembed_debug -Fo"$(OutDir)%(Filename)_CSMain.cso" "%(FullPath)"</Command>
       <Outputs Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">$(OutDir)%(Filename)_CSMain.cso</Outputs>
       <Outputs Condition="'$(Configuration)|$(Platform)'=='Release|x64'">$(OutDir)%(Filename)_CSMain.cso</Outputs>
+    </CustomBuild>
+    <CustomBuild Include="Shaders\shaders_SvgfDenoiser.hlsl">
+      <DeploymentContent Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">true</DeploymentContent>
+      <DeploymentContent Condition="'$(Configuration)|$(Platform)'=='Release|x64'">true</DeploymentContent>
+      <FileType>Document</FileType>
+      <Message Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">%(Identity)</Message>
+      <Message Condition="'$(Configuration)|$(Platform)'=='Release|x64'">%(Identity)</Message>
+      <Command Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">dxc.exe -nologo -Tcs_6_0 -E"TemporalMain" -Zi -Qembed_debug -Fo"$(OutDir)%(Filename)_TemporalMain.cso" "%(FullPath)"
+dxc.exe -nologo -Tcs_6_0 -E"AtrousMain" -Zi -Qembed_debug -Fo"$(OutDir)%(Filename)_AtrousMain.cso" "%(FullPath)"</Command>
+      <Command Condition="'$(Configuration)|$(Platform)'=='Release|x64'">dxc.exe -nologo -Tcs_6_0 -E"TemporalMain" -Zi -Qembed_debug -Fo"$(OutDir)%(Filename)_TemporalMain.cso" "%(FullPath)"
+dxc.exe -nologo -Tcs_6_0 -E"AtrousMain" -Zi -Qembed_debug -Fo"$(OutDir)%(Filename)_AtrousMain.cso" "%(FullPath)"</Command>
+      <Outputs Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">$(OutDir)%(Filename)_TemporalMain.cso;$(OutDir)%(Filename)_AtrousMain.cso</Outputs>
+      <Outputs Condition="'$(Configuration)|$(Platform)'=='Release|x64'">$(OutDir)%(Filename)_TemporalMain.cso;$(OutDir)%(Filename)_AtrousMain.cso</Outputs>
     </CustomBuild>
     <CustomBuild Include="Shaders\shaders_DebugLine.hlsl">
       <DeploymentContent Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">true</DeploymentContent>

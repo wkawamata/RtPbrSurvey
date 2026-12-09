@@ -69,6 +69,7 @@
 #include "Renderer/DebugLinePass.h"
 #include "Renderer/ParticleRenderPass.h"
 #include "Shared/ParticleData.h"
+#include "Renderer/SvgfDenoiserPass.h"
 #include "Runtime/DebugLine.h"
 #include "Renderer/RayReconstructionSupport.h"
 #include "Renderer/TemporalUpscalerSupport.h"
@@ -198,6 +199,21 @@ public:
         bool specularIblEnabled = true;
         bool emissiveEnabled = true;
         float emissiveMultiplier = 1.0f;
+        // Per-scene emissive calibration by material name. Empty unless a
+        // scene preset or config declares overrides; names that do not
+        // resolve against the loaded scene are ignored.
+        struct EmissiveOverride
+        {
+            std::string materialName;
+            float emissiveFactor[3] = {1.0f, 1.0f, 1.0f};
+            float emissiveScale = 1.0f;
+            // When non-empty, the emissive texture is borrowed from the
+            // named material instead of the material's own. A material
+            // without an emissive texture emits nothing in this renderer,
+            // so a textureless material can only gain emission this way.
+            std::string emissiveTextureFromMaterial;
+        };
+        std::vector<EmissiveOverride> emissiveOverrides;
         float iblDebugMip = 0.0f;
         float iblDebugExposure = 0.25f;
     };
@@ -320,6 +336,10 @@ public:
         Engine::PathTracingReconstructionBackend reconstructionBackend =
             Engine::PathTracingReconstructionBackend::Legacy;
         bool reconstructionDiagnostics = false;
+        // Built-in SVGF backend parameters (Phase 1: combined radiance).
+        UINT svgfHistoryCap = 32;
+        UINT svgfIterations = 5;
+        float svgfSigmaLuminance = 4.0f;
         Engine::TemporalUpscalerQualityMode rrQualityMode = Engine::TemporalUpscalerQualityMode::Native;
         bool rrContinuous = false;
         bool rrThinExperiment = false;
@@ -796,6 +816,8 @@ private:
             static constexpr const char* NrdAdmission = "NrdAdmission";
             static constexpr const char* NrdRelax = "NrdRelax";
             static constexpr const char* NrdComposition = "NrdComposition";
+            static constexpr const char* SvgfTemporal = "SvgfTemporal";
+            static constexpr const char* SvgfAtrous = "SvgfAtrous";
             static constexpr const char* DepthPrePass = "DepthPrePass";
             static constexpr const char* GBuffer = "GBuffer";
             static constexpr const char* Forward = "Forward";
@@ -1480,6 +1502,8 @@ private:
     Engine::ParticleRenderPass m_particlePass;
     RtPbrSurvey::ParticleSystemSettings m_particleSettings;
     bool m_particleSettingsDirty = false;
+    Engine::SvgfDenoiserPass m_svgfDenoiser;
+    bool m_svgfOutputValid = false;
 
     ComPtr<ID3D12GraphicsCommandList> m_commandList;
     UINT m_rtvDescriptorSize;
@@ -1493,6 +1517,12 @@ private:
     Engine::ReflectionHdrDiagnosticRoi m_reflectionHdrDiagnosticRoi;
     Engine::ReflectionHdrDiagnosticCapture m_reflectionHdrDiagnosticCapture;
     std::optional<Engine::ReflectionHdrDiagnosticFrame> m_reflectionHdrDiagnosticFrame;
+    struct PreToneMapCaptureSource
+    {
+        const char* resourceName = nullptr;
+        ID3D12Resource* resource = nullptr;
+        bool normalizeAccumulation = false;
+    };
     struct PendingScreenshotCapture
     {
 #ifdef RTPBRSURVEY_RR_CONVERSION_DIAGNOSTICS
@@ -1508,6 +1538,7 @@ private:
     };
     Engine::ScreenshotRequestQueue m_screenshotRequestQueue;
     std::array<PendingScreenshotCapture, 2> m_screenshotCaptures;
+    PreToneMapCaptureSource m_screenshotPreToneMapSource = {};
     UINT64 m_screenshotCaptureSequence = 0;
     UINT64 m_mp4ReadbackAllocations = 0;
     UINT64 m_mp4ReadbackReuses = 0;
@@ -1550,6 +1581,7 @@ private:
 
     Engine::Scene m_scene;
     std::vector<Engine::Material> m_materialData;
+    std::vector<Engine::EmissiveMaterialOverride> m_resolvedEmissiveOverrides;
     LightingParams m_lightingParams;
     ShadowSettings m_shadowSettings;
     HybridReflectionSettings m_hybridReflectionSettings;
@@ -1999,6 +2031,7 @@ private:
     void CreateSceneMaterialResources();
     void CreateInstanceBuffers();
     void UpdateEmissiveTriangleBuffer();
+    void ResolveEmissiveOverrides();
     void BuildAccelerationStructures();
     void RebuildAccelerationStructures();
     void ReleaseSceneResources();
@@ -2101,6 +2134,7 @@ private:
     bool ShouldRunTemporalUpscaler() const;
     bool ShouldRunRayReconstruction() const;
     D3D12_GPU_DESCRIPTOR_HANDLE ResolveToneMapSceneColorSrv() const;
+    PreToneMapCaptureSource ResolvePreToneMapCaptureSource() const;
     Engine::NrdRelaxPresentationStatus ResolvePathTracingNrdPresentation() const;
     Engine::PathTracingReconstructionPresentation ResolvePathTracingReconstructionPresentation() const;
     Engine::PathTracingReconstructionPlan MakePathTracingReconstructionPlan() const;
@@ -2133,6 +2167,8 @@ private:
     RenderPass MakeNrdAdmissionPass();
     RenderPass MakeNrdRelaxPass();
     RenderPass MakeNrdCompositionPass();
+    RenderPass MakeSvgfTemporalPass();
+    RenderPass MakeSvgfAtrousPass();
     RenderPass MakeDepthPrePass();
     RenderPass MakeGBufferPass();
     RenderPass MakeHybridReflectionPass();
@@ -2239,6 +2275,11 @@ private:
     void ExecuteNrdAdmissionPass(const RenderPass& pass);
     void ExecuteNrdRelaxPass(const RenderPass& pass);
     void ExecuteNrdCompositionPass(const RenderPass& pass);
+    void ExecuteSvgfTemporalPass(const RenderPass& pass);
+    void ExecuteSvgfAtrousPass(const RenderPass& pass);
+    Engine::SvgfDenoiserInputs MakeSvgfDenoiserInputs() const;
+    Engine::SvgfDenoiserSettings MakeSvgfDenoiserSettings() const;
+    void RestoreDescriptorHeapAfterSvgf();
     void ExecutePathTracingPass(const RenderPass& pass);
     static bool IsPtNrdOnlyGuide(std::string_view name);
     static bool IsPtGuide(std::string_view name);

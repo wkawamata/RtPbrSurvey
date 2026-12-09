@@ -28,7 +28,6 @@ constexpr UINT kParticleSrvSlot = 0;
 constexpr UINT kSpriteSrvSlot = 1;
 constexpr UINT kParticleUavSlot = 2;
 constexpr UINT kArgsUavSlot = 3;
-constexpr UINT kConstantsBufferSize = 256;
 } // namespace
 
 void ParticleRenderPass::Create(
@@ -40,12 +39,11 @@ void ParticleRenderPass::Create(
     CreateRootSignature(device);
     CreatePipelineStates(device, vs, ps);
     CreateDescriptorHeap(device);
-    CreateConstantsBuffer(device);
 
     D3D12_INDIRECT_ARGUMENT_DESC argumentDesc = {};
     argumentDesc.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW;
     D3D12_COMMAND_SIGNATURE_DESC signatureDesc = {};
-    signatureDesc.ByteStride = sizeof(D3D12_DRAW_INSTANCED_ARGUMENTS);
+    signatureDesc.ByteStride = sizeof(D3D12_DRAW_ARGUMENTS);
     signatureDesc.NumArgumentDescs = 1;
     signatureDesc.pArgumentDescs = &argumentDesc;
     ThrowIfFailed(device->CreateCommandSignature(
@@ -58,7 +56,7 @@ void ParticleRenderPass::CreateRootSignature(ID3D12Device* device)
     srvRange.Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 0);
 
     CD3DX12_ROOT_PARAMETER1 rootParameters[2] = {};
-    rootParameters[0].InitAsConstantBufferView(0);
+    rootParameters[0].InitAsConstants(sizeof(ParticleConstants) / sizeof(UINT), 0);
     rootParameters[1].InitAsDescriptorTable(1, &srvRange);
 
     CD3DX12_STATIC_SAMPLER_DESC sampler = {};
@@ -129,10 +127,6 @@ void ParticleRenderPass::CreateDescriptorHeap(ID3D12Device* device)
     ThrowIfFailed(device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&m_descriptorHeap)));
 }
 
-void ParticleRenderPass::CreateConstantsBuffer(ID3D12Device* device)
-{
-    MyDx12Util::CreateUploadBuffer(device, kConstantsBufferSize, m_constantsBuffer);
-}
 
 void ParticleRenderPass::CreateBuffers(ID3D12Device* device, UINT capacity)
 {
@@ -155,7 +149,7 @@ void ParticleRenderPass::CreateBuffers(ID3D12Device* device, UINT capacity)
     m_particleBufferState = D3D12_RESOURCE_STATE_COMMON;
 
     const auto argsDesc = CD3DX12_RESOURCE_DESC::Buffer(
-        sizeof(D3D12_DRAW_INSTANCED_ARGUMENTS), D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        sizeof(D3D12_DRAW_ARGUMENTS), D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     ThrowIfFailed(device->CreateCommittedResource(&heapProperties,
                                                   D3D12_HEAP_FLAG_NONE,
                                                   &argsDesc,
@@ -221,7 +215,7 @@ void ParticleRenderPass::CreateDescriptors(ID3D12Device* device)
     argsUavDesc.Format = DXGI_FORMAT_R32_TYPELESS;
     argsUavDesc.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
     argsUavDesc.Buffer.FirstElement = 0;
-    argsUavDesc.Buffer.NumElements = sizeof(D3D12_DRAW_INSTANCED_ARGUMENTS) / sizeof(UINT);
+    argsUavDesc.Buffer.NumElements = sizeof(D3D12_DRAW_ARGUMENTS) / sizeof(UINT);
     argsUavDesc.Buffer.StructureByteStride = 0;
     argsUavDesc.Buffer.CounterOffsetInBytes = 0;
     argsUavDesc.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
@@ -274,8 +268,8 @@ void ParticleRenderPass::UploadParticles(
     // Publish the draw arguments: one quad (4 vertices) per particle.
     {
         ComPtr<ID3D12Resource> staging;
-        MyDx12Util::CreateUploadBuffer(m_device, sizeof(D3D12_DRAW_INSTANCED_ARGUMENTS), staging);
-        const D3D12_DRAW_INSTANCED_ARGUMENTS arguments = {4, count, 0, 0};
+        MyDx12Util::CreateUploadBuffer(m_device, sizeof(D3D12_DRAW_ARGUMENTS), staging);
+        const D3D12_DRAW_ARGUMENTS arguments = {4, count, 0, 0};
         void* mapped = nullptr;
         const CD3DX12_RANGE noRead(0, 0);
         ThrowIfFailed(staging->Map(0, &noRead, &mapped));
@@ -289,29 +283,13 @@ void ParticleRenderPass::UploadParticles(
             commandList->ResourceBarrier(1, &barrier);
         }
         commandList->CopyBufferRegion(
-            m_argsBuffer.Get(), 0, staging.Get(), 0, sizeof(D3D12_DRAW_INSTANCED_ARGUMENTS));
+            m_argsBuffer.Get(), 0, staging.Get(), 0, sizeof(D3D12_DRAW_ARGUMENTS));
         const auto barrier = CD3DX12_RESOURCE_BARRIER::Transition(
             m_argsBuffer.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
         commandList->ResourceBarrier(1, &barrier);
         m_argsBufferState = D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
         m_stagingBuffers.push_back(std::move(staging));
     }
-}
-
-void ParticleRenderPass::UpdateConstants(const ParticleDrawDesc& desc)
-{
-    ParticleConstants constants = {};
-    constants.viewProjection = desc.viewProjection;
-    constants.cameraRight = desc.cameraRight;
-    constants.cameraUp = desc.cameraUp;
-    constants.cameraPosition = desc.cameraPosition;
-    constants.useTexture = desc.useTexture ? 1 : 0;
-
-    void* mapped = nullptr;
-    const CD3DX12_RANGE noRead(0, 0);
-    ThrowIfFailed(m_constantsBuffer->Map(0, &noRead, &mapped));
-    std::memcpy(mapped, &constants, sizeof(constants));
-    m_constantsBuffer->Unmap(0, nullptr);
 }
 
 void ParticleRenderPass::RecordDraw(
@@ -335,7 +313,13 @@ void ParticleRenderPass::RecordDraw(
     commandList->SetGraphicsRootSignature(m_rootSignature.Get());
     ID3D12DescriptorHeap* heaps[] = {m_descriptorHeap.Get()};
     commandList->SetDescriptorHeaps(_countof(heaps), heaps);
-    commandList->SetGraphicsRootConstantBufferView(0, m_constantsBuffer->GetGPUVirtualAddress());
+    ParticleConstants constants = {};
+    constants.viewProjection = desc.viewProjection;
+    constants.cameraRight = desc.cameraRight;
+    constants.cameraUp = desc.cameraUp;
+    constants.cameraPosition = desc.cameraPosition;
+    constants.useTexture = desc.useTexture ? 1 : 0;
+    commandList->SetGraphicsRoot32BitConstants(0, sizeof(ParticleConstants) / sizeof(UINT), &constants, 0);
     commandList->SetGraphicsRootDescriptorTable(1, m_descriptorHeap->GetGPUDescriptorHandleForHeapStart());
     commandList->SetPipelineState(desc.blendMode == RtPbrSurvey::ParticleBlendMode::Additive ?
                                       m_additivePipelineState.Get() :

@@ -1489,6 +1489,11 @@ void RtPbrSurveyApp::OnIdle()
             {
                 request.debugResourceName = m_commandLineOptions.debugPreviewResourceName;
             }
+            else if (request.path.extension() == L".exr")
+            {
+                request.outputFormat = RtPbrSurvey::ScreenshotOutputFormat::Exr;
+                request.source = RtPbrSurvey::ScreenshotCaptureSource::PreToneMapSceneColor;
+            }
             m_sceneRenderer.RequestScreenshot(std::move(request));
             m_automationScreenshotRequested = true;
         }
@@ -3318,6 +3323,7 @@ void RtPbrSurveyApp::LoadFileSceneCpuData(const std::filesystem::path& path)
     }
 
     m_fileScene = std::move(scene);
+    m_particleSettingsGeneration = 0;
     m_loadedScene = m_fileScene.get();
     m_loadedSceneIndex = -1;
     m_sceneResourcesLoaded = false;
@@ -3752,6 +3758,7 @@ bool RtPbrSurveyApp::RebuildSceneEditorPreview(std::string* error, bool preserve
     }
     m_sceneRenderer.ReloadSceneResources(candidate->GetScene());
     m_sceneEditorPreviewScene = std::move(candidate);
+    m_particleSettingsGeneration = 0;
     m_loadedScene = m_sceneEditorPreviewScene.get();
     m_loadedSceneIndex = -1;
     m_sceneResourcesLoaded = true;
@@ -4487,9 +4494,10 @@ void RtPbrSurveyApp::ApplyPathTracingCommandLineOptions()
     if (!m_commandLineOptions.pathTracingReconstruction.empty())
     {
         const auto& name = m_commandLineOptions.pathTracingReconstruction;
-        settings.reconstructionBackend = name == "nrd"  ? Engine::PathTracingReconstructionBackend::Nrd
-                                         : name == "rr" ? Engine::PathTracingReconstructionBackend::Rr
-                                                        : Engine::PathTracingReconstructionBackend::Native;
+        settings.reconstructionBackend = name == "nrd"    ? Engine::PathTracingReconstructionBackend::Nrd
+                                         : name == "rr"   ? Engine::PathTracingReconstructionBackend::Rr
+                                         : name == "svgf" ? Engine::PathTracingReconstructionBackend::Svgf
+                                                          : Engine::PathTracingReconstructionBackend::Native;
         settings.nrdPreview = name == "nrd";
         if (name == "rr" && (strcmp(LoadedScene().Name(), "Bistro") == 0 || strcmp(LoadedScene().Name(), "Bistro Night") == 0))
         {
@@ -4586,11 +4594,12 @@ void RtPbrSurveyApp::UpdateUiFrame()
                                         m_debugTextureInspectors.Inspectors().end(),
                                         [](const auto& inspector) { return inspector.open; });
     if (m_sceneRenderer.IsDebugTexturePreviewEnabled() && !hasOpenInspector && !hasThumbnail &&
-        m_commandLineOptions.enableDebugTexturePreview)
+        m_commandLineOptions.enableDebugTexturePreview && !m_startupDebugTexturePreviewOpened)
     {
         m_debugTextureInspectors.OpenPreview("LightPass.RenderTarget",
                                              "LightPass",
                                              RtPbrSurvey::DebugTextureSemantic::Color);
+        m_startupDebugTexturePreviewOpened = true;
         hasOpenInspector = true;
     }
 

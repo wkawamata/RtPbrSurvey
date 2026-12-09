@@ -16,6 +16,16 @@ json Float4ToJson(const std::array<float, 4>& value)
     return json{value[0], value[1], value[2], value[3]};
 }
 
+std::array<float, 3> Float3FromJson(const json& value, const std::array<float, 3>& defaults)
+{
+    if (!value.is_array() || value.size() != 3)
+    {
+        return defaults;
+    }
+
+    return {value[0].get<float>(), value[1].get<float>(), value[2].get<float>()};
+}
+
 std::array<float, 4> Float4FromJson(const json& value, const std::array<float, 4>& defaults)
 {
     if (!value.is_array() || value.size() != 4)
@@ -48,6 +58,21 @@ nlohmann::json SceneRendererSettingsToJson(const SceneRendererSettings& settings
     lighting["specularIblEnabled"] = settings.lighting.specularIblEnabled;
     lighting["emissiveEnabled"] = settings.lighting.emissiveEnabled;
     lighting["emissiveMultiplier"] = settings.lighting.emissiveMultiplier;
+    json emissiveOverrides = json::array();
+    for (const auto& emissiveOverride : settings.lighting.emissiveOverrides)
+    {
+        json entry;
+        entry["material"] = emissiveOverride.materialName;
+        entry["emissiveFactor"] = {emissiveOverride.emissiveFactor[0], emissiveOverride.emissiveFactor[1],
+            emissiveOverride.emissiveFactor[2]};
+        entry["emissiveScale"] = emissiveOverride.emissiveScale;
+        if (!emissiveOverride.emissiveTextureFromMaterial.empty())
+        {
+            entry["emissiveTextureFrom"] = emissiveOverride.emissiveTextureFromMaterial;
+        }
+        emissiveOverrides.push_back(std::move(entry));
+    }
+    lighting["emissiveOverrides"] = std::move(emissiveOverrides);
     lighting["iblDebugMip"] = settings.lighting.iblDebugMip;
     lighting["iblDebugExposure"] = settings.lighting.iblDebugExposure;
 
@@ -110,6 +135,9 @@ nlohmann::json SceneRendererSettingsToJson(const SceneRendererSettings& settings
         pathTracing["reconstructionBackend"] =
             Engine::PathTracingReconstructionBackendName(settings.pathTracing.reconstructionBackend);
     pathTracing["reconstructionDiagnostics"] = settings.pathTracing.reconstructionDiagnostics;
+    pathTracing["svgfHistoryCap"] = settings.pathTracing.svgfHistoryCap;
+    pathTracing["svgfIterations"] = settings.pathTracing.svgfIterations;
+    pathTracing["svgfSigmaLuminance"] = settings.pathTracing.svgfSigmaLuminance;
     pathTracing["rrQualityMode"] = static_cast<int>(settings.pathTracing.rrQualityMode);
     pathTracing["rrContinuous"] = settings.pathTracing.rrContinuous;
     pathTracing["rrThinExperiment"] = settings.pathTracing.rrThinExperiment;
@@ -260,6 +288,33 @@ bool SceneRendererSettingsFromJson(const nlohmann::json& value,
                 lighting.value("specularIblEnabled", parsed.lighting.specularIblEnabled);
             parsed.lighting.emissiveEnabled = lighting.value("emissiveEnabled", parsed.lighting.emissiveEnabled);
             parsed.lighting.emissiveMultiplier = lighting.value("emissiveMultiplier", parsed.lighting.emissiveMultiplier);
+            if (lighting.contains("emissiveOverrides"))
+            {
+                const json& emissiveOverrides = lighting.at("emissiveOverrides");
+                if (!emissiveOverrides.is_array())
+                {
+                    throw std::runtime_error("lighting.emissiveOverrides must be an array.");
+                }
+                parsed.lighting.emissiveOverrides.clear();
+                for (const json& entry : emissiveOverrides)
+                {
+                    if (!entry.is_object() || !entry.contains("material"))
+                    {
+                        throw std::runtime_error("lighting.emissiveOverrides entries require a material name.");
+                    }
+                    RtPbrSurveyEngine::LightingParams::EmissiveOverride emissiveOverride;
+                    emissiveOverride.materialName = entry.at("material").get<std::string>();
+                    const std::array<float, 3> emissiveFactor =
+                        Float3FromJson(entry.value("emissiveFactor", json()), {1.0f, 1.0f, 1.0f});
+                    emissiveOverride.emissiveFactor[0] = emissiveFactor[0];
+                    emissiveOverride.emissiveFactor[1] = emissiveFactor[1];
+                    emissiveOverride.emissiveFactor[2] = emissiveFactor[2];
+                    emissiveOverride.emissiveScale = entry.value("emissiveScale", 1.0f);
+                    emissiveOverride.emissiveTextureFromMaterial =
+                        entry.value("emissiveTextureFrom", std::string{});
+                    parsed.lighting.emissiveOverrides.push_back(std::move(emissiveOverride));
+                }
+            }
             parsed.lighting.iblDebugMip = lighting.value("iblDebugMip", parsed.lighting.iblDebugMip);
             parsed.lighting.iblDebugExposure = lighting.value("iblDebugExposure", parsed.lighting.iblDebugExposure);
         }
@@ -381,6 +436,12 @@ bool SceneRendererSettingsFromJson(const nlohmann::json& value,
             parsed.pathTracing.nrdPreview = pathTracing.value("nrdPreview", parsed.pathTracing.nrdPreview);
             parsed.pathTracing.reconstructionDiagnostics =
                 pathTracing.value("reconstructionDiagnostics", parsed.pathTracing.reconstructionDiagnostics);
+            parsed.pathTracing.svgfHistoryCap =
+                (std::clamp)(pathTracing.value("svgfHistoryCap", parsed.pathTracing.svgfHistoryCap), 1u, 256u);
+            parsed.pathTracing.svgfIterations =
+                (std::clamp)(pathTracing.value("svgfIterations", parsed.pathTracing.svgfIterations), 1u, 5u);
+            parsed.pathTracing.svgfSigmaLuminance =
+                (std::clamp)(pathTracing.value("svgfSigmaLuminance", parsed.pathTracing.svgfSigmaLuminance), 0.1f, 64.0f);
             using Quality = Engine::TemporalUpscalerQualityMode;
             const Quality rrQuality = EnumValue(pathTracing, "rrQualityMode", parsed.pathTracing.rrQualityMode);
             parsed.pathTracing.rrQualityMode =
@@ -404,6 +465,8 @@ bool SceneRendererSettingsFromJson(const nlohmann::json& value,
                     parsed.pathTracing.reconstructionBackend = Backend::Nrd;
                 else if (name == "rr")
                     parsed.pathTracing.reconstructionBackend = Backend::Rr;
+                else if (name == "svgf")
+                    parsed.pathTracing.reconstructionBackend = Backend::Svgf;
                 else
                 {
                     if (error)

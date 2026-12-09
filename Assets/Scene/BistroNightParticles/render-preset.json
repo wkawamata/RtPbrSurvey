@@ -32,7 +32,7 @@
   "russianRouletteEnabled": false,
   "samplesPerFrame": 1
  },
- "renderViewMode": 2,
+ "renderViewMode": 0,
  "renderingPath": 1,
  "schemaVersion": 4,
  "temporalUpscaler": {

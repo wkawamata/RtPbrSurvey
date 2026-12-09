@@ -272,6 +272,7 @@ private:
     ComPtr<ID3D12DescriptorHeap> m_imguiHeap;
     Engine::ImGuiSystem m_imguiSystem;
     RtPbrSurvey::DebugTextureInspectorManager m_debugTextureInspectors;
+    bool m_startupDebugTexturePreviewOpened = false;
     RtPbrSurvey::DebugTextureThumbnailScheduler m_debugTextureThumbnailScheduler;
     std::array<uint64_t, RtPbrSurveyEngine::kMaxDebugTextureOutputCount> m_debugTexturePreviewIds = {};
     uint64_t m_debugTextureThumbnailFrameIndex = 0;
