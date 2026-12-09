@@ -57,7 +57,7 @@ incomplete.
 - **glTF Viewer**: DamagedHelmet, Avocado, BoomBox, Lantern, Sponza, Bistro (FlightHelmet, Suzanne, BoxTextured, CesiumMan are stubs pending asset availability)
 - **glTF Grid Benchmark**: Supported models (DamagedHelmet, Avocado, BoomBox, Lantern, Sponza, Bistro) rendered in instanced grids (up to 1000 instances)
 - **Demo Scenes**: Metallic Roughness Sphere, Shadow Test Ground Cubes, Animated Shadow Grid, Contact Shadow Test, Occluder Wall Test, Cornell Box + Mirror Ball
-- **Path Tracing Validation**: 39 saved scenes under `Assets/Scene/PathTracingValidation/` covering thin/volume transmission, alpha MASK, and material energy validation for the native path tracer
+- **Path Tracing Validation**: 41 saved scenes under `Assets/Scene/PathTracingValidation/` covering thin/volume transmission, alpha MASK, and material energy validation for the native path tracer
 
 Select Bistro from the scene menu or launch with `-AutoSelectGltfAsset Bistro`. Run `git lfs pull --include="Assets/Models/Bistro/glTF/**"` before building to retrieve the bundled geometry and textures. See the [Bistro setup and attribution](Assets/Models/Bistro/README.md) and [license notice](Assets/Models/Bistro/LICENSE.txt).
 
