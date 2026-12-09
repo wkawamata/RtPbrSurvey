@@ -17,6 +17,7 @@ checks and limitations. Geometry and render presets use relative paths.
 11-deep-emissive-rr: enclosed room, eight-segment BSDF/NEE/MIS and RR ON/OFF checks.
 12-combined-lighting: warm emission, cool point light and constant environment; RGB additivity.
 40-svgf-stable-radiance: built-in SVGF denoiser smoke fixture mirroring 13-nrd-stable-radiance.
+41-nrd-alpha-mask: transmission-free Alpha MASK fixture for NRD RELAX static/motion validation.
 
 Earlier permanent fixtures remain under Assets/Scenes/PathTracingValidation so
 existing runners and reports retain valid references. They have not been deleted
