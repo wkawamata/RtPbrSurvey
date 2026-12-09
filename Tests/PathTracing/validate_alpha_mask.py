@@ -13,7 +13,7 @@ from transmission_texture_fixture import BACKGROUND, ROOT, write_json
 from validate_inputs import read_buffer
 from validate_part1 import sha
 
-FALLBACK = "Native fallback: alpha MASK is not qualified for NRD"
+FALLBACK = "Native fallback: thin transmission is not supported by NRD"
 
 
 def assess_primary(image, config):
@@ -66,7 +66,7 @@ def main():
                ("back-one-sided", dict(backface=True)), ("back-double-sided", dict(backface=True, double_sided=True)),
                ("thin", dict(thin=True)), ("transmission-layer", dict(layer="transmission")),
                ("reflection-layer", dict(layer="reflection")), ("constant-equality", dict(texture=False, factor=.5)),
-               ("nrd-fallback", {})]
+               ("nrd-transmission-fallback", dict(thin=True))]
     cases = [(name, "primary", config) for name, config in primary]
     for kind in ("point", "emitter"):
         cases += [(kind + "-" + variant, kind, dict(variant=variant)) for variant in ("clear", "hole", "solid")]
@@ -89,7 +89,7 @@ def main():
                 preset_path = folder / "preset.json"
             preset = json.loads(preset_path.read_text(encoding="utf-8"))
             frames = 64 if kind == "emitter" or config.get("layer") == "reflection" else 8
-            nrd = name == "nrd-fallback"
+            nrd = name == "nrd-transmission-fallback"
             buffer, log = folder / "SceneColor.ptbuf", folder / "debug.log"
             command = [str(exe), "-SceneFile", str(folder / "scene.json"), "-EnablePathTracing",
                        "-DebugPreviewResource", "PathTracing.SceneColor", "-CapturePath", str(buffer),
@@ -122,7 +122,7 @@ def main():
                 raise ValueError("Required alpha MASK capture state mismatch: " + name)
             if nrd and (meta.get("nrdPresentation") != FALLBACK or state.get("nrdPlannedDispatches") != 0
                         or state.get("nrdPreparedDispatches") != 0 or meta.get("nrdLastEvaluation", {}).get("recorded") is not False):
-                raise ValueError("Alpha MASK NRD fallback did not bypass evaluation")
+                raise ValueError("Thin-transmission NRD fallback did not bypass evaluation")
             if kind == "primary":
                 if meta.get("alphaMaskActive") is not (config.get("mode", "MASK") == "MASK"):
                     raise ValueError("Alpha MASK material flag did not reach the renderer")
