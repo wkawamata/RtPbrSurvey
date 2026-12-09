@@ -232,6 +232,45 @@ RtPbrSurveyEngine::PathTracingDiagnostics BuildPathTracingDiagnostics(
     return diagnostics;
 }
 
+struct PackedPathTracingVertex
+{
+    DirectX::XMFLOAT3 position;
+    DirectX::XMFLOAT2 uv;
+    uint32_t normal;
+    uint32_t tangent;
+    uint32_t materialId;
+};
+
+static_assert(sizeof(PackedPathTracingVertex) == 32);
+static_assert(offsetof(PackedPathTracingVertex, uv) == 12);
+static_assert(offsetof(PackedPathTracingVertex, normal) == 20);
+static_assert(offsetof(PackedPathTracingVertex, tangent) == 24);
+static_assert(offsetof(PackedPathTracingVertex, materialId) == 28);
+
+static uint32_t PackPathTracingSnorm(float value)
+{
+    const float finite = std::isfinite(value) ? value : 0.0f;
+    return static_cast<uint32_t>(std::lround(std::clamp(finite, -1.0f, 1.0f) * 127.0f)) & 0xffu;
+}
+
+static std::vector<PackedPathTracingVertex> PackPathTracingVertices(const std::vector<Engine::SceneVertex>& vertices)
+{
+    std::vector<PackedPathTracingVertex> packed;
+    packed.reserve(vertices.size());
+    for (const Engine::SceneVertex& vertex : vertices)
+    {
+        const uint32_t normal = PackPathTracingSnorm(vertex.normal.x)
+            | (PackPathTracingSnorm(vertex.normal.y) << 8)
+            | (PackPathTracingSnorm(vertex.normal.z) << 16);
+        const uint32_t tangent = PackPathTracingSnorm(vertex.tangent.x)
+            | (PackPathTracingSnorm(vertex.tangent.y) << 8)
+            | (PackPathTracingSnorm(vertex.tangent.z) << 16)
+            | (PackPathTracingSnorm(vertex.tangent.w) << 24);
+        packed.push_back({vertex.position, vertex.uv, normal, tangent, vertex.materialId});
+    }
+    return packed;
+}
+
 static_assert(sizeof(Engine::SceneVertex) == 52,
               "shaders_HybridReflection.hlsl reads SceneVertex normals through a byte-address buffer.");
 static_assert(offsetof(Engine::SceneVertex, tangent) == 32,
@@ -4292,7 +4331,15 @@ void RtPbrSurveyEngine::CreateSceneGeometryBuffers(std::vector<ComPtr<ID3D12Reso
     m_pathTracingIndexBuffer.Reset();
     m_pathTracingVertexCount = 0;
     const auto ptGeometry = Engine::BuildPathTracingTangentGeometry(*m_scene.mesh);
-    if (ptGeometry.generatedCornerCount > 0)
+    const bool useCornerTangents = ptGeometry.generatedCornerCount > 0;
+    const auto packedVertices = PackPathTracingVertices(useCornerTangents ? ptGeometry.vertices : mesh.vertices);
+    const size_t packedVertexBytes = packedVertices.size() * sizeof(PackedPathTracingVertex);
+    if (packedVertexBytes > (std::numeric_limits<UINT>::max)())
+    {
+        throw std::overflow_error("Packed PT vertices exceed buffer capacity.");
+    }
+    m_pathTracingVertexCount = static_cast<UINT>(packedVertices.size());
+    if (useCornerTangents)
     {
         const auto upload = [this](const void* data, size_t bytes, ComPtr<ID3D12Resource>& resource)
         {
@@ -4307,10 +4354,12 @@ void RtPbrSurveyEngine::CreateSceneGeometryBuffers(std::vector<ComPtr<ID3D12Reso
             memcpy(mapped, data, bytes);
             resource->Unmap(0, nullptr);
         };
-        upload(ptGeometry.vertices.data(), ptGeometry.vertices.size() * sizeof(Engine::SceneVertex),
-               m_pathTracingVertexBuffer);
+        upload(packedVertices.data(), packedVertexBytes, m_pathTracingVertexBuffer);
         upload(ptGeometry.indices.data(), ptGeometry.indices.size() * sizeof(uint32_t), m_pathTracingIndexBuffer);
-        m_pathTracingVertexCount = static_cast<UINT>(ptGeometry.vertices.size());
+    }
+    else
+    {
+        createStaticBuffer(packedVertices.data(), static_cast<UINT>(packedVertexBytes), m_pathTracingVertexBuffer);
     }
 }
 
@@ -8232,8 +8281,11 @@ void RtPbrSurveyEngine::ExecutePathTracingPass(const RenderPass& pass)
     if (m_pathTracingVertexBuffer)
     {
         passDesc.scene.vertexBufferSrv = m_pathTracingVertexBuffer->GetGPUVirtualAddress();
-        passDesc.scene.indexBufferSrv = m_pathTracingIndexBuffer->GetGPUVirtualAddress();
         passDesc.scene.vertexCount = m_pathTracingVertexCount;
+    }
+    if (m_pathTracingIndexBuffer)
+    {
+        passDesc.scene.indexBufferSrv = m_pathTracingIndexBuffer->GetGPUVirtualAddress();
     }
     passDesc.rayTMin = m_shadowSettings.rayTMin;
     passDesc.rayTMax = m_shadowSettings.rayTMax;
