@@ -72,6 +72,7 @@ SceneMesh ConvertToSceneMesh(const GltfMeshData& mesh)
     sceneMesh.materialIndex = mesh.materialIndex;
 
     sceneMesh.materials.reserve(mesh.materials.size());
+    sceneMesh.materialNames.reserve(mesh.materials.size());
     for (const GltfMaterial& material : mesh.materials)
     {
         SceneMaterial sceneMaterial = {};
@@ -103,6 +104,7 @@ SceneMesh ConvertToSceneMesh(const GltfMeshData& mesh)
         sceneMaterial.glossinessFactor = material.glossinessFactor;
         sceneMaterial.specularGlossinessTexIndex = material.specularGlossinessTexIndex;
         sceneMesh.materials.push_back(std::move(sceneMaterial));
+        sceneMesh.materialNames.push_back(material.name);
     }
 
     sceneMesh.textures.reserve(mesh.textures.size());
