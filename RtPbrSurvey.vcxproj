@@ -82,6 +82,16 @@
     <IntDir>obj\$(Platform)\ReleasePix\</IntDir>
     <RtPbrSurveyPixDefinitions>USE_PIX;</RtPbrSurveyPixDefinitions>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(PtVertexExperiment)' != ''">
+    <OutDir>$(ProjectDir)build\pt-packing-comparison\variants\$(PtVertexExperiment)\</OutDir>
+    <IntDir>$(ProjectDir)build\pt-packing-comparison\obj\$(PtVertexExperiment)\</IntDir>
+    <PtVertexExperimentDxc>-D RTPBRSURVEY_PT_VERTEX_FORMAT=$(PtVertexExperiment)</PtVertexExperimentDxc>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(PtVertexExperiment)' != ''">
+    <ClCompile>
+      <PreprocessorDefinitions>RTPBRSURVEY_PT_VERTEX_FORMAT=$(PtVertexExperiment);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <ClCompile>
       <PrecompiledHeader>Use</PrecompiledHeader>
@@ -793,17 +803,17 @@ dxc.exe -nologo -Tps_6_0 -EPSMain -Fo"$(OutDir)%(Filename)_PSMain.cso" "%(FullPa
       <FileType>Document</FileType>
       <Message Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">%(Identity)</Message>
       <Message Condition="'$(Configuration)|$(Platform)'=='Release|x64'">%(Identity)</Message>
-      <Command Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">dxc.exe -nologo -Tcs_6_5 -E"CSMain" -Zi -Qembed_debug -Fo"$(OutDir)%(Filename)_CSMain.cso" "%(FullPath)"
-dxc.exe -nologo -Tcs_6_5 -E"CSMain" -Zi -Qembed_debug -D RTPBRSURVEY_CLASSIFIED_PATH_RAYS=1 -Fo"$(OutDir)%(Filename)Classified_CSMain.cso" "%(FullPath)"
-dxc.exe -nologo -Tcs_6_5 -E"CSMain" -Zi -Qembed_debug -D RTPBRSURVEY_PT_NATIVE_RADIANCE_ONLY=1 -Fo"$(OutDir)%(Filename)Native_CSMain.cso" "%(FullPath)"
-dxc.exe -nologo -Tcs_6_5 -E"CSMain" -Zi -Qembed_debug -D RTPBRSURVEY_PT_NATIVE_RADIANCE_ONLY=1 -D RTPBRSURVEY_CLASSIFIED_PATH_RAYS=1 -Fo"$(OutDir)%(Filename)NativeClassified_CSMain.cso" "%(FullPath)"</Command>
-      <Command Condition="'$(Configuration)|$(Platform)'=='Release|x64'">dxc.exe -nologo -Tcs_6_5 -E"CSMain" -Zi -Qembed_debug -Fo"$(OutDir)%(Filename)_CSMain.cso" "%(FullPath)"
-dxc.exe -nologo -Tcs_6_5 -E"CSMain" -Zi -Qembed_debug -D RTPBRSURVEY_CLASSIFIED_PATH_RAYS=1 -Fo"$(OutDir)%(Filename)Classified_CSMain.cso" "%(FullPath)"
-dxc.exe -nologo -Tcs_6_5 -E"CSMain" -Zi -Qembed_debug -D RTPBRSURVEY_PT_NATIVE_RADIANCE_ONLY=1 -Fo"$(OutDir)%(Filename)Native_CSMain.cso" "%(FullPath)"
-dxc.exe -nologo -Tcs_6_5 -E"CSMain" -Zi -Qembed_debug -D RTPBRSURVEY_PT_NATIVE_RADIANCE_ONLY=1 -D RTPBRSURVEY_CLASSIFIED_PATH_RAYS=1 -Fo"$(OutDir)%(Filename)NativeClassified_CSMain.cso" "%(FullPath)"</Command>
+      <Command Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">dxc.exe $(PtVertexExperimentDxc) -nologo -Tcs_6_5 -E"CSMain" -Zi -Qembed_debug -Fo"$(OutDir)%(Filename)_CSMain.cso" "%(FullPath)"
+dxc.exe $(PtVertexExperimentDxc) -nologo -Tcs_6_5 -E"CSMain" -Zi -Qembed_debug -D RTPBRSURVEY_CLASSIFIED_PATH_RAYS=1 -Fo"$(OutDir)%(Filename)Classified_CSMain.cso" "%(FullPath)"
+dxc.exe $(PtVertexExperimentDxc) -nologo -Tcs_6_5 -E"CSMain" -Zi -Qembed_debug -D RTPBRSURVEY_PT_NATIVE_RADIANCE_ONLY=1 -Fo"$(OutDir)%(Filename)Native_CSMain.cso" "%(FullPath)"
+dxc.exe $(PtVertexExperimentDxc) -nologo -Tcs_6_5 -E"CSMain" -Zi -Qembed_debug -D RTPBRSURVEY_PT_NATIVE_RADIANCE_ONLY=1 -D RTPBRSURVEY_CLASSIFIED_PATH_RAYS=1 -Fo"$(OutDir)%(Filename)NativeClassified_CSMain.cso" "%(FullPath)"</Command>
+      <Command Condition="'$(Configuration)|$(Platform)'=='Release|x64'">dxc.exe $(PtVertexExperimentDxc) -nologo -Tcs_6_5 -E"CSMain" -Zi -Qembed_debug -Fo"$(OutDir)%(Filename)_CSMain.cso" "%(FullPath)"
+dxc.exe $(PtVertexExperimentDxc) -nologo -Tcs_6_5 -E"CSMain" -Zi -Qembed_debug -D RTPBRSURVEY_CLASSIFIED_PATH_RAYS=1 -Fo"$(OutDir)%(Filename)Classified_CSMain.cso" "%(FullPath)"
+dxc.exe $(PtVertexExperimentDxc) -nologo -Tcs_6_5 -E"CSMain" -Zi -Qembed_debug -D RTPBRSURVEY_PT_NATIVE_RADIANCE_ONLY=1 -Fo"$(OutDir)%(Filename)Native_CSMain.cso" "%(FullPath)"
+dxc.exe $(PtVertexExperimentDxc) -nologo -Tcs_6_5 -E"CSMain" -Zi -Qembed_debug -D RTPBRSURVEY_PT_NATIVE_RADIANCE_ONLY=1 -D RTPBRSURVEY_CLASSIFIED_PATH_RAYS=1 -Fo"$(OutDir)%(Filename)NativeClassified_CSMain.cso" "%(FullPath)"</Command>
       <Outputs Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">$(OutDir)%(Filename)_CSMain.cso;$(OutDir)%(Filename)Classified_CSMain.cso;$(OutDir)%(Filename)Native_CSMain.cso;$(OutDir)%(Filename)NativeClassified_CSMain.cso</Outputs>
       <Outputs Condition="'$(Configuration)|$(Platform)'=='Release|x64'">$(OutDir)%(Filename)_CSMain.cso;$(OutDir)%(Filename)Classified_CSMain.cso;$(OutDir)%(Filename)Native_CSMain.cso;$(OutDir)%(Filename)NativeClassified_CSMain.cso</Outputs>
-      <AdditionalInputs>$(ProjectDir)Shaders\Material.hlsli;$(ProjectDir)Shaders\PathTracingSampling.hlsli;$(ProjectDir)Shaders\ThinTransmission.hlsli;$(ProjectDir)Shaders\VolumeTransmission.hlsli;$(ProjectDir)Shaders\RoughVolumeTransmission.hlsli;$(ProjectDir)Shaders\AlphaMaskCoverage.hlsli;$(ProjectDir)Shaders\PathTracingDenoiserSampling.hlsli;$(ProjectDir)Shaders\EmissiveTriangleSampling.hlsli;$(ProjectDir)Shaders\PathTracingDirectLightAdapter.hlsli;$(ProjectDir)Shaders\DirectLightEvaluation.hlsli;$(ProjectDir)Shaders\SceneRayQuery.hlsli;$(ProjectDir)Shaders\SurfaceTransform.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>$(ProjectDir)Shared\PathTracingVertexExperiment.h;$(ProjectDir)Shaders\Material.hlsli;$(ProjectDir)Shaders\PathTracingSampling.hlsli;$(ProjectDir)Shaders\ThinTransmission.hlsli;$(ProjectDir)Shaders\VolumeTransmission.hlsli;$(ProjectDir)Shaders\RoughVolumeTransmission.hlsli;$(ProjectDir)Shaders\AlphaMaskCoverage.hlsli;$(ProjectDir)Shaders\PathTracingDenoiserSampling.hlsli;$(ProjectDir)Shaders\EmissiveTriangleSampling.hlsli;$(ProjectDir)Shaders\PathTracingDirectLightAdapter.hlsli;$(ProjectDir)Shaders\DirectLightEvaluation.hlsli;$(ProjectDir)Shaders\SceneRayQuery.hlsli;$(ProjectDir)Shaders\SurfaceTransform.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </CustomBuild>
     <CustomBuild Include="Shaders\shaders_PathTracingThinShadows.hlsl">
       <DeploymentContent Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">true</DeploymentContent>
@@ -811,17 +821,17 @@ dxc.exe -nologo -Tcs_6_5 -E"CSMain" -Zi -Qembed_debug -D RTPBRSURVEY_PT_NATIVE_R
       <FileType>Document</FileType>
       <Message Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">%(Identity)</Message>
       <Message Condition="'$(Configuration)|$(Platform)'=='Release|x64'">%(Identity)</Message>
-      <Command Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">dxc.exe -nologo -Tcs_6_5 -E"CSMain" -Zi -Qembed_debug -Fo"$(OutDir)%(Filename)_CSMain.cso" "%(FullPath)"
-dxc.exe -nologo -Tcs_6_5 -E"CSMain" -Zi -Qembed_debug -D RTPBRSURVEY_CLASSIFIED_PATH_RAYS=1 -Fo"$(OutDir)%(Filename)Classified_CSMain.cso" "%(FullPath)"
-dxc.exe -nologo -Tcs_6_5 -E"CSMain" -Zi -Qembed_debug -D RTPBRSURVEY_PT_NATIVE_RADIANCE_ONLY=1 -Fo"$(OutDir)%(Filename)Native_CSMain.cso" "%(FullPath)"
-dxc.exe -nologo -Tcs_6_5 -E"CSMain" -Zi -Qembed_debug -D RTPBRSURVEY_PT_NATIVE_RADIANCE_ONLY=1 -D RTPBRSURVEY_CLASSIFIED_PATH_RAYS=1 -Fo"$(OutDir)%(Filename)NativeClassified_CSMain.cso" "%(FullPath)"</Command>
-      <Command Condition="'$(Configuration)|$(Platform)'=='Release|x64'">dxc.exe -nologo -Tcs_6_5 -E"CSMain" -Zi -Qembed_debug -Fo"$(OutDir)%(Filename)_CSMain.cso" "%(FullPath)"
-dxc.exe -nologo -Tcs_6_5 -E"CSMain" -Zi -Qembed_debug -D RTPBRSURVEY_CLASSIFIED_PATH_RAYS=1 -Fo"$(OutDir)%(Filename)Classified_CSMain.cso" "%(FullPath)"
-dxc.exe -nologo -Tcs_6_5 -E"CSMain" -Zi -Qembed_debug -D RTPBRSURVEY_PT_NATIVE_RADIANCE_ONLY=1 -Fo"$(OutDir)%(Filename)Native_CSMain.cso" "%(FullPath)"
-dxc.exe -nologo -Tcs_6_5 -E"CSMain" -Zi -Qembed_debug -D RTPBRSURVEY_PT_NATIVE_RADIANCE_ONLY=1 -D RTPBRSURVEY_CLASSIFIED_PATH_RAYS=1 -Fo"$(OutDir)%(Filename)NativeClassified_CSMain.cso" "%(FullPath)"</Command>
+      <Command Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">dxc.exe $(PtVertexExperimentDxc) -nologo -Tcs_6_5 -E"CSMain" -Zi -Qembed_debug -Fo"$(OutDir)%(Filename)_CSMain.cso" "%(FullPath)"
+dxc.exe $(PtVertexExperimentDxc) -nologo -Tcs_6_5 -E"CSMain" -Zi -Qembed_debug -D RTPBRSURVEY_CLASSIFIED_PATH_RAYS=1 -Fo"$(OutDir)%(Filename)Classified_CSMain.cso" "%(FullPath)"
+dxc.exe $(PtVertexExperimentDxc) -nologo -Tcs_6_5 -E"CSMain" -Zi -Qembed_debug -D RTPBRSURVEY_PT_NATIVE_RADIANCE_ONLY=1 -Fo"$(OutDir)%(Filename)Native_CSMain.cso" "%(FullPath)"
+dxc.exe $(PtVertexExperimentDxc) -nologo -Tcs_6_5 -E"CSMain" -Zi -Qembed_debug -D RTPBRSURVEY_PT_NATIVE_RADIANCE_ONLY=1 -D RTPBRSURVEY_CLASSIFIED_PATH_RAYS=1 -Fo"$(OutDir)%(Filename)NativeClassified_CSMain.cso" "%(FullPath)"</Command>
+      <Command Condition="'$(Configuration)|$(Platform)'=='Release|x64'">dxc.exe $(PtVertexExperimentDxc) -nologo -Tcs_6_5 -E"CSMain" -Zi -Qembed_debug -Fo"$(OutDir)%(Filename)_CSMain.cso" "%(FullPath)"
+dxc.exe $(PtVertexExperimentDxc) -nologo -Tcs_6_5 -E"CSMain" -Zi -Qembed_debug -D RTPBRSURVEY_CLASSIFIED_PATH_RAYS=1 -Fo"$(OutDir)%(Filename)Classified_CSMain.cso" "%(FullPath)"
+dxc.exe $(PtVertexExperimentDxc) -nologo -Tcs_6_5 -E"CSMain" -Zi -Qembed_debug -D RTPBRSURVEY_PT_NATIVE_RADIANCE_ONLY=1 -Fo"$(OutDir)%(Filename)Native_CSMain.cso" "%(FullPath)"
+dxc.exe $(PtVertexExperimentDxc) -nologo -Tcs_6_5 -E"CSMain" -Zi -Qembed_debug -D RTPBRSURVEY_PT_NATIVE_RADIANCE_ONLY=1 -D RTPBRSURVEY_CLASSIFIED_PATH_RAYS=1 -Fo"$(OutDir)%(Filename)NativeClassified_CSMain.cso" "%(FullPath)"</Command>
       <Outputs Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">$(OutDir)%(Filename)_CSMain.cso;$(OutDir)%(Filename)Classified_CSMain.cso;$(OutDir)%(Filename)Native_CSMain.cso;$(OutDir)%(Filename)NativeClassified_CSMain.cso</Outputs>
       <Outputs Condition="'$(Configuration)|$(Platform)'=='Release|x64'">$(OutDir)%(Filename)_CSMain.cso;$(OutDir)%(Filename)Classified_CSMain.cso;$(OutDir)%(Filename)Native_CSMain.cso;$(OutDir)%(Filename)NativeClassified_CSMain.cso</Outputs>
-      <AdditionalInputs>$(ProjectDir)Shaders\shaders_PathTracing.hlsl;$(ProjectDir)Shaders\Material.hlsli;$(ProjectDir)Shaders\PathTracingSampling.hlsli;$(ProjectDir)Shaders\ThinTransmission.hlsli;$(ProjectDir)Shaders\VolumeTransmission.hlsli;$(ProjectDir)Shaders\RoughVolumeTransmission.hlsli;$(ProjectDir)Shaders\AlphaMaskCoverage.hlsli;$(ProjectDir)Shaders\PathTracingDenoiserSampling.hlsli;$(ProjectDir)Shaders\EmissiveTriangleSampling.hlsli;$(ProjectDir)Shaders\PathTracingDirectLightAdapter.hlsli;$(ProjectDir)Shaders\DirectLightEvaluation.hlsli;$(ProjectDir)Shaders\SceneRayQuery.hlsli;$(ProjectDir)Shaders\SurfaceTransform.hlsli;%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>$(ProjectDir)Shared\PathTracingVertexExperiment.h;$(ProjectDir)Shaders\shaders_PathTracing.hlsl;$(ProjectDir)Shaders\Material.hlsli;$(ProjectDir)Shaders\PathTracingSampling.hlsli;$(ProjectDir)Shaders\ThinTransmission.hlsli;$(ProjectDir)Shaders\VolumeTransmission.hlsli;$(ProjectDir)Shaders\RoughVolumeTransmission.hlsli;$(ProjectDir)Shaders\AlphaMaskCoverage.hlsli;$(ProjectDir)Shaders\PathTracingDenoiserSampling.hlsli;$(ProjectDir)Shaders\EmissiveTriangleSampling.hlsli;$(ProjectDir)Shaders\PathTracingDirectLightAdapter.hlsli;$(ProjectDir)Shaders\DirectLightEvaluation.hlsli;$(ProjectDir)Shaders\SceneRayQuery.hlsli;$(ProjectDir)Shaders\SurfaceTransform.hlsli;%(AdditionalInputs)</AdditionalInputs>
     </CustomBuild>
     <CustomBuild Include="Shaders\shaders_RayQueryTlasDebug.hlsl">
       <DeploymentContent Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">true</DeploymentContent>

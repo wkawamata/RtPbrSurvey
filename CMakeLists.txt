@@ -365,6 +365,7 @@ if(RTPBRSURVEY_BUILD_SHADERS)
         "${RTPBRSURVEY_ROOT}/Shaders/SceneRayQuery.hlsli"
         "${RTPBRSURVEY_ROOT}/Shaders/SurfaceTransform.hlsli")
     set(path_tracing_shader_inputs
+        "${RTPBRSURVEY_ROOT}/Shared/PathTracingVertexExperiment.h"
         "${RTPBRSURVEY_ROOT}/Shaders/AlphaMaskCoverage.hlsli"
         "${RTPBRSURVEY_ROOT}/Shaders/Material.hlsli"
         "${RTPBRSURVEY_ROOT}/Shaders/PathTracingSampling.hlsli"
