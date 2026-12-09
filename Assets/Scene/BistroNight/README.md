@@ -103,11 +103,10 @@ projected region, inset two pixels from the edge. The 370 lm target
 still needs flux validation. See the [lighting calibration report](../../../doc/bistro-night-lighting-calibration.md).
 
 Daytime Bistro and every other scene declare no overrides and are
-unchanged; the shared glTF asset is not modified. Note that the PT
-reference renders under `Tests/PathTracing/References/BistroNight/`
-(and the `scene_config.json` snapshot beside them) predate this
-change - they were rendered with bulb-only emission - and must be
-re-rendered before DeltaE/SSIM numbers are compared again.
+unchanged; the shared glTF asset is not modified. The
+[4096 and 8192 spp PT references](../../../Tests/PathTracing/References/BistroNight/README.md)
+were regenerated with calibrated globe emission and the Bistro Night
+viewer startup camera.
 
 ## Windows viewer smoke test
 
