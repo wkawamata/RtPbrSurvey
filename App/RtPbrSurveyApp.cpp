@@ -436,6 +436,10 @@ void RtPbrSurveyApp::OnInit()
         m_commandLineOptions.pathTracingClassifiedShadows);
     m_sceneRenderer.EngineForDebugTools().SetPathTracingClassifiedPathRays(
         m_commandLineOptions.pathTracingClassifiedPathRays);
+#ifdef RTPBRSURVEY_PT_VERTEX_BENCHMARK
+    m_sceneRenderer.EngineForDebugTools().ConfigurePtVertexBenchmark(
+        m_logFile != nullptr && m_commandLineOptions.logFpsInterval == 1);
+#endif
     m_sceneRenderer.EngineForDebugTools().SetRrSafeInputs(m_commandLineOptions.pathTracingRrSafeSerial);
     if (m_commandLineOptions.pathTracingRrChained &&
         (m_commandLineOptions.pathTracingRrStrictSchedule ||
@@ -1148,6 +1152,13 @@ void RtPbrSurveyApp::OnWindowSizeChanged(UINT width, UINT height)
 
 void RtPbrSurveyApp::OnIdle()
 {
+#ifdef RTPBRSURVEY_PT_VERTEX_BENCHMARK
+    if (m_sceneRenderer.EngineForDebugTools().FinishPtVertexBenchmarkBlock())
+    {
+        RequestCloseApplication();
+        return;
+    }
+#endif
     if (RtPbrSurvey::g_rrFenceTrace.Running())
     {
         auto& trace = RtPbrSurvey::g_rrFenceTrace;

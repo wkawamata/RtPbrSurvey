@@ -3824,6 +3824,57 @@ auto RtPbrSurveyEngine::LoadPipelineShaderBytecode() -> PipelineShaderBytecode
     return shaders;
 }
 
+#ifdef RTPBRSURVEY_PT_VERTEX_BENCHMARK
+void RtPbrSurveyEngine::ConfigurePtVertexBenchmark(bool logEveryFrame)
+{
+    char order[81] = {};
+    const DWORD length = GetEnvironmentVariableA("RTPBRSURVEY_PT_VERTEX_BENCHMARK_ORDER", order, sizeof(order));
+    if (length == 0)
+    {
+        return;
+    }
+    if (length >= sizeof(order) || !logEveryFrame || !m_pathTracingClassifiedPathRays ||
+        !m_pathTracingClassifiedShadows || m_vSyncEnabled)
+    {
+        throw std::invalid_argument("PT vertex comparison requires a valid order, classified rays and shadows, VSync off, and -LogFPS 1.");
+    }
+
+    for (size_t i = 0; i < length; ++i)
+    {
+        if (order[i] < 'A' || order[i] > 'D')
+        {
+            throw std::invalid_argument("PT vertex comparison order accepts only A, B, C, and D.");
+        }
+    }
+    m_ptVertexBenchmarkOrder.assign(order, length);
+}
+
+bool RtPbrSurveyEngine::FinishPtVertexBenchmarkBlock()
+{
+    if (m_ptVertexBenchmarkOrder.empty() || m_ptVertexBenchmarkFrame < kPtVertexBlockFrames)
+    {
+        return false;
+    }
+
+    if (m_ptVertexBenchmarkFrame == kPtVertexBlockFrames)
+    {
+        FlushGpu();
+        const auto time = std::chrono::system_clock::now().time_since_epoch();
+        std::fprintf(stderr, "[PT Vertex Bench End] block=%zu epochMs=%lld\n",
+                     m_ptVertexBenchmarkBlock,
+                     static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(time).count()));
+        if (m_ptVertexBenchmarkBlock + 1 < m_ptVertexBenchmarkOrder.size())
+        {
+            ++m_ptVertexBenchmarkBlock;
+            m_ptVertexBenchmarkFrame = 0;
+        }
+    }
+
+    // Ordinary frames retire all outstanding GPU timestamp queries before the app exits.
+    return m_ptVertexBenchmarkFrame >= kPtVertexBlockFrames + kFrameCount;
+}
+#endif
+
 void RtPbrSurveyEngine::CreatePipelineStates()
 {
     const PipelineShaderBytecode shaders = LoadPipelineShaderBytecode();
@@ -4090,6 +4141,27 @@ void RtPbrSurveyEngine::CreatePipelineStates()
             shaders.pathTracingNativeThinShadows.data, shaders.pathTracingNativeThinShadows.size);
         ThrowIfFailed(m_graphicsDevice.Device()->CreateComputePipelineState(
             &pathTracingDesc, IID_PPV_ARGS(&m_pathTracingNativeThinShadowPipeline)));
+#ifdef RTPBRSURVEY_PT_VERTEX_BENCHMARK
+        if (!m_ptVertexBenchmarkOrder.empty())
+        {
+            m_ptVertexBenchmarkVariants[0].native = m_pathTracingNativePipeline;
+            m_ptVertexBenchmarkVariants[0].thinShadows = m_pathTracingNativeThinShadowPipeline;
+            const auto createVariant = [&](LPCWSTR name, ComPtr<ID3D12PipelineState>& pipeline)
+            {
+                const ShaderBytecode shader = LoadShaderBytecode(name);
+                pathTracingDesc.CS = CD3DX12_SHADER_BYTECODE(shader.data, shader.size);
+                const HRESULT result = m_graphicsDevice.Device()->CreateComputePipelineState(
+                    &pathTracingDesc, IID_PPV_ARGS(&pipeline));
+                std::free(const_cast<uint8_t*>(shader.data));
+                ThrowIfFailed(result);
+            };
+            createVariant(L"PtPackSnorm16NativeClassified.cso", m_ptVertexBenchmarkVariants[1].native);
+            createVariant(L"PtPackSnorm16ThinNativeClassified.cso", m_ptVertexBenchmarkVariants[1].thinShadows);
+            createVariant(L"PtPackSnorm8NativeClassified.cso", m_ptVertexBenchmarkVariants[2].native);
+            createVariant(L"PtPackSnorm8ThinNativeClassified.cso", m_ptVertexBenchmarkVariants[2].thinShadows);
+            std::fprintf(stderr, "[PT Vertex Bench PSO] shaders=6 psos=6 classified=1\n");
+        }
+#endif
     }
 
     D3D12_COMPUTE_PIPELINE_STATE_DESC rayQueryShadowDesc = {};
@@ -4328,6 +4400,12 @@ void RtPbrSurveyEngine::CreateSceneGeometryBuffers(std::vector<ComPtr<ID3D12Reso
     m_pathTracingVertexBuffer.Reset();
     m_pathTracingIndexBuffer.Reset();
     m_pathTracingVertexCount = 0;
+#ifdef RTPBRSURVEY_PT_VERTEX_BENCHMARK
+    for (auto& variant : m_ptVertexBenchmarkVariants)
+    {
+        variant.vertices.Reset();
+    }
+#endif
     const auto ptGeometry = Engine::BuildPathTracingTangentGeometry(*m_scene.mesh);
     const bool useCornerTangents = ptGeometry.generatedCornerCount > 0;
     if constexpr (RTPBRSURVEY_PT_VERTEX_FORMAT == RTPBRSURVEY_PT_VERTEX_SHIPPING)
@@ -4367,7 +4445,7 @@ void RtPbrSurveyEngine::CreateSceneGeometryBuffers(std::vector<ComPtr<ID3D12Reso
         createStaticBuffer(data.data(), static_cast<UINT>(bytes), resource);
     };
 
-    if constexpr (RTPBRSURVEY_PT_VERTEX_FORMAT == RTPBRSURVEY_PT_VERTEX_SNORM8)
+    const auto uploadSnorm8 = [&](ComPtr<ID3D12Resource>& buffer)
     {
         std::vector<Snorm8PathTracingVertex> packed;
         packed.reserve(ptVertices.size());
@@ -4382,9 +4460,9 @@ void RtPbrSurveyEngine::CreateSceneGeometryBuffers(std::vector<ComPtr<ID3D12Reso
                 | (PackPathTracingSnorm(vertex.tangent.w, 8) << 24);
             packed.push_back({vertex.position, vertex.uv, normal, tangent, vertex.materialId});
         }
-        uploadDefault(packed, m_pathTracingVertexBuffer);
-    }
-    else if constexpr (RTPBRSURVEY_PT_VERTEX_FORMAT == RTPBRSURVEY_PT_VERTEX_SNORM16)
+        uploadDefault(packed, buffer);
+    };
+    const auto uploadSnorm16 = [&](ComPtr<ID3D12Resource>& buffer)
     {
         std::vector<Snorm16PathTracingVertex> packed;
         packed.reserve(ptVertices.size());
@@ -4419,7 +4497,16 @@ void RtPbrSurveyEngine::CreateSceneGeometryBuffers(std::vector<ComPtr<ID3D12Reso
             std::fprintf(stderr, "[PT Vertex Angle] handednessMismatch=%zu\n", handednessMismatch);
         }
 #endif
-        uploadDefault(packed, m_pathTracingVertexBuffer);
+        uploadDefault(packed, buffer);
+    };
+
+    if constexpr (RTPBRSURVEY_PT_VERTEX_FORMAT == RTPBRSURVEY_PT_VERTEX_SNORM8)
+    {
+        uploadSnorm8(m_pathTracingVertexBuffer);
+    }
+    else if constexpr (RTPBRSURVEY_PT_VERTEX_FORMAT == RTPBRSURVEY_PT_VERTEX_SNORM16)
+    {
+        uploadSnorm16(m_pathTracingVertexBuffer);
     }
     else if (useCornerTangents || RTPBRSURVEY_PT_VERTEX_FORMAT == RTPBRSURVEY_PT_VERTEX_FP32)
     {
@@ -4441,6 +4528,30 @@ void RtPbrSurveyEngine::CreateSceneGeometryBuffers(std::vector<ComPtr<ID3D12Reso
         const auto desc = resource->GetDesc();
         return m_graphicsDevice.Device()->GetResourceAllocationInfo(0, 1, &desc);
     };
+#ifdef RTPBRSURVEY_PT_VERTEX_BENCHMARK
+    if (!m_ptVertexBenchmarkOrder.empty())
+    {
+        uploadDefault(ptVertices, m_ptVertexBenchmarkVariants[0].vertices);
+        uploadSnorm16(m_ptVertexBenchmarkVariants[1].vertices);
+        uploadSnorm8(m_ptVertexBenchmarkVariants[2].vertices);
+        const auto logBuffer = [&](char mode, ID3D12Resource* resource, UINT stride)
+        {
+            D3D12_HEAP_PROPERTIES heap = {};
+            ThrowIfFailed(resource->GetHeapProperties(&heap, nullptr));
+            if (heap.Type != D3D12_HEAP_TYPE_DEFAULT)
+            {
+                throw std::logic_error("PT vertex benchmark requires DEFAULT heap geometry.");
+            }
+            std::fprintf(stderr, "[PT Vertex Bench Buffer] mode=%c heap=DEFAULT stride=%u bytes=%llu allocation=%llu\n",
+                         mode, stride, resource->GetDesc().Width, describe(resource).SizeInBytes);
+        };
+        logBuffer('A', m_pathTracingVertexBuffer ? m_pathTracingVertexBuffer.Get() : m_vertexBuffer.Get(),
+                  static_cast<UINT>(sizeof(Engine::SceneVertex)));
+        logBuffer('B', m_ptVertexBenchmarkVariants[0].vertices.Get(), static_cast<UINT>(sizeof(Engine::SceneVertex)));
+        logBuffer('C', m_ptVertexBenchmarkVariants[1].vertices.Get(), RTPBRSURVEY_PT_SNORM16_STRIDE);
+        logBuffer('D', m_ptVertexBenchmarkVariants[2].vertices.Get(), RTPBRSURVEY_PT_SNORM8_STRIDE);
+    }
+#endif
     constexpr uint32_t stride = RTPBRSURVEY_PT_VERTEX_FORMAT == RTPBRSURVEY_PT_VERTEX_SNORM8
         ? RTPBRSURVEY_PT_SNORM8_STRIDE
         : RTPBRSURVEY_PT_VERTEX_FORMAT == RTPBRSURVEY_PT_VERTEX_SNORM16
@@ -5014,6 +5125,12 @@ void RtPbrSurveyEngine::ReleaseSceneResources()
     m_pathTracingVertexBuffer.Reset();
     m_pathTracingIndexBuffer.Reset();
     m_pathTracingVertexCount = 0;
+#ifdef RTPBRSURVEY_PT_VERTEX_BENCHMARK
+    for (auto& variant : m_ptVertexBenchmarkVariants)
+    {
+        variant.vertices.Reset();
+    }
+#endif
     m_vertexBufferView = {};
     m_indexBufferView = {};
     m_sceneMeshRanges.clear();
@@ -8394,6 +8511,37 @@ void RtPbrSurveyEngine::ExecutePathTracingPass(const RenderPass& pass)
     passDesc.accumulate = m_pathTracingSettings.accumulate;
     passDesc.width = m_renderWidth;
     passDesc.height = m_renderHeight;
+#ifdef RTPBRSURVEY_PT_VERTEX_BENCHMARK
+    if (!m_ptVertexBenchmarkOrder.empty())
+    {
+        const char mode = m_ptVertexBenchmarkOrder[m_ptVertexBenchmarkBlock];
+        if (passDesc.accumulate || writeGuides ||
+            passDesc.debugOutput != static_cast<UINT>(PathTracingDebugOutput::Radiance) ||
+            passDesc.samplesPerFrame != 1 || passDesc.maxBounces != 8 || passDesc.randomSeed != 1 ||
+            passDesc.width != 1920 || passDesc.height != 1080 || m_vSyncEnabled)
+        {
+            throw std::logic_error("Unexpected render settings in the PT vertex comparison.");
+        }
+        if (mode != 'A')
+        {
+            const auto& variant = m_ptVertexBenchmarkVariants[static_cast<size_t>(mode - 'B')];
+            passDesc.pipelineState = thinShadows ? variant.thinShadows.Get() : variant.native.Get();
+            passDesc.scene.vertexBufferSrv = variant.vertices->GetGPUVirtualAddress();
+        }
+        passDesc.sampleStartIndex = m_ptVertexBenchmarkFrame++;
+        if (passDesc.sampleStartIndex == kPtVertexWarmupFrames ||
+            passDesc.sampleStartIndex + 1 == kPtVertexBlockFrames)
+        {
+            const auto packet = m_frameResources[m_currentFrameIndex].gpuWorkMeterCheckPoints.front().frameId;
+            const auto time = std::chrono::system_clock::now().time_since_epoch();
+            std::fprintf(stderr,
+                "[PT Vertex Bench] block=%zu mode=%c sample=%u packet=%llu epochMs=%lld thin=%u volume=%u\n",
+                m_ptVertexBenchmarkBlock, mode, passDesc.sampleStartIndex, static_cast<unsigned long long>(packet),
+                static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(time).count()),
+                thinShadows ? 1u : 0u, passDesc.volumeTransmissionActive ? 1u : 0u);
+        }
+    }
+#endif
     Engine::RecordPathTracingPass(m_commandList.Get(), passDesc);
     m_ptGuidesCurrent = writeGuides;
     m_ptNrdOnlyGuidesCurrent = passDesc.writeNrdOnlyGuides;

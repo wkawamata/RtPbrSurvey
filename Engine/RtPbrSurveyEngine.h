@@ -554,6 +554,10 @@ public:
     void SetRrSeparateCompletionFence(bool enabled) { m_rrSeparateCompletionFence = enabled; }
     void SetPathTracingClassifiedShadows(bool enabled) { m_pathTracingClassifiedShadows = enabled; }
     void SetPathTracingClassifiedPathRays(bool enabled) { m_pathTracingClassifiedPathRays = enabled; }
+#ifdef RTPBRSURVEY_PT_VERTEX_BENCHMARK
+    void ConfigurePtVertexBenchmark(bool logEveryFrame);
+    bool FinishPtVertexBenchmarkBlock();
+#endif
     void SetRrVerifiedPresent(bool enabled) { m_rrVerifiedPresent = enabled; }
     bool HasPendingVerifiedRrFrame() const;
     bool WaitForVerifiedRrProduction();
@@ -1572,6 +1576,20 @@ private:
     ComPtr<ID3D12Resource> m_pathTracingVertexBuffer;
     ComPtr<ID3D12Resource> m_pathTracingIndexBuffer;
     UINT m_pathTracingVertexCount = 0;
+#ifdef RTPBRSURVEY_PT_VERTEX_BENCHMARK
+    static constexpr UINT kPtVertexWarmupFrames = 120;
+    static constexpr UINT kPtVertexBlockFrames = 240;
+    struct PtVertexBenchmarkVariant
+    {
+        ComPtr<ID3D12Resource> vertices;
+        ComPtr<ID3D12PipelineState> native;
+        ComPtr<ID3D12PipelineState> thinShadows;
+    };
+    std::array<PtVertexBenchmarkVariant, 3> m_ptVertexBenchmarkVariants;
+    std::string m_ptVertexBenchmarkOrder;
+    size_t m_ptVertexBenchmarkBlock = 0;
+    UINT m_ptVertexBenchmarkFrame = 0;
+#endif
     std::vector<Engine::EmissiveTriangleGpu> m_emissiveTriangles;
     std::vector<InstanceData> m_emissiveSourceInstances;
     std::vector<Engine::SceneMaterial> m_emissiveSourceMaterials;

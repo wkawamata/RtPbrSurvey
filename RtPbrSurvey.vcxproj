@@ -87,6 +87,11 @@
     <IntDir>$(ProjectDir)build\pt-packing-comparison\obj\$(PtVertexExperiment)\</IntDir>
     <PtVertexExperimentDxc>-D RTPBRSURVEY_PT_VERTEX_FORMAT=$(PtVertexExperiment)</PtVertexExperimentDxc>
   </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(PtVertexExperiment)' == '0'">
+    <ClCompile>
+      <PreprocessorDefinitions>RTPBRSURVEY_PT_VERTEX_BENCHMARK;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(PtVertexExperiment)' != ''">
     <ClCompile>
       <PreprocessorDefinitions>RTPBRSURVEY_PT_VERTEX_FORMAT=$(PtVertexExperiment);%(PreprocessorDefinitions)</PreprocessorDefinitions>

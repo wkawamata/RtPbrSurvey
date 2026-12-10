@@ -74,4 +74,62 @@ BistroのPT頂点は4,073,339個。対象ビューのジオメトリではcorner
 
 4096 sppでも全画面RMSEは両シードで1.0%を超えた。上位10画素を除いた値は誤差の集中を調べるために使い、合否は全画面RMSEで判定する。同じ4096 sppのFP32同士を異なるシードで比べると13.68%で、こちらも上位10画素に95.3%の二乗誤差が集中した。SNORM16とFP32の同一シード比較では、4096 sppの全画面平均輝度差はシード1が +0.00024%、シード7が +0.00056%だった。数画素の高輝度差がRMSEを大きく動かしている。高輝度の光路に系統差があるかはこの検証では確定できない。
 
-pt-pack-02では、追加4シーンの比較領域は3%の目安を満たし、Bistroの全画面は1.0%の暫定基準に未達。SNORM16の採用は保留し、結果を実験PRに残す。比較は独立プロセスの静止画キャプチャで、一部を他の描画アプリの稼働中に実行した。pt-pack-03の同一プロセス切替・性能計測と、pt-pack-04の回帰確認は未実施。
+pt-pack-02では、追加4シーンの比較領域は3%の目安を満たし、Bistroの全画面は1.0%の暫定基準に未達。SNORM16の採用は保留し、結果を実験PRに残す。比較は独立プロセスの静止画キャプチャで、一部を他の描画アプリの稼働中に実行した。この画質検証と独立にpt-pack-03の性能比較を行った。
+
+## pt-pack-03 同一プロセスでの性能比較
+
+Bistro開始位置、RTX 3090、Release、1920×1080、Native PT、1 spp、最大8バウンス、透過ON、VSync OFF、シード1、Throughput Threshold 0.01。薄い透過影用の分類済みシェーダーを全区間で使用した。4構成の頂点バッファをDEFAULTヒープへ一度アップロードし、AとBはFP32のPSOを共有した。通常の影と薄い透過影のそれぞれにFP32、SNORM16、SNORM8のPSOを事前に作成するため、比較対象のシェーダーとPSOは各6個。各240フレーム区間の先頭120を除き、後半120のGPUタイムスタンプを使用する。各形式に同じサンプル番号を割り当て、区間を切り替えるときだけGPUを待機する。
+
+計測順は ABDC、BCAD、CDBA、DACB、DCAB。各区間でクロック、温度、電力、GPUとメモリの稼働率を250 ms間隔で記録した。組内のグラフィックスクロック中央値の幅が5%を超えた組は無効とする。p95は120フレームの最近順位法。各比較の差は同じ組のPT専用FP32（B）を引いた値で、負なら短縮。
+
+<details>
+<summary>実行方法</summary>
+
+前節の方法で値0、2、3のReleaseビルドを作る。値0は実験順を環境変数で受け取り、未設定時は従来のFP32対照として起動する。値3と値2の出力から以下のCSOを値0の出力フォルダーへコピーする。
+
+| ソースの値 | ソースのCSO | 値0でのファイル名 |
+| --- | --- | --- |
+| 3 | shaders_PathTracingNativeClassified_CSMain.cso | PtPackSnorm16NativeClassified.cso |
+| 3 | shaders_PathTracingThinShadowsNativeClassified_CSMain.cso | PtPackSnorm16ThinNativeClassified.cso |
+| 2 | shaders_PathTracingNativeClassified_CSMain.cso | PtPackSnorm8NativeClassified.cso |
+| 2 | shaders_PathTracingThinShadowsNativeClassified_CSMain.cso | PtPackSnorm8ThinNativeClassified.cso |
+
+Bistroの試験用プロファイルを隔離したAPPDATAへ置き、Accumulation OFF、放射輝度出力、1 spp、最大8バウンスにする。`RTPBRSURVEY_PT_VERTEX_BENCHMARK_ORDER=ABDCBCADCDBADACBDCAB` を実行環境に設定する。値0の実行ファイルを次の引数で起動し、終了までの標準エラーとフレームログを保存する。
+
+```text
+-AutoSelectGltfAsset Bistro -WindowSize 1920 1080 -EnablePathTracing
+-PathTracingReconstruction native -PathTracingClassifiedPathRays -PathTracingClassifiedShadows
+-DisableVSync -DisableD3D12DebugLayer -PathTracingSeed 1 -PathTracingThroughputThreshold 0.01
+-LogToFile <絶対パス> -LogFPS 1
+```
+
+標準エラーの `[PT Vertex Bench]` は計測開始・終了パケットを示す。各範囲の `[RenderGraphFrame]` の `gpuPacket` と `[GPU Pass] PathTracingPass` を対応づける。
+
+</details>
+
+### 結果
+
+5組すべてが有効。グラフィックスクロックの組内の幅は2.04〜4.13%、各区間の温度中央値は60.5〜65.9 °C、電力中央値は244.6〜245.1 W。ディスプレイとローカルセッションを固定し、同一プロセスで連続した20区間の120フレーム分を取得した。
+
+| 構成 | PT中央値の組間中央値 | Bに対する中央値の差 | Bに対するp95差の中央値 | 短縮した組 | 専用頂点の追加確保 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| A 共有FP32 | 10.830 ms | +0.009 ms | +0.035 ms | 1/5 | 0 MiB |
+| B PT専用FP32 | 10.821 ms | 基準 | 基準 | 基準 | 202.1 MiB |
+| C PT専用SNORM16 | 10.847 ms | +0.026 ms | +0.469 ms | 0/5 | 155.4 MiB |
+| D PT専用SNORM8 | 10.473 ms | −0.348 ms | −0.233 ms | 5/5 | 124.3 MiB |
+
+差の列は組内差を先に計算し、その5組の中央値を示す。実験プロセスでは4構成を切り替えるため専用頂点3本を同時に確保した。表の追加確保は各形式を単独採用する場合の値。全形式で元の頂点とインデックスを保持している。
+
+| 組 | 順序 | Cの中央値差 | Cのp95差 | Dの中央値差 | Dのp95差 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 | ABDC | +0.060 ms | −0.288 ms | −0.325 ms | −0.233 ms |
+| 2 | BCAD | +0.026 ms | +0.487 ms | −0.325 ms | −0.332 ms |
+| 3 | CDBA | +0.017 ms | +0.469 ms | −0.348 ms | +0.143 ms |
+| 4 | DACB | +0.019 ms | +0.095 ms | −0.356 ms | −0.326 ms |
+| 5 | DCAB | +0.030 ms | +0.560 ms | −0.348 ms | +0.041 ms |
+
+`nvidia-smi` の `utilization.memory` の区間中央値を形式ごとにまとめると、Bは55%、Cは54%、Dは53%だった。同じ集計のグラフィックスクロックはBが1440 MHz、Cが1470 MHz、Dが1485 MHz。読み取り帯域や待ちの内訳は未計測で、SNORM8の短縮のうち、パック化とクロック差がそれぞれ寄与した量は特定していない。
+
+SNORM16は中央値・p95の性能条件を満たさなかった。SNORM8は中央値が5組すべてで短縮したものの、p95が1組で0.10 msを超えて増加し、画質差も大きかった。PT専用FP32も、Bistroではストリーム複製の費用に見合う短縮を確認できなかった。この試作では採用候補を選ばず、pt-pack-04の回帰確認は保留とする。
+
+本計測のEXE SHA-256は `94a293c519a7f164b1defda8a1ffe0b3483df49e6eb5daa5787c2487c479ed77`。実行引数、シェーダーのハッシュ、GPUテレメトリ、2400フレーム分の計測結果をWork4の `build/pt-packing-comparison/runtime-five-groups` に保存した。
