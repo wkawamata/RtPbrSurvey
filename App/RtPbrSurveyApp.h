@@ -147,6 +147,8 @@ private:
     bool DrawParticleTestUi();
     void UpdateParticleTestLines();
     void ClearParticleTestLines();
+    void UpdateParticleTestBillboards();
+    void ClearParticleTestBillboards();
     void UpdateCaptureRequestGate();
     // Returns true when the application is closing and the frame loop must stop.
     bool ResolvePendingHostAction();
@@ -207,6 +209,7 @@ private:
     int m_gltfSceneCount = 0;
     Engine::SampleScene* m_loadedScene = nullptr;
     int m_loadedSceneIndex = -1;
+    uint64_t m_particleSettingsGeneration = 0;
     int m_selectedSceneIndex = kDefaultSceneIndex;
     AppMode m_appMode = AppMode::TopMenu;
     bool m_sceneResourcesLoaded = false;
@@ -248,6 +251,9 @@ private:
     Engine::SampleScene* m_particleTestScene = nullptr;
     int m_selectedParticleTestMarker = 0;
     bool m_particleTestDepth = true;
+    bool m_useParticleTestBillboards = false;
+    bool m_particleTestBillboardsActive = false;
+    bool m_particleTestAdditive = false;
 
     std::vector<RtPbrSurvey::DebugLineHandle> m_sceneEditorSelectionLineHandles;
 

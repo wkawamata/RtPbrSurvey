@@ -962,6 +962,22 @@ void RtPbrSurveyApp::UpdateSceneSimulation(float deltaTime)
     sceneUpdate.meshScale = m_meshScale;
     sceneUpdate.dragRotation = m_dragRotation;
     LoadedScene().Update(deltaTime, sceneUpdate);
+    // Push scene document particle settings to the renderer once per
+    // document load; file scenes without a particles block clear any
+    // previous system, and non-document scenes leave it untouched.
+    if (const auto* documentScene = dynamic_cast<const Engine::SceneDocumentRuntimeScene*>(&LoadedScene()))
+    {
+        if (documentScene->DocumentGeneration() != m_particleSettingsGeneration)
+        {
+            m_particleSettingsGeneration = documentScene->DocumentGeneration();
+            m_sceneRenderer.SetParticleSystem(documentScene->BuildParticleSystemSettings());
+        }
+    }
+    else if (m_particleSettingsGeneration != 0)
+    {
+        m_particleSettingsGeneration = 0;
+        m_sceneRenderer.SetParticleSystem(RtPbrSurvey::ParticleSystemSettings{});
+    }
     if (dynamic_cast<const Engine::GltfGridBenchmarkScene*>(&LoadedScene()) == nullptr)
     {
         m_sceneRenderer.EngineForDebugTools().SetGeometryInstancing(false);
@@ -1520,6 +1536,11 @@ void RtPbrSurveyApp::OnIdle()
             {
                 request.debugResourceName = m_commandLineOptions.debugPreviewResourceName;
             }
+            else if (request.path.extension() == L".exr")
+            {
+                request.outputFormat = RtPbrSurvey::ScreenshotOutputFormat::Exr;
+                request.source = RtPbrSurvey::ScreenshotCaptureSource::PreToneMapSceneColor;
+            }
             m_sceneRenderer.RequestScreenshot(std::move(request));
             m_automationScreenshotRequested = true;
         }
@@ -1872,14 +1893,36 @@ bool RtPbrSurveyApp::DrawParticleTestUi()
     ImGui::SetNextWindowSize(ImVec2(410.0f, 0.0f), ImGuiCond_FirstUseEver);
     if (ImGui::Begin("Particle Test###ParticleTestControls"))
     {
+        const bool pathTracing = m_renderingPath == RtPbrSurveyEngine::RenderingPath::PathTracing;
+        if (!pathTracing)
+        {
+            int display = m_useParticleTestBillboards ? 1 : 0;
+            if (ImGui::Combo("Display", &display, "Cross markers\0Billboards\0"))
+            {
+                m_useParticleTestBillboards = display == 1;
+                changed = true;
+            }
+        }
+        else
+        {
+            ImGui::TextUnformatted("Display: Cross markers (Billboards require raster rendering)");
+        }
         ImGui::SliderInt("Particle", &m_selectedParticleTestMarker, 0, _countof(m_particleTestMarkers) - 1);
         ParticleTestMarker& marker = m_particleTestMarkers[m_selectedParticleTestMarker];
         changed |= ImGui::DragFloat3("Position (XYZ)", &marker.position.x, 0.025f);
         changed |= ImGui::DragFloat("Diameter (world units)", &marker.diameter, 0.01f, 0.01f, 5.0f,
                                     "%.2f", ImGuiSliderFlags_AlwaysClamp);
         changed |= ImGui::ColorEdit4("RGBA", &marker.color.x);
-        changed |= ImGui::Checkbox("Depth test", &m_particleTestDepth);
-        if (m_renderingPath == RtPbrSurveyEngine::RenderingPath::PathTracing)
+        if (m_useParticleTestBillboards && !pathTracing)
+        {
+            changed |= ImGui::Checkbox("Additive blend", &m_particleTestAdditive);
+            ImGui::TextUnformatted("Billboards use scene depth.");
+        }
+        else
+        {
+            changed |= ImGui::Checkbox("Depth test", &m_particleTestDepth);
+        }
+        if (pathTracing)
         {
             ImGui::TextUnformatted("Path tracing markers require full-size rendering and Native reconstruction.");
         }
@@ -1919,6 +1962,35 @@ void RtPbrSurveyApp::ClearParticleTestLines()
                 line = RtPbrSurvey::kInvalidDebugLineHandle;
             }
         }
+    }
+}
+
+void RtPbrSurveyApp::UpdateParticleTestBillboards()
+{
+    RtPbrSurvey::ParticleSystemSettings settings;
+    settings.enabled = true;
+    settings.capacity = _countof(m_particleTestMarkers);
+    settings.blendMode = m_particleTestAdditive ? RtPbrSurvey::ParticleBlendMode::Additive
+                                               : RtPbrSurvey::ParticleBlendMode::Alpha;
+    settings.particles.reserve(settings.capacity);
+    for (const ParticleTestMarker& marker : m_particleTestMarkers)
+    {
+        RtPbrSurvey::ParticleGpuData particle;
+        particle.position = marker.position;
+        particle.size = {marker.diameter, marker.diameter};
+        particle.color = marker.color;
+        settings.particles.push_back(particle);
+    }
+    m_sceneRenderer.SetParticleSystem(settings);
+    m_particleTestBillboardsActive = true;
+}
+
+void RtPbrSurveyApp::ClearParticleTestBillboards()
+{
+    if (m_particleTestBillboardsActive)
+    {
+        m_sceneRenderer.SetParticleSystem({});
+        m_particleTestBillboardsActive = false;
     }
 }
 
@@ -3408,6 +3480,7 @@ void RtPbrSurveyApp::LoadFileSceneCpuData(const std::filesystem::path& path)
     }
 
     m_fileScene = std::move(scene);
+    m_particleSettingsGeneration = 0;
     m_loadedScene = m_fileScene.get();
     m_loadedSceneIndex = -1;
     m_sceneResourcesLoaded = false;
@@ -3842,6 +3915,7 @@ bool RtPbrSurveyApp::RebuildSceneEditorPreview(std::string* error, bool preserve
     }
     m_sceneRenderer.ReloadSceneResources(candidate->GetScene());
     m_sceneEditorPreviewScene = std::move(candidate);
+    m_particleSettingsGeneration = 0;
     m_loadedScene = m_sceneEditorPreviewScene.get();
     m_loadedSceneIndex = -1;
     m_sceneResourcesLoaded = true;
@@ -3954,6 +4028,7 @@ void RtPbrSurveyApp::ApplySceneEditorEnvironmentSettings()
 void RtPbrSurveyApp::ReturnToTopMenu()
 {
     ClearParticleTestLines();
+    ClearParticleTestBillboards();
     ClearSceneEditorSelectionOverlay();
     m_sceneEditorObjectPickPending = false;
     m_appMode = AppMode::TopMenu;
@@ -4578,9 +4653,10 @@ void RtPbrSurveyApp::ApplyPathTracingCommandLineOptions()
     if (!m_commandLineOptions.pathTracingReconstruction.empty())
     {
         const auto& name = m_commandLineOptions.pathTracingReconstruction;
-        settings.reconstructionBackend = name == "nrd"  ? Engine::PathTracingReconstructionBackend::Nrd
-                                         : name == "rr" ? Engine::PathTracingReconstructionBackend::Rr
-                                                        : Engine::PathTracingReconstructionBackend::Native;
+        settings.reconstructionBackend = name == "nrd"    ? Engine::PathTracingReconstructionBackend::Nrd
+                                         : name == "rr"   ? Engine::PathTracingReconstructionBackend::Rr
+                                         : name == "svgf" ? Engine::PathTracingReconstructionBackend::Svgf
+                                                          : Engine::PathTracingReconstructionBackend::Native;
         settings.nrdPreview = name == "nrd";
         if (name == "rr" && (strcmp(LoadedScene().Name(), "Bistro") == 0 || strcmp(LoadedScene().Name(), "Bistro Night") == 0))
         {
@@ -4772,18 +4848,34 @@ void RtPbrSurveyApp::UpdateUiFrame()
     }
     const bool particleTestActive =
         m_appMode == AppMode::Running && m_loadedScene != nullptr && m_loadedScene == m_particleTestScene;
-    m_sceneRenderer.EngineForDebugTools().SetCompositeDebugLinesAfterToneMap(particleTestActive);
-    if (particleTestActive)
+    const bool edited = particleTestActive && m_debugUiVisible && DrawParticleTestUi();
+    const bool useBillboards = particleTestActive && m_useParticleTestBillboards &&
+                              m_renderingPath != RtPbrSurveyEngine::RenderingPath::PathTracing;
+    const bool useCrossMarkers = particleTestActive && !useBillboards;
+    m_sceneRenderer.EngineForDebugTools().SetCompositeDebugLinesAfterToneMap(useCrossMarkers);
+    if (useBillboards)
     {
-        const bool edited = m_debugUiVisible && DrawParticleTestUi();
-        if (edited || m_particleTestMarkers[0].lines[0] == RtPbrSurvey::kInvalidDebugLineHandle)
+        ClearParticleTestLines();
+        if (edited || !m_particleTestBillboardsActive)
         {
-            UpdateParticleTestLines();
+            m_particleSettingsGeneration = 0;
+            UpdateParticleTestBillboards();
         }
     }
     else
     {
-        ClearParticleTestLines();
+        ClearParticleTestBillboards();
+        if (useCrossMarkers)
+        {
+            if (edited || m_particleTestMarkers[0].lines[0] == RtPbrSurvey::kInvalidDebugLineHandle)
+            {
+                UpdateParticleTestLines();
+            }
+        }
+        else
+        {
+            ClearParticleTestLines();
+        }
     }
     DrawMenuSceneLoadDialog();
     m_sceneRenderer.DrawToolUi();

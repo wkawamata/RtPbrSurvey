@@ -15,7 +15,7 @@ int main()
     try
     {
         using Status = Engine::PathTracingReconstructionStatus;
-        for (Backend backend : {Backend::Nrd, Backend::Rr})
+        for (Backend backend : {Backend::Nrd, Backend::Rr, Backend::Svgf})
         {
             for (unsigned int flags = 0; flags < 16; ++flags)
             {
@@ -45,9 +45,12 @@ int main()
               "Unknown backend cannot expose an output");
 
         Engine::PathTracingReconstructionHistoryState history;
-        check(history.ResetRequired(Backend::Nrd) && history.ResetRequired(Backend::Rr), "First history needs reset");
+        check(history.ResetRequired(Backend::Nrd) && history.ResetRequired(Backend::Rr) &&
+                  history.ResetRequired(Backend::Svgf),
+              "First history needs reset");
         history.AcknowledgeReset(Backend::Nrd);
         history.AcknowledgeReset(Backend::Rr);
+        history.AcknowledgeReset(Backend::Svgf);
         const uint64_t nrdEpoch = history.Epoch(Backend::Nrd);
         const uint64_t rrEpoch = history.Epoch(Backend::Rr);
         history.Invalidate(Backend::Nrd);
@@ -63,6 +66,16 @@ int main()
         history.RequestReset(Backend::Nrd);
         check(history.ResetRequired(Backend::Nrd) && history.Epoch(Backend::Rr) == unaffectedRr,
               "SDK-local failure must not reset another SDK history");
+        {
+            history.AcknowledgeReset(Backend::Svgf);
+            const uint64_t svgfEpoch = history.Epoch(Backend::Svgf);
+            const Backend preserved[] = {Backend::Nrd, Backend::Svgf};
+            history.InvalidatePreserving(preserved);
+            check(!history.ResetRequired(Backend::Svgf) && history.Epoch(Backend::Svgf) == svgfEpoch &&
+                      history.ResetRequired(Backend::Rr),
+                  "Camera preservation keeps SVGF history without preserving RR");
+            history.AcknowledgeReset(Backend::Rr);
+        }
         check(!history.ResetRequired(Backend::Native) && history.Epoch(Backend::Native) == 0,
               "Native has no reconstruction SDK history");
         history.AcknowledgeReset(Backend::Rr);
@@ -76,6 +89,9 @@ int main()
         check(!plan.runNrd && !plan.runRrConversion && !plan.diagnosticWork, "Explicit Native overrides legacy NRD");
         plan = Engine::PlanPathTracingReconstruction(Backend::Nrd, false, false, false, false);
         check(plan.runNrd && !plan.runRrConversion && !plan.diagnosticWork, "NRD must not run RR conversion");
+        plan = Engine::PlanPathTracingReconstruction(Backend::Svgf, false, false, false, false);
+        check(plan.runSvgf && !plan.runNrd && !plan.runRrConversion && !plan.diagnosticWork,
+              "SVGF runs only its own passes");
         plan = Engine::PlanPathTracingReconstruction(Backend::Rr, true, false, false, false);
         check(!plan.runNrd && plan.runRrConversion && !plan.diagnosticWork, "RR must not run NRD");
         plan = Engine::PlanPathTracingReconstruction(Backend::Legacy, true, false, false, false);
@@ -91,12 +107,16 @@ int main()
         Engine::AddPathTracingReconstructionTiming(timings, "PT NRD Reconstruction Input Admission", .5f);
         Engine::AddPathTracingReconstructionTiming(timings, "PT NRD RELAX GPU Diagnostics", 2);
         Engine::AddPathTracingReconstructionTiming(timings, "PT RR Input Conversion Diagnostics", .125f);
+        Engine::AddPathTracingReconstructionTiming(timings, "PT SVGF Temporal Accumulation", .5f);
+        Engine::AddPathTracingReconstructionTiming(timings, "PT SVGF A-Trous Filter", 1.5f);
         Engine::AddPathTracingReconstructionTiming(timings, "DLSS Ray Reconstruction Pass", 7);
         Engine::AddPathTracingReconstructionTiming(timings, "PT DLSS RR Native", -1);
         Engine::AddPathTracingReconstructionTiming(
             timings, "PT DLSS RR Native", std::numeric_limits<float>::quiet_NaN());
         check(timings.nrdReconstruction.available && timings.nrdReconstruction.milliseconds == .75f &&
                   timings.nrdSdk.available && timings.nrdSdk.milliseconds == 2 && timings.rrConversion.available &&
+                  timings.svgfTemporal.available && timings.svgfTemporal.milliseconds == .5f &&
+                  timings.svgfAtrous.available && timings.svgfAtrous.milliseconds == 1.5f &&
                   !timings.rrSdk.available,
               "GPU stages must be distinct; Hybrid and invalid intervals do not count as PT RR");
         std::cout << "Backend scheduling and GPU timing attribution passed\n";

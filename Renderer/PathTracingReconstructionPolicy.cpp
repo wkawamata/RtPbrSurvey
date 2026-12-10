@@ -16,6 +16,8 @@ const char* PathTracingReconstructionBackendName(PathTracingReconstructionBacken
             return "nrd";
         case PathTracingReconstructionBackend::Rr:
             return "rr";
+        case PathTracingReconstructionBackend::Svgf:
+            return "svgf";
     }
     return "invalid";
 }
@@ -34,6 +36,7 @@ PathTracingReconstructionPlan PlanPathTracingReconstruction(
     plan.backend = EffectivePathTracingBackend(backend, legacyNrd);
     plan.runNrd = plan.backend == PathTracingReconstructionBackend::Nrd || diagnostics || inspectNrd;
     plan.runRrConversion = plan.backend == PathTracingReconstructionBackend::Rr || diagnostics || inspectRr;
+    plan.runSvgf = plan.backend == PathTracingReconstructionBackend::Svgf;
     plan.diagnosticWork = diagnostics || (plan.runNrd && plan.backend != PathTracingReconstructionBackend::Nrd) ||
                           (plan.runRrConversion && plan.backend != PathTracingReconstructionBackend::Rr);
     return plan;
@@ -48,7 +51,7 @@ PathTracingReconstructionPresentation ResolvePathTracingReconstructionPresentati
     {
         return {Backend::Native, Backend::Native, Status::Native};
     }
-    if (requested != Backend::Nrd && requested != Backend::Rr)
+    if (requested != Backend::Nrd && requested != Backend::Rr && requested != Backend::Svgf)
     {
         return {requested, Backend::Native, Status::BackendUnavailable};
     }
@@ -92,12 +95,43 @@ const char* PathTracingReconstructionStatusName(PathTracingReconstructionStatus 
     return "invalid";
 }
 
+namespace
+{
+// History slot per temporal backend; Native/Legacy have no slot.
+int HistoryIndex(PathTracingReconstructionBackend backend)
+{
+    switch (backend)
+    {
+        case PathTracingReconstructionBackend::Nrd:
+            return 0;
+        case PathTracingReconstructionBackend::Rr:
+            return 1;
+        case PathTracingReconstructionBackend::Svgf:
+            return 2;
+        default:
+            return -1;
+    }
+}
+} // namespace
+
 void PathTracingReconstructionHistoryState::Invalidate(PathTracingReconstructionBackend preserved)
 {
+    InvalidatePreserving(std::span<const PathTracingReconstructionBackend>(&preserved, 1));
+}
+
+void PathTracingReconstructionHistoryState::InvalidatePreserving(
+    std::span<const PathTracingReconstructionBackend> preserved)
+{
     for (PathTracingReconstructionBackend backend :
-         {PathTracingReconstructionBackend::Nrd, PathTracingReconstructionBackend::Rr})
+         {PathTracingReconstructionBackend::Nrd, PathTracingReconstructionBackend::Rr,
+          PathTracingReconstructionBackend::Svgf})
     {
-        if (backend != preserved)
+        bool keep = false;
+        for (PathTracingReconstructionBackend candidate : preserved)
+        {
+            keep = keep || candidate == backend;
+        }
+        if (!keep)
         {
             RequestReset(backend);
         }
@@ -106,9 +140,9 @@ void PathTracingReconstructionHistoryState::Invalidate(PathTracingReconstruction
 
 void PathTracingReconstructionHistoryState::RequestReset(PathTracingReconstructionBackend backend)
 {
-    if (backend == PathTracingReconstructionBackend::Nrd || backend == PathTracingReconstructionBackend::Rr)
+    const int index = HistoryIndex(backend);
+    if (index >= 0)
     {
-        const size_t index = backend == PathTracingReconstructionBackend::Nrd ? 0 : 1;
         m_reset[index] = true;
         ++m_epoch[index];
     }
@@ -116,25 +150,23 @@ void PathTracingReconstructionHistoryState::RequestReset(PathTracingReconstructi
 
 void PathTracingReconstructionHistoryState::AcknowledgeReset(PathTracingReconstructionBackend backend)
 {
-    if (backend == PathTracingReconstructionBackend::Nrd || backend == PathTracingReconstructionBackend::Rr)
+    const int index = HistoryIndex(backend);
+    if (index >= 0)
     {
-        m_reset[backend == PathTracingReconstructionBackend::Nrd ? 0 : 1] = false;
+        m_reset[index] = false;
     }
 }
 
 bool PathTracingReconstructionHistoryState::ResetRequired(PathTracingReconstructionBackend backend) const
 {
-    return (backend == PathTracingReconstructionBackend::Nrd || backend == PathTracingReconstructionBackend::Rr) &&
-           m_reset[backend == PathTracingReconstructionBackend::Nrd ? 0 : 1];
+    const int index = HistoryIndex(backend);
+    return index >= 0 && m_reset[index];
 }
 
 uint64_t PathTracingReconstructionHistoryState::Epoch(PathTracingReconstructionBackend backend) const
 {
-    if (backend != PathTracingReconstructionBackend::Nrd && backend != PathTracingReconstructionBackend::Rr)
-    {
-        return 0;
-    }
-    return m_epoch[backend == PathTracingReconstructionBackend::Nrd ? 0 : 1];
+    const int index = HistoryIndex(backend);
+    return index >= 0 ? m_epoch[index] : 0;
 }
 
 void AddPathTracingReconstructionTiming(PathTracingReconstructionTimings& timings,
@@ -156,6 +188,10 @@ void AddPathTracingReconstructionTiming(PathTracingReconstructionTimings& timing
         stage = &timings.rrConversion;
     else if (pass == "PT DLSS RR Native")
         stage = &timings.rrSdk;
+    else if (pass == "PT SVGF Temporal Accumulation")
+        stage = &timings.svgfTemporal;
+    else if (pass == "PT SVGF A-Trous Filter")
+        stage = &timings.svgfAtrous;
     if (stage)
     {
         stage->available = true;

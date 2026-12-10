@@ -13,6 +13,7 @@
 
 #include "Engine/RtPbrSurveyEngine.h"
 #include "Runtime/CaptureSession.h"
+#include "Shared/ParticleData.h"
 #include "Runtime/DebugLine.h"
 #include "Runtime/SceneRendererSettings.h"
 
@@ -49,6 +50,7 @@ namespace RtPbrSurvey
         void RunFrame(const UiRenderHandler& uiRenderHandler, bool advanceFrame = true);
 
         void SetScene(const Scene& scene);
+        void SetParticleSystem(const ParticleSystemSettings& settings);
         void SetCamera(const CameraState& camera);
         const CameraState& GetCamera() const;
         // Rebuilds GPU resources for the scene and keeps a visible instance count clamped to the scene.

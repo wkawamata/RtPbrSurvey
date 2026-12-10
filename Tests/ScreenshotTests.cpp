@@ -281,6 +281,79 @@ bool TestExrEncoding()
     return passed;
 }
 
+bool TestRgba32fConversion()
+{
+    const std::array<float, 12> source = {2, 4, 6, 2, 99, 99, 8, 12, 16, 4, 99, 99};
+    const std::vector<float> direct = Engine::ConvertRgba32fToRgba32f(
+        reinterpret_cast<const std::uint8_t*>(source.data()), 1, 2, 6 * sizeof(float), false);
+    bool passed = Check(direct == std::vector<float>{2, 4, 6, 2, 8, 12, 16, 4},
+                        "RGBA32F conversion preserves padded rows and alpha");
+
+    const std::vector<float> normalized = Engine::ConvertRgba32fToRgba32f(
+        reinterpret_cast<const std::uint8_t*>(source.data()), 1, 2, 6 * sizeof(float), true);
+    passed &= Check(normalized == std::vector<float>{1, 2, 3, 1, 2, 3, 4, 1},
+                    "RGBA32F accumulation conversion normalizes by sample count");
+
+    std::array<float, 4> invalid = {1, 2, 3, 0};
+    passed &= Check(Engine::ConvertRgba32fToRgba32f(reinterpret_cast<const std::uint8_t*>(invalid.data()),
+                                                    1,
+                                                    1,
+                                                    sizeof(invalid),
+                                                    true)
+                        .empty(),
+                    "RGBA32F accumulation conversion rejects zero samples");
+    invalid = {std::numeric_limits<float>::infinity(), 2, 3, 1};
+    passed &= Check(Engine::ConvertRgba32fToRgba32f(reinterpret_cast<const std::uint8_t*>(invalid.data()),
+                                                    1,
+                                                    1,
+                                                    sizeof(invalid),
+                                                    true)
+                        .empty(),
+                    "RGBA32F accumulation conversion rejects non-finite radiance");
+    return passed;
+}
+
+bool TestFloatExrEncoding()
+{
+    const std::array<float, 4> rgba = {70000.25f, 1.0000001f, 0.25f, 1.0f};
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "RtPbrSurvey.ScreenshotTests.float.exr";
+    std::string error;
+    bool passed = Check(Engine::SaveRgba32fExr(path, 1, 1, rgba.data(), error, false),
+                        "float EXR encoding succeeds");
+    if (!passed)
+    {
+        std::cerr << error << '\n';
+        return false;
+    }
+
+    float* decoded = nullptr;
+    int width = 0;
+    int height = 0;
+    const char* tinyExrError = nullptr;
+    const int loadResult = LoadEXR(&decoded, &width, &height, path.string().c_str(), &tinyExrError);
+    passed &= Check(loadResult == TINYEXR_SUCCESS && width == 1 && height == 1,
+                    "float EXR can be decoded by TinyEXR");
+    if (loadResult == TINYEXR_SUCCESS)
+    {
+        passed &= Check(decoded[0] == rgba[0] && decoded[1] == rgba[1] && decoded[2] == rgba[2] &&
+                            decoded[3] == rgba[3],
+                        "float EXR preserves float32 values beyond half range and precision");
+    }
+    else if (tinyExrError != nullptr)
+    {
+        std::cerr << tinyExrError << '\n';
+    }
+    if (tinyExrError != nullptr)
+    {
+        FreeEXRErrorMessage(tinyExrError);
+    }
+    std::free(decoded);
+
+    std::error_code removeError;
+    std::filesystem::remove(path, removeError);
+    return passed;
+}
+
 bool TestScreenshotRegionValidation()
 {
     bool passed = Check(Engine::IsScreenshotRegionValid(1920, 1080, std::nullopt), "full capture region is valid");
@@ -347,7 +420,8 @@ bool TestReadbackReuseAfterFence()
         }
         const RtPbrSurvey::ScreenshotRegion region =
             frame < 3 ? RtPbrSurvey::ScreenshotRegion{0, 0, 16, 2} : RtPbrSurvey::ScreenshotRegion{0, 0, 64, 4};
-        Engine::RecordScreenshotCapture(commands.Get(), device.Get(), source.Get(), false, 300, region, readback);
+        Engine::RecordScreenshotCapture(
+            commands.Get(), device.Get(), source.Get(), false, 300, false, region, readback);
         if (frame == 1 || frame == 3)
         {
             if (frame == 3)
@@ -374,7 +448,8 @@ bool TestReadbackReuseAfterFence()
 int main()
 {
     if (TestSdrConversion() && TestHdr10Conversion() && TestPfmEncoding() && TestPngEncoding() &&
-        TestPngSaveFailureForUnusableOutputPath() && TestRgba16fConversion() && TestExrEncoding() &&
+        TestPngSaveFailureForUnusableOutputPath() && TestRgba16fConversion() && TestRgba32fConversion() &&
+        TestExrEncoding() && TestFloatExrEncoding() &&
         TestScreenshotRegionValidation() && TestReadbackReuseAfterFence())
     {
         std::cout << "Screenshot tests passed.\n";

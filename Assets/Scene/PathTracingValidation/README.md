@@ -16,6 +16,7 @@ checks and limitations. Geometry and render presets use relative paths.
 10-large-emissive-panel: 9m square emitter, 256 spp and four-seed reference checks.
 11-deep-emissive-rr: enclosed room, eight-segment BSDF/NEE/MIS and RR ON/OFF checks.
 12-combined-lighting: warm emission, cool point light and constant environment; RGB additivity.
+40-svgf-stable-radiance: built-in SVGF denoiser smoke fixture mirroring 13-nrd-stable-radiance.
 
 Earlier permanent fixtures remain under Assets/Scenes/PathTracingValidation so
 existing runners and reports retain valid references. They have not been deleted

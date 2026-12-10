@@ -1386,14 +1386,18 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
             {
                 app.m_sceneRenderer.ResetPathTracingAccumulation();
             }
-            int reconstructionBackend =
-                static_cast<int>(Engine::EffectivePathTracingBackend(pathTracingSettings.reconstructionBackend,
-                                                                     pathTracingSettings.nrdPreview)) -
-                1;
-            if (reconstructionBackend != 2 && ImGui::Combo("Reconstruction", &reconstructionBackend, "Native PT\0NRD RELAX\0"))
+            const ReconstructionBackend effectiveBackend = Engine::EffectivePathTracingBackend(
+                pathTracingSettings.reconstructionBackend, pathTracingSettings.nrdPreview);
+            int reconstructionBackend = effectiveBackend == ReconstructionBackend::Nrd    ? 1
+                                        : effectiveBackend == ReconstructionBackend::Svgf ? 2
+                                                                                          : 0;
+            if (effectiveBackend != ReconstructionBackend::Rr &&
+                ImGui::Combo("Reconstruction", &reconstructionBackend, "Native PT\0NRD RELAX\0SVGF (built-in)\0"))
             {
-                pathTracingSettings.reconstructionBackend =
-                    static_cast<ReconstructionBackend>(reconstructionBackend + 1);
+                pathTracingSettings.reconstructionBackend = reconstructionBackend == 1 ? ReconstructionBackend::Nrd
+                                                            : reconstructionBackend == 2
+                                                                ? ReconstructionBackend::Svgf
+                                                                : ReconstructionBackend::Native;
                 pathTracingSettings.nrdPreview =
                     pathTracingSettings.reconstructionBackend == ReconstructionBackend::Nrd;
                 pathTracingSettingsChanged = true;
@@ -1402,8 +1406,25 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
             ImGui::Text("Reconstruction output: %s (%s)",
                         Engine::PathTracingReconstructionBackendName(presentation.output),
                         Engine::PathTracingReconstructionStatusName(presentation.status));
-            if (reconstructionBackend != 2 && ImGui::TreeNode("Reconstruction Details"))
+            if (effectiveBackend != ReconstructionBackend::Rr && ImGui::TreeNode("Reconstruction Details"))
             {
+                if (effectiveBackend == ReconstructionBackend::Svgf)
+                {
+                    int historyCap = static_cast<int>(pathTracingSettings.svgfHistoryCap);
+                    if (ImGui::SliderInt("SVGF History Cap", &historyCap, 1, 64))
+                    {
+                        pathTracingSettings.svgfHistoryCap = static_cast<UINT>(historyCap);
+                        pathTracingSettingsChanged = true;
+                    }
+                    int iterations = static_cast<int>(pathTracingSettings.svgfIterations);
+                    if (ImGui::SliderInt("SVGF A-Trous Iterations", &iterations, 1, 5))
+                    {
+                        pathTracingSettings.svgfIterations = static_cast<UINT>(iterations);
+                        pathTracingSettingsChanged = true;
+                    }
+                    pathTracingSettingsChanged |= ImGui::SliderFloat(
+                        "SVGF Luminance Sigma", &pathTracingSettings.svgfSigmaLuminance, 0.5f, 16.0f, "%.2f");
+                }
                 if (reconstructionBackend == 1)
                     ImGui::TextWrapped(
                         "NRD Presentation: %s",

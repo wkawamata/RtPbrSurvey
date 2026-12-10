@@ -136,6 +136,11 @@ void RtPbrSurveyEngine::AddFrameScenePasses(const Engine::PathTracingReconstruct
 #endif
             }
 #endif
+            if (reconstruction.runSvgf && m_svgfDenoiser.IsReady())
+            {
+                AddPass(MakeSvgfTemporalPass());
+                AddPass(MakeSvgfAtrousPass());
+            }
         }
     }
     else
@@ -153,9 +158,16 @@ void RtPbrSurveyEngine::AddFrameScenePasses(const Engine::PathTracingReconstruct
         {
             AddPass(MakeReflectionHdrDiagnosticPass());
         }
-        if (!m_rasterBenchmarkMode && !CanCompositeDebugLinesAfterToneMap())
+        if (!m_rasterBenchmarkMode)
         {
-            AddPass(MakeDebugLinePass());
+            if (!CanCompositeDebugLinesAfterToneMap())
+            {
+                AddPass(MakeDebugLinePass());
+            }
+            if (m_particleSettings.enabled)
+            {
+                AddPass(MakeParticlePass());
+            }
         }
         if (ShouldRunTemporalUpscaler())
         {
@@ -684,6 +696,39 @@ auto RtPbrSurveyEngine::MakePtRrEvaluatePass() -> RenderPass
 #else
     return {};
 #endif
+}
+
+auto RtPbrSurveyEngine::MakeSvgfTemporalPass() -> RenderPass
+{
+    // SceneColor is declared as a write so the graph orders this pass after
+    // the path tracing pass that produced the native image; the temporal
+    // dispatch itself only fills SVGF-internal buffers.
+    return m_renderGraphRuntime.Authoring()
+        .CreatePass(L"PT SVGF Temporal Accumulation")
+        .Reads({{kPathTracingGuideTextureResourceNames[PathTracingGuideCurrentFrameRadiance],
+                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE},
+                {kPathTracingGuideTextureResourceNames[PathTracingGuideNormalRoughness],
+                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE},
+                {kPathTracingGuideTextureResourceNames[PathTracingGuideViewZ],
+                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE},
+                {kPathTracingGuideTextureResourceNames[PathTracingGuideMotionVectors],
+                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE}})
+        .Writes({{kPathTracingSceneColorResourceName, D3D12_RESOURCE_STATE_UNORDERED_ACCESS}})
+        .Operation(Op::SvgfTemporal, &RtPbrSurveyEngine::ExecuteSvgfTemporalPass)
+        .Build();
+}
+
+auto RtPbrSurveyEngine::MakeSvgfAtrousPass() -> RenderPass
+{
+    return m_renderGraphRuntime.Authoring()
+        .CreatePass(L"PT SVGF A-Trous Filter")
+        .Reads({{kPathTracingGuideTextureResourceNames[PathTracingGuideNormalRoughness],
+                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE},
+                {kPathTracingGuideTextureResourceNames[PathTracingGuideViewZ],
+                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE}})
+        .Writes({{kPathTracingSceneColorResourceName, D3D12_RESOURCE_STATE_UNORDERED_ACCESS}})
+        .Operation(Op::SvgfAtrous, &RtPbrSurveyEngine::ExecuteSvgfAtrousPass)
+        .Build();
 }
 
 auto RtPbrSurveyEngine::MakeNrdConversionPass() -> RenderPass
@@ -1599,6 +1644,18 @@ auto RtPbrSurveyEngine::MakeDebugLinePass(bool presentation) -> RenderPass
         .Build();
 }
 
+auto RtPbrSurveyEngine::MakeParticlePass() -> RenderPass
+{
+    return m_renderGraphRuntime.Authoring()
+        .CreatePass(L"ParticlePass")
+        .Reads({{kDepthStencilResourceName, D3D12_RESOURCE_STATE_DEPTH_READ}})
+        .Writes({{kLightPassRenderTargetResourceName, D3D12_RESOURCE_STATE_RENDER_TARGET}})
+        .Rtv(RtvName::LightPass)
+        .Dsv(DsvName::Depth)
+        .Operation(Op::Particle, &RtPbrSurveyEngine::ExecuteParticlePass)
+        .Build();
+}
+
 auto RtPbrSurveyEngine::MakeImGuiPass() -> RenderPass
 {
     ResourceUsages reads;
@@ -1629,7 +1686,11 @@ auto RtPbrSurveyEngine::MakeScreenshotPass() -> RenderPass
     }
     else if (request != nullptr && request->source == RtPbrSurvey::ScreenshotCaptureSource::PreToneMapSceneColor)
     {
-        sourceResourceName = kLightPassRenderTargetResourceName;
+        // Resolve once while building the graph so the declared copy source
+        // and ExecuteScreenshotPass cannot disagree if an RR output slot is
+        // published between graph construction and execution.
+        m_screenshotPreToneMapSource = ResolvePreToneMapCaptureSource();
+        sourceResourceName = m_screenshotPreToneMapSource.resourceName;
     }
 
     return m_renderGraphRuntime.Authoring()

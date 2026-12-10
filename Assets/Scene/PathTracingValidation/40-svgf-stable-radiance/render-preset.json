@@ -1,0 +1,41 @@
+{
+  "lighting": {
+    "diffuseIblEnabled": false,
+    "directLightEnabled": false,
+    "emissiveEnabled": true,
+    "iblIntensity": 0.2,
+    "lights": [],
+    "primaryShadowLightId": 0,
+    "skyboxEnabled": false,
+    "specularIblEnabled": false
+  },
+  "pathTracing": {
+    "accumulate": true,
+    "debugOutput": 3,
+    "directLightingEnabled": false,
+    "emissiveEnabled": true,
+    "emissiveSamplingMode": 0,
+    "environmentEnabled": true,
+    "environmentSamplingMode": 5,
+    "maxBounces": 2,
+    "pixelCenterPrimary": true,
+    "randomSeed": 7,
+    "reconstructionBackend": "svgf",
+    "russianRouletteEnabled": false,
+    "samplesPerFrame": 1,
+    "svgfHistoryCap": 32,
+    "svgfIterations": 5,
+    "svgfSigmaLuminance": 4.0
+  },
+  "renderViewMode": 0,
+  "renderingPath": 2,
+  "schemaVersion": 4,
+  "shadow": {
+    "enabled": true,
+    "normalBias": 0.001
+  },
+  "toneMap": {
+    "exposure": 1,
+    "operatorIndex": 2
+  }
+}

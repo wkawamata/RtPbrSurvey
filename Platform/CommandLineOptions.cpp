@@ -675,11 +675,12 @@ _Use_decl_annotations_ CommandLineOptions ParseCommandLineOptions(WCHAR* argv[],
         else if (IsCommandLineArg(argv[i], L"-PathTracingReconstruction"))
         {
             if (i + 1 >= argc || (!IsCommandLineArg(argv[i + 1], L"native") && !IsCommandLineArg(argv[i + 1], L"nrd") &&
-                                  !IsCommandLineArg(argv[i + 1], L"rr")))
-                throw std::invalid_argument("-PathTracingReconstruction expects native, nrd, or rr.");
-            options.pathTracingReconstruction = IsCommandLineArg(argv[i + 1], L"nrd")  ? "nrd"
-                                                : IsCommandLineArg(argv[i + 1], L"rr") ? "rr"
-                                                                                       : "native";
+                                  !IsCommandLineArg(argv[i + 1], L"rr") && !IsCommandLineArg(argv[i + 1], L"svgf")))
+                throw std::invalid_argument("-PathTracingReconstruction expects native, nrd, rr, or svgf.");
+            options.pathTracingReconstruction = IsCommandLineArg(argv[i + 1], L"nrd")    ? "nrd"
+                                                : IsCommandLineArg(argv[i + 1], L"rr")   ? "rr"
+                                                : IsCommandLineArg(argv[i + 1], L"svgf") ? "svgf"
+                                                                                         : "native";
             ++i;
             options.enablePathTracing = true;
         }

@@ -22,6 +22,7 @@ struct ScreenshotReadback
     UINT height = 0;
     bool hdr10 = false;
     float paperWhiteNits = 300.0f;
+    bool normalizeAccumulation = false;
     std::string diagnosticMetadata;
     std::uint64_t allocationCount = 0;
 
@@ -42,6 +43,7 @@ void RecordScreenshotCapture(ID3D12GraphicsCommandList* commandList,
                              ID3D12Resource* source,
                              bool hdr10,
                              float paperWhiteNits,
+                             bool normalizeAccumulation,
                              const std::optional<RtPbrSurvey::ScreenshotRegion>& region,
                              ScreenshotReadback& readback);
 
@@ -60,11 +62,21 @@ std::vector<std::uint8_t> ConvertScreenshotToRgba8(const std::uint8_t* sourceDat
 std::vector<float> ConvertRgba16fToRgba32f(
     const std::uint8_t* sourceData, UINT width, UINT height, UINT rowPitch);
 
+std::vector<float> ConvertRgba32fToRgba32f(const std::uint8_t* sourceData,
+                                           UINT width,
+                                           UINT height,
+                                           UINT rowPitch,
+                                           bool normalizeAccumulation);
+
 bool SaveRgba8Png(
     const std::filesystem::path& path, UINT width, UINT height, const std::uint8_t* rgba8, std::string& error);
 
-bool SaveRgba32fExr(
-    const std::filesystem::path& path, UINT width, UINT height, const float* rgba32f, std::string& error);
+bool SaveRgba32fExr(const std::filesystem::path& path,
+                    UINT width,
+                    UINT height,
+                    const float* rgba32f,
+                    std::string& error,
+                    bool saveAsHalf = true);
 
 bool SaveScreenshotReadback(ScreenshotReadback& readback, const std::filesystem::path& path, std::string& error);
 

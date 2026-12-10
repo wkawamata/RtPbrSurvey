@@ -67,6 +67,9 @@
 #include "Renderer/DiffuseEnvironmentVisibilityPass.h"
 #include "Shared/DiffuseEnvironmentVisibility.h"
 #include "Renderer/DebugLinePass.h"
+#include "Renderer/ParticleRenderPass.h"
+#include "Shared/ParticleData.h"
+#include "Renderer/SvgfDenoiserPass.h"
 #include "Runtime/DebugLine.h"
 #include "Renderer/RayReconstructionSupport.h"
 #include "Renderer/TemporalUpscalerSupport.h"
@@ -333,6 +336,10 @@ public:
         Engine::PathTracingReconstructionBackend reconstructionBackend =
             Engine::PathTracingReconstructionBackend::Legacy;
         bool reconstructionDiagnostics = false;
+        // Built-in SVGF backend parameters (Phase 1: combined radiance).
+        UINT svgfHistoryCap = 32;
+        UINT svgfIterations = 5;
+        float svgfSigmaLuminance = 4.0f;
         Engine::TemporalUpscalerQualityMode rrQualityMode = Engine::TemporalUpscalerQualityMode::Native;
         bool rrContinuous = false;
         bool rrThinExperiment = false;
@@ -514,6 +521,10 @@ public:
     UINT LastPresentFlags() const { return m_graphicsDevice.LastPresentFlags(); }
     void Shutdown();
     void SetScene(const Scene& scene);
+    // Replaces the particle system rendered by the particle pass. The
+    // upload is recorded on an internal command list and waited on, so
+    // this is a scene-load-time call, not a per-frame one.
+    void SetParticleSystem(const RtPbrSurvey::ParticleSystemSettings& settings);
     void SetCamera(const CameraState& camera);
 #ifdef RTPBRSURVEY_NRD_SDK_DIAGNOSTICS
     void SetNrdContinuousCameraHistory(bool enabled);
@@ -544,6 +555,7 @@ public:
     void SetUpdateHandler(UpdateHandler handler);
     void SetNonblockingFrameAcquisition(bool enabled) { m_nonblockingFrameAcquisition = enabled; }
     bool AcquireFrameResources(bool wait = false);
+    void ApplyPendingParticleSettings();
     uint64_t FrameAcquisitionDeferrals() const { return m_frameAcquisitionDeferrals; }
     uint64_t FrameAcquisitionPolls() const { return m_frameAcquisitionPolls; }
     uint64_t FrameAcquisitionFallbackWaits() const { return m_frameAcquisitionFallbackWaits; }
@@ -805,6 +817,8 @@ private:
             static constexpr const char* NrdAdmission = "NrdAdmission";
             static constexpr const char* NrdRelax = "NrdRelax";
             static constexpr const char* NrdComposition = "NrdComposition";
+            static constexpr const char* SvgfTemporal = "SvgfTemporal";
+            static constexpr const char* SvgfAtrous = "SvgfAtrous";
             static constexpr const char* DepthPrePass = "DepthPrePass";
             static constexpr const char* GBuffer = "GBuffer";
             static constexpr const char* Forward = "Forward";
@@ -826,6 +840,7 @@ private:
             static constexpr const char* GBufferDebug = "GBufferDebug";
             static constexpr const char* ShadowMaskDebug = "ShadowMaskDebug";
             static constexpr const char* DebugLine = "DebugLine";
+            static constexpr const char* Particle = "Particle";
             static constexpr const char* HybridReflection = "HybridReflection";
             static constexpr const char* ReflectionRayHitDebug = "ReflectionRayHitDebug";
             static constexpr const char* RayQueryShadow = "RayQueryShadow";
@@ -1485,6 +1500,11 @@ private:
     Engine::StreamlineEvaluateResult m_temporalUpscalerLastEvaluateResult;
     Engine::ToneMapPass m_toneMapPass;
     Engine::DebugLinePass m_debugLinePass;
+    Engine::ParticleRenderPass m_particlePass;
+    RtPbrSurvey::ParticleSystemSettings m_particleSettings;
+    bool m_particleSettingsDirty = false;
+    Engine::SvgfDenoiserPass m_svgfDenoiser;
+    bool m_svgfOutputValid = false;
 
     ComPtr<ID3D12GraphicsCommandList> m_commandList;
     UINT m_rtvDescriptorSize;
@@ -1498,6 +1518,12 @@ private:
     Engine::ReflectionHdrDiagnosticRoi m_reflectionHdrDiagnosticRoi;
     Engine::ReflectionHdrDiagnosticCapture m_reflectionHdrDiagnosticCapture;
     std::optional<Engine::ReflectionHdrDiagnosticFrame> m_reflectionHdrDiagnosticFrame;
+    struct PreToneMapCaptureSource
+    {
+        const char* resourceName = nullptr;
+        ID3D12Resource* resource = nullptr;
+        bool normalizeAccumulation = false;
+    };
     struct PendingScreenshotCapture
     {
 #ifdef RTPBRSURVEY_RR_CONVERSION_DIAGNOSTICS
@@ -1513,6 +1539,7 @@ private:
     };
     Engine::ScreenshotRequestQueue m_screenshotRequestQueue;
     std::array<PendingScreenshotCapture, 2> m_screenshotCaptures;
+    PreToneMapCaptureSource m_screenshotPreToneMapSource = {};
     UINT64 m_screenshotCaptureSequence = 0;
     UINT64 m_mp4ReadbackAllocations = 0;
     UINT64 m_mp4ReadbackReuses = 0;
@@ -2108,6 +2135,7 @@ private:
     bool ShouldRunTemporalUpscaler() const;
     bool ShouldRunRayReconstruction() const;
     D3D12_GPU_DESCRIPTOR_HANDLE ResolveToneMapSceneColorSrv() const;
+    PreToneMapCaptureSource ResolvePreToneMapCaptureSource() const;
     Engine::NrdRelaxPresentationStatus ResolvePathTracingNrdPresentation() const;
     Engine::PathTracingReconstructionPresentation ResolvePathTracingReconstructionPresentation() const;
     Engine::PathTracingReconstructionPlan MakePathTracingReconstructionPlan() const;
@@ -2140,6 +2168,8 @@ private:
     RenderPass MakeNrdAdmissionPass();
     RenderPass MakeNrdRelaxPass();
     RenderPass MakeNrdCompositionPass();
+    RenderPass MakeSvgfTemporalPass();
+    RenderPass MakeSvgfAtrousPass();
     RenderPass MakeDepthPrePass();
     RenderPass MakeGBufferPass();
     RenderPass MakeHybridReflectionPass();
@@ -2170,6 +2200,7 @@ private:
     RenderPass MakeDebugLinePass(bool presentation = false);
     bool CanCompositeDebugLinesAfterToneMap() const;
     bool m_compositeDebugLinesAfterToneMap = false;
+    RenderPass MakeParticlePass();
     RenderPass MakeImGuiPass();
     RenderPass MakeScreenshotPass();
     void BuildRenderPasses(FramePasses passes);
@@ -2247,6 +2278,11 @@ private:
     void ExecuteNrdAdmissionPass(const RenderPass& pass);
     void ExecuteNrdRelaxPass(const RenderPass& pass);
     void ExecuteNrdCompositionPass(const RenderPass& pass);
+    void ExecuteSvgfTemporalPass(const RenderPass& pass);
+    void ExecuteSvgfAtrousPass(const RenderPass& pass);
+    Engine::SvgfDenoiserInputs MakeSvgfDenoiserInputs() const;
+    Engine::SvgfDenoiserSettings MakeSvgfDenoiserSettings() const;
+    void RestoreDescriptorHeapAfterSvgf();
     void ExecutePathTracingPass(const RenderPass& pass);
     static bool IsPtNrdOnlyGuide(std::string_view name);
     static bool IsPtGuide(std::string_view name);
@@ -2285,6 +2321,7 @@ private:
     void ExecuteReflectionRayHitDebugPass(const RenderPass& pass);
     void ExecuteShadowMaskDebugPass(const RenderPass& pass);
     void ExecuteDebugLinePass(const RenderPass& pass);
+    void ExecuteParticlePass(const RenderPass& pass);
     void ExecuteImGuiPass(const RenderPass& pass);
     void ExecuteScreenshotPass(const RenderPass& pass);
     void RecordDebugDumpPass();

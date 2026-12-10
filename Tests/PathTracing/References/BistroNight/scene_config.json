@@ -106,6 +106,27 @@
         "directLightEnabled": true,
         "emissiveEnabled": true,
         "emissiveMultiplier": 10.4,
+        "emissiveOverrides": [
+          {
+            "emissiveFactor": [
+              100.0,
+              100.0,
+              100.0
+            ],
+            "emissiveScale": 0.29,
+            "emissiveTextureFrom": "LMBR_000018b_bulb",
+            "material": "LMBR_0000189_glass"
+          },
+          {
+            "emissiveFactor": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "emissiveScale": 0.0,
+            "material": "LMBR_000018b_bulb"
+          }
+        ],
         "iblDebugExposure": 0.25,
         "iblDebugMip": 0.0,
         "iblIntensity": 1.0,
@@ -173,7 +194,7 @@
         "russianRouletteLuminanceEarly": false,
         "russianRouletteRtxgi": true,
         "samplesPerFrame": 1,
-        "throughputThreshold": 0.0
+        "throughputThreshold": 0
       },
       "rayReconstruction": {
         "backend": 1,
@@ -210,9 +231,9 @@
         "sharpness": 0.0
       },
       "toneMap": {
-        "exposure": 4.0,
+        "exposure": 1.0,
         "maxDisplayNits": 1000.0,
-        "operatorIndex": 3,
+        "operatorIndex": 1,
         "paperWhiteNits": 300.0
       }
     }
