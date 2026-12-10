@@ -38,11 +38,17 @@ def boundary_roi(width, height):
     }
 
 
-def assess_log(summary, backend, frames):
+def assess_log(summary, backend, frames, moving=False):
     problems = []
     if summary.get("scene") != "PT NRD Alpha MASK":
         problems.append("unexpected scene")
-    if summary.get("accumulatedSamples") != frames:
+    accumulated = summary.get("accumulatedSamples")
+    if moving:
+        # Camera motion resets Native PT accumulation while continuous NRD
+        # history is retained; NRD progression is checked from ptbuf metadata.
+        if not isinstance(accumulated, int) or accumulated < 1:
+            problems.append("accumulatedSamples mismatch")
+    elif accumulated != frames:
         problems.append("accumulatedSamples mismatch")
     if summary.get("samplesPerFrame") != 1 or summary.get("pixelCenterPrimary") is not True:
         problems.append("NRD sampling contract mismatch")
@@ -65,6 +71,7 @@ def assess_log(summary, backend, frames):
     return {
         "backend": backend,
         "frames": frames,
+        "accumulatedSamples": accumulated,
         "nrdPresentation": summary.get("nrdPresentation"),
         "nrdPlannedDispatches": summary.get("nrdPlannedDispatches"),
         "nrdPreparedDispatches": summary.get("nrdPreparedDispatches"),
@@ -158,7 +165,7 @@ def capture(exe, output, scene_folder, name, backend, resource, frames, width, h
     if len(records) != 1:
         raise ValueError(f"expected one PathTracing summary: {name}")
     summary = records[-1]
-    log_assessment = assess_log(summary, backend, frames)
+    log_assessment = assess_log(summary, backend, frames, moving=bool(orbit_degrees))
     metadata_assessment = {}
     if resource:
         meta, image = read_buffer(buffer)
@@ -225,16 +232,21 @@ def main():
             ("mask-gt", mask_scene, "native", None, args.gt_frames, 0),
             ("mask-normal-roughness", mask_scene, "nrd", "PathTracing.NormalRoughness", args.frames, 0),
             ("mask-view-z", mask_scene, "nrd", "PathTracing.ViewZ", args.frames, 0),
+        ]
+        motion_specs = [
             ("mask-motion-nrd", mask_scene, "nrd", "PathTracing.NrdSceneColor", args.frames, 4),
             ("mask-motion-vectors", mask_scene, "nrd", "PathTracing.MotionVectors", args.frames, 4),
         ]
-        for name, scene_folder, backend, resource, frames, orbit in specs:
-            record = capture(exe, output, scene_folder, name, backend, resource, frames,
-                             args.width, args.height, orbit_degrees=orbit)
-            captures[name] = record
-            report["captures"].append(record)
-            write_json(output / "report.json", report)
 
+        def run_specs(items):
+            for name, scene_folder, backend, resource, frames, orbit in items:
+                record = capture(exe, output, scene_folder, name, backend, resource, frames,
+                                 args.width, args.height, orbit_degrees=orbit)
+                captures[name] = record
+                report["captures"].append(record)
+                write_json(output / "report.json", report)
+
+        run_specs(specs)
         reference = read_exr(Path(captures["mask-gt"]["buffer"]))
         native = read_exr(Path(captures["mask-native"]["buffer"]))
         nrd = read_exr(Path(captures["mask-nrd-exr"]["buffer"]))
@@ -244,8 +256,13 @@ def main():
             "nrd": measure(nrd, reference, regions),
         }
         report["quality"] = assess_quality(report["metrics"]["native"], report["metrics"]["nrd"])
+        write_json(output / "report.json", report)
+        run_specs(motion_specs)
         motion = captures["mask-motion-nrd"]["assessment"]
-        if motion.get("continuousCameraHistory") is not True or motion.get("reset") is not False:
+        if (motion.get("continuousCameraHistory") is not True or motion.get("reset") is not False
+                or motion.get("dispatchCount", 0) <= 0
+                or not isinstance(motion.get("frameIndex"), int)
+                or motion["frameIndex"] < args.frames):
             raise ValueError("moving NRD capture did not retain continuous camera history")
         report["status"] = "passed-nrd-alpha-mask"
     except Exception as error:

@@ -48,6 +48,12 @@ class NrdAlphaMaskTests(unittest.TestCase):
         summary["reconstructionOutput"] = "native"
         with self.assertRaises(ValueError):
             assess_log(summary, "nrd", 60)
+        summary["reconstructionOutput"] = "nrd"
+        summary["accumulatedSamples"] = 1
+        with self.assertRaises(ValueError):
+            assess_log(summary, "nrd", 60)
+        moving = assess_log(summary, "nrd", 60, moving=True)
+        self.assertEqual(moving["accumulatedSamples"], 1)
 
         meta = {
             "resource": "PathTracing.NrdSceneColor",
