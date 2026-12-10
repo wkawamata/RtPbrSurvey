@@ -955,8 +955,6 @@ Engine::NrdRelaxPresentationStatus RtPbrSurveyEngine::ResolvePathTracingNrdPrese
     {
         return Engine::NrdRelaxPresentationStatus::UnsupportedVolume;
     }
-    if (nrdRequested && m_sceneHasThinTransmission)
-        return Engine::NrdRelaxPresentationStatus::UnsupportedTransmission;
     const auto presentation = ResolvePathTracingReconstructionPresentation();
     return presentation.requested == Engine::PathTracingReconstructionBackend::Nrd
                ? Engine::NrdRelaxPresentationFromCommon(presentation.status)
@@ -8356,8 +8354,7 @@ bool RtPbrSurveyEngine::IsPtRrNativeRequested() const
 
 bool RtPbrSurveyEngine::SupportsPathTracingReconstructionSurfaces() const
 {
-    return !m_sceneHasThinTransmission && !m_sceneHasVolumeTransmission &&
-        m_importedVolumeStatus.empty();
+    return !m_sceneHasVolumeTransmission && m_importedVolumeStatus.empty();
 }
 
 bool RtPbrSurveyEngine::SupportsPtRrSurfaces() const
