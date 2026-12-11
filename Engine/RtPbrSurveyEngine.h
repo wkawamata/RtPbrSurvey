@@ -1539,6 +1539,7 @@ private:
     Engine::ScreenshotRequestQueue m_screenshotRequestQueue;
     std::array<PendingScreenshotCapture, 2> m_screenshotCaptures;
     PreToneMapCaptureSource m_screenshotPreToneMapSource = {};
+    bool m_resolveNrdScreenshotSourceAtExecution = false;
     UINT64 m_screenshotCaptureSequence = 0;
     UINT64 m_mp4ReadbackAllocations = 0;
     UINT64 m_mp4ReadbackReuses = 0;

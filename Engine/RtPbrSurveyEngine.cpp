@@ -9485,17 +9485,22 @@ void RtPbrSurveyEngine::ExecuteScreenshotPass(const RenderPass& pass)
                 break;
 
             case RtPbrSurvey::ScreenshotCaptureSource::PreToneMapSceneColor:
+            {
                 if (capture.request.outputFormat != RtPbrSurvey::ScreenshotOutputFormat::Exr)
                 {
                     throw std::invalid_argument("Pre-tone-map screenshot capture supports EXR only.");
                 }
-                source = m_screenshotPreToneMapSource.resource;
-                normalizeAccumulation = m_screenshotPreToneMapSource.normalizeAccumulation;
+                const PreToneMapCaptureSource captureSource = m_resolveNrdScreenshotSourceAtExecution
+                    ? ResolvePreToneMapCaptureSource()
+                    : m_screenshotPreToneMapSource;
+                source = captureSource.resource;
+                normalizeAccumulation = captureSource.normalizeAccumulation;
                 if (source == nullptr)
                 {
                     throw std::runtime_error("Pre-tone-map scene color is unavailable for the active rendering path.");
                 }
                 break;
+            }
             }
         }
 
