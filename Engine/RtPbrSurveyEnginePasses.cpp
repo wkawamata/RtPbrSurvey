@@ -41,7 +41,7 @@ void RtPbrSurveyEngine::BuildRenderPasses(FramePasses passes)
 #endif
     m_pathTracingGeometryToken = 0;
 #ifdef RTPBRSURVEY_NRD_SDK_DIAGNOSTICS
-    if (m_sceneHasThinTransmission || m_sceneHasVolumeTransmission)
+    if (!SupportsPathTracingReconstructionSurfaces())
     {
         if (!m_pathTracingReconstructionHistory.ResetRequired(Engine::PathTracingReconstructionBackend::Nrd))
             m_pathTracingReconstructionHistory.RequestReset(Engine::PathTracingReconstructionBackend::Nrd);
