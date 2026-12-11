@@ -2461,12 +2461,15 @@ void RtPbrSurveyEngine::InvalidatePathTracingHistory(PathTracingResetReason reas
     }
 #endif
     m_pathTracingRuntimeState.accumulatedSampleCount = 0;
-    const bool preserveNativeSampling = reason == PathTracingResetReason::Camera &&
+    // Reset image accumulation without repeating the same per-pixel samples
+    // when the temporal denoiser keeps its history across camera motion.
+    const auto backend = Engine::EffectivePathTracingBackend(m_pathTracingSettings.reconstructionBackend,
+                                                           m_pathTracingSettings.nrdPreview);
+    const bool preserveSampling = reason == PathTracingResetReason::Camera &&
         !m_pathTracingSettings.resetSamplingSequenceOnCameraMotion &&
-        Engine::EffectivePathTracingBackend(m_pathTracingSettings.reconstructionBackend,
-                                            m_pathTracingSettings.nrdPreview) ==
-            Engine::PathTracingReconstructionBackend::Native;
-    if (!preserveRr && !preserveNativeSampling)
+        (backend == Engine::PathTracingReconstructionBackend::Native ||
+         (backend == Engine::PathTracingReconstructionBackend::Nrd && preserveCamera));
+    if (!preserveRr && !preserveSampling)
     {
         m_pathTracingRuntimeState.frameSampleIndex = 0;
     }

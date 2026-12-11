@@ -1443,7 +1443,7 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
             pathTracingSettingsChanged |= ImGui::Checkbox("Reset Sampling Sequence on Camera Motion",
                                                           &pathTracingSettings.resetSamplingSequenceOnCameraMotion);
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Native PT only. Restart the random sequence for each camera change.");
+                ImGui::SetTooltip("Restart the random sequence for each camera change in Native PT or NRD with continuous camera history.");
             pathTracingSettingsChanged |=
                 ImGui::Checkbox("Denoiser Distance Diagnostics", &pathTracingSettings.denoiserDistanceDiagnostics);
             if (ImGui::IsItemHovered())
