@@ -391,6 +391,7 @@
         "primaryGlassBounceOverride": false,
         "primaryGlassMaxBounces": 16,
         "randomSeed": 1,
+        "reconstructionBackend": "native",
         "reconstructionDiagnostics": false,
         "resetSamplingSequenceOnCameraMotion": false,
         "rrContinuous": false,

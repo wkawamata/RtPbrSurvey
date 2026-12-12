@@ -147,6 +147,7 @@ void PathTracingRrLive::Poll(uint64_t completedFence, uint64_t currentEpoch, boo
         m_historyDirty = true;
         m_phase = Phase::Idle;
         m_epoch = currentEpoch;
+        m_historyOutputCount = 0;
         m_failure.clear();
         m_fence = 0;
         m_output.Reset();
@@ -243,6 +244,7 @@ void PathTracingRrLive::Poll(uint64_t completedFence, uint64_t currentEpoch, boo
             m_lastPacketLatency = m_packetLatency;
             m_historyDirty = false;
             ++m_completedCount;
+            m_historyOutputCount = m_lastReset ? 1 : m_historyOutputCount + 1;
             RtPbrSurvey::g_rrFenceTrace.Published(m_key.frameId);
             // A verified published image is immutable and the next production
             // uses the other output slot. No presentation-only tick is needed.

@@ -39,15 +39,80 @@ GT と候補に露出 1.0、Reinhard、ペーパーホワイト 300 nit、表示
 | 7 | 17.23 | 23.04 | 18.53 | 32.22 |
 | 8 | 17.82 | 23.19 | 18.54 | 32.40 |
 
-![昼 Bistro のフレーム 0〜8 の HDR10 PQ PSNR 推移](images/bistro-day-pq/bistro-day-pq-psnr-frames-0-8.png)
-
 [追加計測 CSV（線形 HDR の参考値も含む）](images/bistro-day-pq/early-pq-psnr.csv)
 
-## 8〜256 フレームの HDR10 PQ PSNR
+## 1〜256 フレームの HDR10 PQ PSNR
 
-横軸はフレーム数の底2の対数目盛り。PT + RR は 32.40 から 35.92 dB、Native PT 累積は 17.82 から 34.55 dB に上昇した。
+横軸はフレーム数の底2の対数目盛り。Frame 0 は有効な出力がなく欠損扱い。Frame 8 は両計測の一致を確認し、1点にまとめた。PT + RR は 30.07 から 35.92 dB、Native PT 累積は 10.57 から 34.55 dB に上昇した。
 
-![昼 Bistro の HDR10 PQ PSNR 推移](images/bistro-day-pq/bistro-day-hdr10-pq-psnr-frames.png)
+![昼 Bistro の HDR10 PQ PSNR 推移](images/bistro-day-pq/bistro-day-pq-psnr-frames-1-256.png)
+
+## 静止画の主判定線
+
+昼 Bistro の静止画は **HDR10 PQ PSNR 31.00 dB 以上、上限 256 フレーム**を合格とする。PT + RR の Frame 3（31.30 dB）と Frame 4（31.57 dB）は、目視では見分けがつかなかった。統合グラフの破線はこの判定線を示す。
+
+| 方式 | 最初に判定線へ到達した実測点 |
+| --- | --- |
+| Native PT 累積 | Frame 128（31.34 dB） |
+| PT + NRD RELAX | 256 フレームまで未達 |
+| PT + SVGF | 256 フレームまで未達 |
+| PT + RR | Frame 2（31.09 dB） |
+
+Frame 2 の合格は数値上の判定。目視比較を実施したのは Frame 3 と 4。
+
+## 画質の参照画像 · PT+RR Frame 3
+
+**PQ PSNR 31.30 dB**。昼 Bistro の主判定線 31.00 dB に合格した Frame 3 の出力。今後、NRD RELAX、SVGF などの画質改善では、この画像を目視の参照とし、同じ撮影・表示条件で主判定線への到達を目標とする。画像は共通の HDR 表示変換を使った SDR プレビュー。
+
+![昼 Bistro の PT+RR Frame 3](images/bistro-day-pq/bistro-day-rr-frame3.png)
+
+## 8〜256 フレームの SSIM
+
+全画面の線形 HDR 輝度を、昼の 4096 spp GT に対して比較した参考指標。縦軸は 0.995〜1.000 を拡大して表示。収録した SSIM の測定点は 8、16、32、64、128、256 フレーム。
+
+| フレーム | Native PT 累積 | PT + NRD RELAX | PT + SVGF | PT + RR |
+| ---: | ---: | ---: | ---: | ---: |
+| 8 | 0.99792 | 0.99838 | 0.99673 | 0.99934 |
+| 16 | 0.99882 | 0.99851 | 0.99651 | 0.99946 |
+| 32 | 0.99931 | 0.99860 | 0.99611 | 0.99956 |
+| 64 | 0.99958 | 0.99861 | 0.99581 | 0.99962 |
+| 128 | 0.99970 | 0.99860 | 0.99572 | 0.99956 |
+| 256 | 0.99980 | 0.99860 | 0.99581 | 0.99968 |
+
+![昼 Bistro の4方式の SSIM 推移](images/bistro-day-pq/bistro-day-ssim-frames-8-256.png)
+
+## 主観評価（カメラ静止・移動）
+
+| 方式 | 静止カメラ | 移動カメラ |
+| --- | --- | --- |
+| PT + Acc | 問題なし。14 FPS | 問題なし。14 FPS |
+| PT + RR | 問題なし。7 RR FPS | 問題なし。7 RR FPS |
+| PT + NRD | おおむね良好。20 FPS | ガラスにノイズが残り、影にボイリングが出る |
+| PT + SVGF | 影が暗い。30 FPS | エッジに白い点状ノイズが出る |
+
+RR の数値は新しい RR 画像の提示頻度。NRD と SVGF の移動時 FPS は未記録。
+
+## NRD のノイズ分析 GIF
+
+以下はノイズの原因調査で取得した短い診断系列。PQ PSNR 表の静止画とは撮影条件が異なる。
+
+### 昼 Bistro の最終表示
+
+全画面をバイリニアで縮小した静止カメラの系列。
+
+![昼 Bistro の最終表示](images/bistro-day-pq/bistro-day-fullscreen-bilinear.gif)
+
+### 昼 Bistro のエッジ ROI の NRD 入出力と最終表示
+
+拡散・鏡面の入出力と最終表示を同じ ROI で比較。
+
+![昼 Bistro のエッジ ROI の NRD 入出力と最終表示](images/bistro-day-pq/edge-nrd-rgb-and-display.gif)
+
+### 昼 Bistro のエッジ ROI の NRD ガイド
+
+モーションベクトルやヒット距離などの入力を着色表示。
+
+![昼 Bistro のエッジ ROI の NRD ガイド](images/bistro-day-pq/edge-nrd-guides.gif)
 
 ## 256 フレームの画像比較
 

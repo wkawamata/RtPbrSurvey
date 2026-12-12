@@ -87,6 +87,10 @@ public:
     {
         return m_completedCount;
     }
+    uint64_t HistoryOutputCount() const
+    {
+        return m_historyOutputCount;
+    }
     uint64_t ContinuousCount() const
     {
         return m_continuousCount;
@@ -196,6 +200,7 @@ private:
     unsigned int m_outputSlot = 0;
     unsigned int m_publishedSlot = 0;
     uint64_t m_completedCount = 0;
+    uint64_t m_historyOutputCount = 0;
     uint64_t m_continuousCount = 0;
     uint64_t m_resetCount = 0;
     uint64_t m_cancelledCount = 0;

@@ -285,6 +285,11 @@ namespace RtPbrSurvey
         m_engine.SetPathTracingAccumulationPaused(paused);
     }
 
+    void SceneRenderer::StepPathTracingFrame()
+    {
+        m_engine.StepPathTracingFrame();
+    }
+
     void SceneRenderer::ResetHybridReflectionHistoryForDiagnostics()
     {
         m_engine.ResetHybridReflectionHistoryForDiagnostics();

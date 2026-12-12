@@ -381,6 +381,7 @@ public:
         UINT frameSampleIndex = 0;
         bool historyValid = false;
         bool accumulationPaused = false;
+        bool stepPending = false;
         PathTracingResetReason lastResetReason = PathTracingResetReason::Initial;
 
         const char* ResetReasonText() const;
@@ -400,6 +401,9 @@ public:
         bool rrRetainedOutputVerified = false;
         uint64_t rrInputFrameId = 0;
         uint64_t rrCompletedCount = 0;
+        uint64_t rrHistoryOutputCount = 0;
+        uint64_t nrdHistoryFrameCount = 0;
+        uint64_t svgfHistoryFrameCount = 0;
         uint64_t rrContinuousCount = 0;
         uint64_t rrResetCount = 0;
         uint64_t rrCancelledCount = 0;
@@ -588,6 +592,7 @@ public:
     const PathTracingRuntimeState& GetPathTracingRuntimeState() const { return m_pathTracingRuntimeState; }
     void ResetPathTracingAccumulation();
     void SetPathTracingAccumulationPaused(bool paused);
+    void StepPathTracingFrame();
     void ResetHybridReflectionHistoryForDiagnostics();
     void SetMaterialParams(UINT materialIndex, const MaterialParams& params);
     void SetRenderingPath(RenderingPath renderingPath);
@@ -1504,6 +1509,7 @@ private:
     bool m_particleSettingsDirty = false;
     Engine::SvgfDenoiserPass m_svgfDenoiser;
     bool m_svgfOutputValid = false;
+    uint64_t m_svgfHistoryFrameCount = 0;
 
     ComPtr<ID3D12GraphicsCommandList> m_commandList;
     UINT m_rtvDescriptorSize;
@@ -2291,6 +2297,7 @@ private:
     bool CanPreservePtRrCameraHistory(const CameraState& camera) const;
     void InvalidatePathTracingHistory(PathTracingResetReason reason, bool preserveNrdCameraHistory = false,
                                      bool preserveRrCameraHistory = false);
+    bool ShouldAdvancePathTracingFrame() const;
     void CommitPathTracingFrame();
     void ExecuteDepthPrePass(const RenderPass& pass);
     void ExecuteGBufferPass(const RenderPass& pass);

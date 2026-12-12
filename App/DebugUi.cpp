@@ -631,10 +631,10 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
     ImGui::BeginChild("DebugControls");
     if (collapseAllRequested)
     {
-        // Use the header IDs directly so conditional sections close even while hidden.
+        // Use the section IDs directly so conditional sections close even while hidden.
         constexpr const char* headers[] = {
             "Basic Settings###Scene", "Camera", "Direct Lighting###PBR Lighting",
-            "Image Based Lighting (IBL)", "Rendering", "Path Tracing Ray Settings", "Hybrid Reflection",
+            "Image Based Lighting (IBL)", "Rendering", "Path Tracing Ray Settings##RenderingPtRaySettings", "Hybrid Reflection",
             "Material Controls", "RayQuery Shadow", "DLSS", "DLSS Input Debug", "Tone Mapping",
             "Pixel Pick (Ctrl+Click)", "Specular Debug Lines", "Scene Config",
         };
@@ -1265,42 +1265,34 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
         };
 
         RtPbrSurveyEngine::PathTracingSettings pathTracingSettings = app.m_sceneRenderer.GetPathTracingSettings();
-        const bool rrSelected =
-            Engine::EffectivePathTracingBackend(pathTracingSettings.reconstructionBackend,
-                                                pathTracingSettings.nrdPreview) == ReconstructionBackend::Rr;
+        const auto selectedBackend = [&pathTracingSettings]()
+        {
+            return Engine::EffectivePathTracingBackend(pathTracingSettings.reconstructionBackend,
+                                                       pathTracingSettings.nrdPreview);
+        };
+        const bool rrSelected = selectedBackend() == ReconstructionBackend::Rr;
         const bool ptSelected = app.m_renderingPath == RenderingPath::PathTracing;
         bool pathTracingSettingsChanged = false;
-        int renderingPath = static_cast<int>(app.m_renderingPath);
-        ImGui::RadioButton("Forward", &renderingPath, static_cast<int>(RenderingPath::Forward));
-        ImGui::SameLine();
-        ImGui::RadioButton("Deferred", &renderingPath, static_cast<int>(RenderingPath::Deferred));
-        ImGui::SameLine();
-        if (ImGui::RadioButton("Path Tracing", ptSelected && !rrSelected))
+        const auto leaveRr = [&]()
         {
-            renderingPath = static_cast<int>(RenderingPath::PathTracing);
-            if (rrSelected)
+            if (app.m_pathTracingBeforeRr)
             {
-                if (app.m_pathTracingBeforeRr)
-                {
-                    pathTracingSettings = app.m_pathTracingBeforeRr->settings;
-                    const bool nonblocking = app.m_pathTracingBeforeRr->nonblockingFrameAcquisition;
-                    app.m_commandLineOptions.nonblockingFrameAcquisition = nonblocking;
-                    app.m_sceneRenderer.EngineForDebugTools().SetNonblockingFrameAcquisition(nonblocking);
-                    app.m_pathTracingBeforeRr.reset();
-                }
-                else
-                {
-                    pathTracingSettings.reconstructionBackend = ReconstructionBackend::Native;
-                    pathTracingSettings.nrdPreview = false;
-                }
-                pathTracingSettingsChanged = true;
+                pathTracingSettings = app.m_pathTracingBeforeRr->settings;
+                const bool nonblocking = app.m_pathTracingBeforeRr->nonblockingFrameAcquisition;
+                app.m_commandLineOptions.nonblockingFrameAcquisition = nonblocking;
+                app.m_sceneRenderer.EngineForDebugTools().SetNonblockingFrameAcquisition(nonblocking);
+                app.m_pathTracingBeforeRr.reset();
             }
-        }
-        ImGui::SameLine();
-        if (ImGui::RadioButton("PT + RR", ptSelected && rrSelected))
+            else
+            {
+                pathTracingSettings.reconstructionBackend = ReconstructionBackend::Native;
+                pathTracingSettings.nrdPreview = false;
+            }
+            pathTracingSettingsChanged = true;
+        };
+        const auto enterRr = [&]()
         {
-            renderingPath = static_cast<int>(RenderingPath::PathTracing);
-            if (!rrSelected)
+            if (selectedBackend() != ReconstructionBackend::Rr)
             {
                 app.m_pathTracingBeforeRr = RtPbrSurveyApp::PathTracingBeforeRr{
                     pathTracingSettings, app.m_commandLineOptions.nonblockingFrameAcquisition};
@@ -1319,6 +1311,25 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
             enableDlssForPathTracingRr();
             app.m_commandLineOptions.nonblockingFrameAcquisition = true;
             app.m_sceneRenderer.EngineForDebugTools().SetNonblockingFrameAcquisition(true);
+        };
+        int renderingPath = static_cast<int>(app.m_renderingPath);
+        ImGui::RadioButton("Forward", &renderingPath, static_cast<int>(RenderingPath::Forward));
+        ImGui::SameLine();
+        ImGui::RadioButton("Deferred", &renderingPath, static_cast<int>(RenderingPath::Deferred));
+        ImGui::SameLine();
+        if (ImGui::RadioButton("Path Tracing", ptSelected && !rrSelected))
+        {
+            renderingPath = static_cast<int>(RenderingPath::PathTracing);
+            if (rrSelected)
+            {
+                leaveRr();
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::RadioButton("PT + RR", ptSelected && rrSelected))
+        {
+            renderingPath = static_cast<int>(RenderingPath::PathTracing);
+            enterRr();
         }
         app.m_renderingPath = static_cast<RenderingPath>(renderingPath);
 
@@ -1368,50 +1379,124 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
                     static_cast<RtPbrSurveyEngine::PathTracingDebugOutput>(debugOutput);
                 pathTracingSettingsChanged = true;
             }
-            ReconstructionBackend effectiveBackend = Engine::EffectivePathTracingBackend(
-                pathTracingSettings.reconstructionBackend, pathTracingSettings.nrdPreview);
-            int reconstructionBackend = effectiveBackend == ReconstructionBackend::Nrd    ? 1
-                                        : effectiveBackend == ReconstructionBackend::Svgf ? 2
-                                                                                          : 0;
-            if (effectiveBackend != ReconstructionBackend::Rr &&
-                ImGui::Combo("Reconstruction", &reconstructionBackend, "Native PT\0NRD RELAX\0SVGF (built-in)\0"))
+            enum DenoiserChoice
             {
-                pathTracingSettings.reconstructionBackend = reconstructionBackend == 1 ? ReconstructionBackend::Nrd
-                                                            : reconstructionBackend == 2
-                                                                ? ReconstructionBackend::Svgf
-                                                                : ReconstructionBackend::Native;
-                effectiveBackend = pathTracingSettings.reconstructionBackend;
-                pathTracingSettings.nrdPreview = effectiveBackend == ReconstructionBackend::Nrd;
-                if (pathTracingSettings.nrdPreview)
+                None,
+                Accumulation,
+                NrdRelax,
+                Svgf,
+                DlssRr
+            };
+            const auto currentBackend = selectedBackend();
+            int denoiser = currentBackend == ReconstructionBackend::Nrd ? NrdRelax
+                           : currentBackend == ReconstructionBackend::Svgf ? Svgf
+                           : currentBackend == ReconstructionBackend::Rr ? DlssRr
+                           : pathTracingSettings.accumulate ? Accumulation
+                                                            : None;
+            constexpr const char* denoisers[] = {
+                "None (Native PT)", "Accumulation", "NRD RELAX", "SVGF (built-in)", "DLSS Ray Reconstruction"};
+            if (ImGui::Combo("Denoiser", &denoiser, denoisers, IM_ARRAYSIZE(denoisers)))
+            {
+                if (denoiser == DlssRr)
                 {
-                    pathTracingSettings.debugOutput = RtPbrSurveyEngine::PathTracingDebugOutput::Radiance;
-                    pathTracingSettings.samplesPerFrame = 1;
-                    pathTracingSettings.pixelCenterPrimary = true;
-                    pathTracingSettings.denoiserDistanceDiagnostics = true;
+                    enterRr();
                 }
-                pathTracingSettingsChanged = true;
+                else
+                {
+                    if (currentBackend == ReconstructionBackend::Rr)
+                    {
+                        leaveRr();
+                    }
+                    pathTracingSettings.reconstructionBackend = denoiser == NrdRelax ? ReconstructionBackend::Nrd
+                                                                : denoiser == Svgf ? ReconstructionBackend::Svgf
+                                                                                   : ReconstructionBackend::Native;
+                    pathTracingSettings.nrdPreview = denoiser == NrdRelax;
+                    if (denoiser == None || denoiser == Accumulation)
+                    {
+                        pathTracingSettings.accumulate = denoiser == Accumulation;
+                    }
+                    else
+                    {
+                        pathTracingSettings.debugOutput = RtPbrSurveyEngine::PathTracingDebugOutput::Radiance;
+                    }
+                    if (denoiser == NrdRelax)
+                    {
+                        pathTracingSettings.samplesPerFrame = 1;
+                        pathTracingSettings.pixelCenterPrimary = true;
+                        pathTracingSettings.denoiserDistanceDiagnostics = true;
+                    }
+                    pathTracingSettingsChanged = true;
+                }
             }
-            const bool usesPtAccumulator = effectiveBackend == ReconstructionBackend::Native;
-            ImGui::BeginDisabled(!usesPtAccumulator);
-            pathTracingSettingsChanged |= ImGui::Checkbox("Accumulate", &pathTracingSettings.accumulate);
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                ImGui::SetTooltip("Controls accumulation in Native PT mode.");
-            ImGui::SameLine();
+            const ReconstructionBackend effectiveBackend = selectedBackend();
             const bool accumulationPaused = context.pathTracingRuntimeState.accumulationPaused;
-            ImGui::PushStyleColor(ImGuiCol_Text, accumulationPaused ? ImVec4(1.0f, 0.2f, 0.2f, 1.0f)
-                                                                  : ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
-            if (ImGui::Button(accumulationPaused ? "Pausing...##Accumulation" : "Pause##Accumulation"))
+            if (ImGui::Button(accumulationPaused ? "Resume###PtHistoryPause" : "Pause###PtHistoryPause"))
             {
                 app.m_sceneRenderer.SetPathTracingAccumulationPaused(!accumulationPaused);
             }
-            ImGui::PopStyleColor();
-            ImGui::SameLine();
-            if (ImGui::Button("Reset##Accumulation"))
+            if (ImGui::IsItemHovered())
             {
-                app.m_sceneRenderer.ResetPathTracingAccumulation();
+                ImGui::SetTooltip("Pause new path-traced samples and denoiser updates. In-flight RR work can finish.");
+            }
+            ImGui::SameLine();
+            ImGui::BeginDisabled(!accumulationPaused || context.pathTracingRuntimeState.stepPending);
+            if (ImGui::Button(">##PtHistoryStep"))
+            {
+                app.m_sceneRenderer.StepPathTracingFrame();
             }
             ImGui::EndDisabled();
-            const auto& presentation = context.pathTracingDiagnostics.reconstructionPresentation;
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            {
+                ImGui::SetTooltip("Render and denoise one frame while paused.");
+            }
+            ImGui::SameLine();
+            const bool resetHistory = ImGui::Button("Reset##PtHistory");
+            if (resetHistory)
+            {
+                app.m_sceneRenderer.ResetPathTracingAccumulation();
+                if (accumulationPaused)
+                {
+                    app.m_sceneRenderer.StepPathTracingFrame();
+                }
+            }
+            if (ImGui::IsItemHovered())
+            {
+                ImGui::SetTooltip("Reset path tracing and denoiser histories. While paused, render one fresh frame and stay paused.");
+            }
+            const auto& reconstruction = context.pathTracingDiagnostics;
+            const char* countLabel = nullptr;
+            uint64_t count = 0;
+            switch (effectiveBackend)
+            {
+                case ReconstructionBackend::Native:
+                    if (pathTracingSettings.accumulate)
+                    {
+                        countLabel = "PT Accumulated Samples";
+                        count = context.pathTracingRuntimeState.accumulatedSampleCount;
+                    }
+                    break;
+                case ReconstructionBackend::Nrd:
+                    countLabel = "NRD History Frames";
+                    count = reconstruction.nrdHistoryFrameCount;
+                    break;
+                case ReconstructionBackend::Svgf:
+                    countLabel = "SVGF History Frames";
+                    count = reconstruction.svgfHistoryFrameCount;
+                    break;
+                case ReconstructionBackend::Rr:
+                    countLabel = "RR History Outputs";
+                    count = reconstruction.rrHistoryOutputCount;
+                    break;
+                case ReconstructionBackend::Legacy:
+                    break;
+            }
+            if (countLabel != nullptr)
+            {
+                ImGui::SameLine();
+                ImGui::Text("%s: %llu", countLabel,
+                            static_cast<unsigned long long>(resetHistory || pathTracingSettingsChanged ? 0 : count));
+            }
+            const auto& presentation = reconstruction.reconstructionPresentation;
             ImGui::Text("Reconstruction output: %s (%s)",
                         Engine::PathTracingReconstructionBackendName(presentation.output),
                         Engine::PathTracingReconstructionStatusName(presentation.status));
@@ -1434,7 +1519,7 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
                     pathTracingSettingsChanged |= ImGui::SliderFloat(
                         "SVGF Luminance Sigma", &pathTracingSettings.svgfSigmaLuminance, 0.5f, 16.0f, "%.2f");
                 }
-                if (reconstructionBackend == 1)
+                if (effectiveBackend == ReconstructionBackend::Nrd)
                     ImGui::TextWrapped(
                         "NRD Presentation: %s",
                         Engine::NrdRelaxPresentationStatusText(context.pathTracingDiagnostics.nrdPresentationStatus));
@@ -1457,11 +1542,6 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
                 ImGui::Checkbox("Denoiser Distance Diagnostics", &pathTracingSettings.denoiserDistanceDiagnostics);
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Controls optional denoiser probes. PT + RR generates its required guides automatically.");
-            if (usesPtAccumulator && pathTracingSettings.accumulate && pathTracingSettings.denoiserDistanceDiagnostics)
-            {
-                ImGui::Text("PT Accumulated Samples: %llu",
-                            static_cast<unsigned long long>(context.pathTracingRuntimeState.accumulatedSampleCount));
-            }
             const RtPbrSurveyEngine::PathTracingSettings defaults;
             int samplesPerFrame = static_cast<int>(pathTracingSettings.samplesPerFrame);
             if (ImGuiWidgets::SliderIntWithControls("Samples / Frame", &samplesPerFrame, 1, 16, 1,
@@ -1535,6 +1615,12 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
             if (pathTracingSettingsChanged)
             {
                 app.m_sceneRenderer.SetPathTracingSettings(pathTracingSettings);
+            }
+
+            if (ImGui::TreeNode("Path Tracing Ray Settings##RenderingPtRaySettings"))
+            {
+                RtPbrSurvey::SceneRendererDebugUi::DrawPathTracingRaySettings(app.m_sceneRenderer);
+                ImGui::TreePop();
             }
         }
 
@@ -1727,12 +1813,6 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
         {
             RunStagedAllocatorTests(app.m_graphicsDevice.Device());
         }
-    }
-
-    if (app.m_renderingPath == RenderingPath::PathTracing &&
-        ImGui::CollapsingHeader("Path Tracing Ray Settings"))
-    {
-        RtPbrSurvey::SceneRendererDebugUi::DrawPathTracingRaySettings(app.m_sceneRenderer);
     }
 
     if (app.m_renderingPath != RenderingPath::PathTracing)
