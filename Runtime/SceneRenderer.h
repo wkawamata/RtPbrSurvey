@@ -91,6 +91,7 @@ namespace RtPbrSurvey
         const RtPbrSurveyEngine::PathTracingRuntimeState& GetPathTracingRuntimeState() const;
         void ResetPathTracingAccumulation();
         void SetPathTracingAccumulationPaused(bool paused);
+        void StepPathTracingFrame();
         void ResetHybridReflectionHistoryForDiagnostics();
         void SetMaterialParams(UINT materialIndex, const RtPbrSurveyEngine::MaterialParams& params);
         void SetRenderingPath(RtPbrSurveyEngine::RenderingPath renderingPath);

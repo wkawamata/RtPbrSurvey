@@ -75,7 +75,7 @@ void RtPbrSurveyEngine::AddFrameScenePasses(const Engine::PathTracingReconstruct
     }
     if (m_renderingPath == RenderingPath::PathTracing)
     {
-        bool traceFrame = !m_pathTracingRuntimeState.accumulationPaused && m_pathTracingFrameAdvance;
+        bool traceFrame = ShouldAdvancePathTracingFrame();
         bool holdRrProduction = false;
 #ifdef RTPBRSURVEY_RR_CONVERSION_DIAGNOSTICS
         holdRrProduction = CanRunPtRrNative() && m_ptRrLive && m_ptRrLive->HoldProduction();

@@ -644,6 +644,7 @@ RtPbrSurveyEngine::UiFrameContext RtPbrSurveyEngine::GetUiFrameContext() const
     pathTracingDiagnostics.emissiveTableStatus = m_emissiveTableStatus;
 #ifdef RTPBRSURVEY_NRD_SDK_DIAGNOSTICS
     pathTracingDiagnostics.nrdPreviewBuilt = true;
+    pathTracingDiagnostics.nrdHistoryFrameCount = m_nrdFrameIndex;
     pathTracingDiagnostics.nrdFailureReason = m_nrdFailureReason;
     pathTracingDiagnostics.nrdEvaluationRecorded = m_nrdLastEvaluationRecorded;
     pathTracingDiagnostics.nrdRecordedDispatches = m_nrdLastDispatchCount;
@@ -652,6 +653,7 @@ RtPbrSurveyEngine::UiFrameContext RtPbrSurveyEngine::GetUiFrameContext() const
     pathTracingDiagnostics.nrdFailureCount = m_nrdFailureCount;
 #endif
     pathTracingDiagnostics.reconstructionPresentation = ResolvePathTracingReconstructionPresentation();
+    pathTracingDiagnostics.svgfHistoryFrameCount = m_svgfHistoryFrameCount;
 #ifdef RTPBRSURVEY_RR_CONVERSION_DIAGNOSTICS
     if (m_ptRrLive)
     {
@@ -660,6 +662,11 @@ RtPbrSurveyEngine::UiFrameContext RtPbrSurveyEngine::GetUiFrameContext() const
         pathTracingDiagnostics.rrRetainedFrameId = m_ptRrLive->FrameId();
         pathTracingDiagnostics.rrInputFrameId = m_ptRrLive->InputFrameId();
         pathTracingDiagnostics.rrCompletedCount = m_ptRrLive->CompletedCount();
+        if (m_ptRrLive->Epoch() ==
+            m_pathTracingReconstructionHistory.Epoch(Engine::PathTracingReconstructionBackend::Rr))
+        {
+            pathTracingDiagnostics.rrHistoryOutputCount = m_ptRrLive->HistoryOutputCount();
+        }
         pathTracingDiagnostics.rrContinuousCount = m_ptRrLive->ContinuousCount();
         pathTracingDiagnostics.rrResetCount = m_ptRrLive->ResetCount();
         pathTracingDiagnostics.rrCancelledCount = m_ptRrLive->CancelledCount();
@@ -932,6 +939,21 @@ void RtPbrSurveyEngine::ResetPathTracingAccumulation()
 void RtPbrSurveyEngine::SetPathTracingAccumulationPaused(bool paused)
 {
     m_pathTracingRuntimeState.accumulationPaused = paused;
+    m_pathTracingRuntimeState.stepPending = false;
+}
+
+void RtPbrSurveyEngine::StepPathTracingFrame()
+{
+    if (m_pathTracingRuntimeState.accumulationPaused)
+    {
+        m_pathTracingRuntimeState.stepPending = true;
+    }
+}
+
+bool RtPbrSurveyEngine::ShouldAdvancePathTracingFrame() const
+{
+    return m_pathTracingFrameAdvance &&
+           (!m_pathTracingRuntimeState.accumulationPaused || m_pathTracingRuntimeState.stepPending);
 }
 
 bool RtPbrSurveyEngine::ShouldRunTemporalUpscaler() const
@@ -2451,7 +2473,10 @@ void RtPbrSurveyEngine::InvalidatePathTracingHistory(PathTracingResetReason reas
         m_pathTracingReconstructionHistory.InvalidatePreserving(
             std::span<const Engine::PathTracingReconstructionBackend>(preserved.data(), preservedCount));
         if (reason != PathTracingResetReason::Camera)
+        {
             m_svgfOutputValid = false;
+            m_svgfHistoryFrameCount = 0;
+        }
     }
 #ifdef RTPBRSURVEY_NRD_SDK_DIAGNOSTICS
     m_nrdComposedOutputValid = false;
@@ -2503,6 +2528,8 @@ void RtPbrSurveyEngine::CommitPathTracingFrame()
         m_pathTracingRuntimeState.historyValid = false;
     }
     m_pathTracingRuntimeState.frameSampleIndex += m_pathTracingPendingSampleCount;
+    // A committed RR input can finish asynchronously without starting another PT frame.
+    m_pathTracingRuntimeState.stepPending = false;
     m_pathTracingSampleCommitPending = false;
 }
 
@@ -6934,8 +6961,8 @@ void RtPbrSurveyEngine::RunFrame(const UiRenderHandler& uiRenderHandler, bool ad
     if (m_ptRrLive)
         m_ptRrLive->Poll(CompletedRrFenceValue(),
                          m_pathTracingReconstructionHistory.Epoch(Engine::PathTracingReconstructionBackend::Rr),
-                         m_pathTracingSettings.rrContinuous && !m_pathTracingRuntimeState.accumulationPaused &&
-                             m_pathTracingFrameAdvance, m_rrEagerProduction);
+                         (m_pathTracingSettings.rrContinuous || m_pathTracingRuntimeState.stepPending) &&
+                             ShouldAdvancePathTracingFrame(), m_rrEagerProduction);
 #endif
 
     UpdateFrame(advanceFrame);
@@ -6952,8 +6979,8 @@ void RtPbrSurveyEngine::RunFrame(const UiRenderHandler& uiRenderHandler, bool ad
         m_pathTracingReconstructionHistory.Epoch(Engine::PathTracingReconstructionBackend::Rr);
     if (m_ptRrLive && rrEpochAfterUpdate != rrEpochBeforeUpdate)
         m_ptRrLive->Poll(CompletedRrFenceValue(), rrEpochAfterUpdate,
-            m_pathTracingSettings.rrContinuous && !m_pathTracingRuntimeState.accumulationPaused && advanceFrame,
-            m_rrEagerProduction);
+            (m_pathTracingSettings.rrContinuous || m_pathTracingRuntimeState.stepPending) &&
+                ShouldAdvancePathTracingFrame(), m_rrEagerProduction);
 #endif
     FramePasses passes = FramePasses::Combined;
 #ifdef RTPBRSURVEY_RR_CONVERSION_DIAGNOSTICS
@@ -8392,7 +8419,7 @@ uint64_t RtPbrSurveyEngine::CompletedRrFenceValue() const
 bool RtPbrSurveyEngine::CanUseRrProductionAllocator() const
 {
     if (!m_rrProductionAllocator || !m_sceneResourcesAvailable ||
-        !m_pathTracingFrameAdvance || m_pathTracingRuntimeState.accumulationPaused ||
+        !ShouldAdvancePathTracingFrame() ||
         !m_ptRrLive || !m_ptRrLive->CanCapture() ||
         !CanRunPtRrNative() || !m_rayReconstructionSupport.IsAvailable())
     {
@@ -8836,6 +8863,10 @@ void RtPbrSurveyEngine::ExecuteSvgfAtrousPass(const RenderPass& pass)
         m_svgfDenoiser.RecordAtrous(m_commandList.Get(), MakeSvgfDenoiserInputs(), MakeSvgfDenoiserSettings());
     RestoreDescriptorHeapAfterSvgf();
     m_svgfOutputValid = recorded;
+    if (recorded)
+    {
+        ++m_svgfHistoryFrameCount;
+    }
 }
 
 void RtPbrSurveyEngine::ExecuteDepthPrePass(const RenderPass& pass)
