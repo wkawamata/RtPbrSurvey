@@ -33,6 +33,8 @@ incomplete.
 
 *Bistro Night with native path tracing only, captured at 1920 × 1080.*
 
+**Bistro Day and Night: four-way noise reduction comparison.** We compare Native PT accumulation, NRD RELAX, SVGF, and DLSS Ray Reconstruction using HDR10 PQ PSNR at frames 1 through 8 and at selected frames up to 256, with a 4096 spp reference for each scene. Both reports include convergence curves and frame 256 error heatmaps. [Bistro Night quality evaluation results (Japanese)](doc/bistro-night-pq-psnr-results_j.md) · [Bistro Day quality evaluation results (Japanese)](doc/bistro-day-pq-psnr-results_j.md)
+
 ## Features
 
 - Deferred rendering with 6 GBuffer targets (Albedo, Normal, Material, MotionVector, PBRParams, Emissive)

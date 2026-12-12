@@ -194,7 +194,7 @@
         "russianRouletteLuminanceEarly": false,
         "russianRouletteRtxgi": true,
         "samplesPerFrame": 1,
-        "throughputThreshold": 0
+        "throughputThreshold": 0.01
       },
       "rayReconstruction": {
         "backend": 1,
