@@ -237,6 +237,12 @@ private:
     Engine::ProceduralEnvironmentSettings m_environmentSettings;
     bool m_environmentAutoUpdate = Engine::kUseGpuProceduralEnvMap;
     bool m_environmentReloadPending = false;
+    struct PathTracingBeforeRr
+    {
+        RtPbrSurveyEngine::PathTracingSettings settings;
+        bool nonblockingFrameAcquisition = false;
+    };
+    std::optional<PathTracingBeforeRr> m_pathTracingBeforeRr;
     RtPbrSurveyEngine::RenderingPath m_renderingPath = RtPbrSurveyEngine::RenderingPath::Deferred;
     bool m_iblEnabled = true;
     bool m_lightingPassDebugGradient = false;
@@ -263,6 +269,9 @@ private:
     void UpdateWindowFpsTitle(std::chrono::steady_clock::time_point now);
     std::chrono::steady_clock::time_point m_titleFpsSampleStart{};
     UINT m_titleFpsFrameCount = 0;
+    uint64_t m_titleFpsRrStartCount = 0;
+    double m_rrImageFps = 0.0;
+    bool m_titleFpsRrSelected = false;
     std::wstring m_lastFpsTitle;
 
     Platform::WindowInfo m_windowInfo;
