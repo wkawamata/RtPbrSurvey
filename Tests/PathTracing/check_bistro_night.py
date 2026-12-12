@@ -20,6 +20,7 @@ Only numpy + stdlib, matching the existing test scripts.
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -50,6 +51,10 @@ def cmd_checklog(args):
         problems.append(f"randomSeed != {args.seed}")
     if summary.get("emissiveSamplingMode") != args.emissive_mode:
         problems.append(f"emissiveSamplingMode != {args.emissive_mode}")
+    if args.throughput_threshold is not None and not math.isclose(
+        summary.get("throughputThreshold", math.nan), args.throughput_threshold, abs_tol=1e-7
+    ):
+        problems.append(f"throughputThreshold != {args.throughput_threshold}")
     output = summary.get("reconstructionOutput")
     status = summary.get("reconstructionStatus")
     if not problems and args.backend == "nrd" and output == "native" and status in {
@@ -136,6 +141,7 @@ def main():
     p.add_argument("--backend", choices=("native", "nrd", "rr", "svgf"), required=True)
     p.add_argument("--emissive-mode", type=int, required=True)
     p.add_argument("--seed", type=int, required=True)
+    p.add_argument("--throughput-threshold", type=float)
     p.set_defaults(func=cmd_checklog)
 
     p = sub.add_parser("probe")

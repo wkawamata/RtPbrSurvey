@@ -111,6 +111,12 @@ uint DistanceStatus(float4 d, bool active, float3 position, float4 direction)
         g_diagnostics[pixel] = float4(1, 1, 1, 0);
         return;
     }
+    // Position w=2 identifies a transmissive primary surface explicitly excluded from RELAX.
+    if (primary.w == 2)
+    {
+        g_diagnostics[pixel] = float4(14, 0, 0, 0);
+        return;
+    }
     if (primary.w == 0)
     {
         uint status = any(diffuseDistance != 0) || any(specularDistance != 0) || any(physicalDiffuse != 0) ||

@@ -34,6 +34,10 @@ if ($config.scenes.'Bistro Night'.pathTracing.emissiveSamplingMode -ne 2)
 {
     throw "Bistro Night GT config must use emissiveSamplingMode 2"
 }
+if ($config.scenes.'Bistro Night'.pathTracing.throughputThreshold -ne 0.01)
+{
+    throw "Bistro Night GT config must use throughputThreshold 0.01"
+}
 $appData = Join-Path $OutputDirectory "appdata"
 $configDirectory = Join-Path $appData "RtPbrSurvey"
 [IO.Directory]::CreateDirectory($configDirectory) | Out-Null
@@ -51,12 +55,12 @@ function Invoke-Capture([string]$Name, [uint32]$Samples, [string]$Backend)
         "-WindowSize", "1920", "1080",
         "-PathTracingReconstruction", $Backend,
         "-PathTracingSeed", "1",
-        "-PathTracingThroughputThreshold", "0",
+        "-PathTracingThroughputThreshold", "0.01",
         "-CapturePath", "`"$exr`"",
         "-LogToFile", "`"$log`"",
         "-ExitAfterCapture"
     )
-    $checks = @("checklog", $log, "--seed", "1", "--backend", $Backend, "--emissive-mode", "2")
+    $checks = @("checklog", $log, "--seed", "1", "--backend", $Backend, "--emissive-mode", "2", "--throughput-threshold", "0.01")
     if ($Backend -eq "rr")
     {
         $arguments += @(

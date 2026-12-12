@@ -41,7 +41,7 @@ void RtPbrSurveyEngine::BuildRenderPasses(FramePasses passes)
 #endif
     m_pathTracingGeometryToken = 0;
 #ifdef RTPBRSURVEY_NRD_SDK_DIAGNOSTICS
-    if (m_sceneHasThinTransmission || m_sceneHasAlphaMask || m_sceneHasVolumeTransmission)
+    if (!SupportsPathTracingReconstructionSurfaces())
     {
         if (!m_pathTracingReconstructionHistory.ResetRequired(Engine::PathTracingReconstructionBackend::Nrd))
             m_pathTracingReconstructionHistory.RequestReset(Engine::PathTracingReconstructionBackend::Nrd);
@@ -1655,12 +1655,30 @@ auto RtPbrSurveyEngine::MakeScreenshotPass() -> RenderPass
 {
     const RtPbrSurvey::ScreenshotRequest* request = m_screenshotRequestQueue.PeekNextCapture();
     const char* sourceResourceName = kBackBufferResourceName;
+    m_resolveNrdScreenshotSourceAtExecution = false;
     if (m_screenshotRequestQueue.NextCaptureIsPfm())
     {
         sourceResourceName = kPathTracingAccumulationResourceName;
     }
     else if (request != nullptr && request->source == RtPbrSurvey::ScreenshotCaptureSource::PreToneMapSceneColor)
     {
+#ifdef RTPBRSURVEY_NRD_SDK_DIAGNOSTICS
+        const auto reconstruction = MakePathTracingReconstructionPlan();
+        if (reconstruction.backend == Engine::PathTracingReconstructionBackend::Nrd &&
+            reconstruction.runNrd && m_pathTracingGuideTextures[PathTracingGuideNrdSceneColor] != nullptr)
+        {
+            // NRD composition becomes valid during graph execution. Declare both
+            // inputs so the copy can use the final presentation, including fallback.
+            m_resolveNrdScreenshotSourceAtExecution = true;
+            return m_renderGraphRuntime.Authoring()
+                .CreatePass(L"Screenshot")
+                .Reads({{kPathTracingGuideTextureResourceNames[PathTracingGuideNrdSceneColor],
+                         D3D12_RESOURCE_STATE_COPY_SOURCE},
+                        {kPathTracingAccumulationResourceName, D3D12_RESOURCE_STATE_COPY_SOURCE}})
+                .Operation(Op::Screenshot, &RtPbrSurveyEngine::ExecuteScreenshotPass)
+                .Build();
+        }
+#endif
         // Resolve once while building the graph so the declared copy source
         // and ExecuteScreenshotPass cannot disagree if an RR output slot is
         // published between graph construction and execution.

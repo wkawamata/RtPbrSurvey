@@ -363,7 +363,10 @@ void RtPbrSurveyApp::OnInit()
         crashLog.Open(m_commandLineOptions.rrCrashLogPath);
     }
     crashLog.Record("app.init.begin", GetWidth(), GetHeight());
-    if (!m_commandLineOptions.enablePathTracing || m_commandLineOptions.enableExperimentalNativeRayReconstruction)
+    // Streamline needs the device at startup even when an interactive session starts in NRD or Native PT.
+    const bool initializeStreamline = !m_commandLineOptions.enablePathTracing ||
+        m_commandLineOptions.enableExperimentalNativeRayReconstruction || !m_commandLineOptions.exitAfterCapture;
+    if (initializeStreamline)
     {
         Engine::StreamlineAdapterInitDesc streamlineInitDesc = {L"RtPbrSurvey"};
         if (!m_commandLineOptions.streamlineLogDirectory.empty())
@@ -385,7 +388,7 @@ void RtPbrSurveyApp::OnInit()
     deviceDesc.swapChainFormat = RtPbrSurveyEngine::kSwapChainFormat;
     deviceDesc.useWarpDevice = m_commandLineOptions.useWarpDevice;
     deviceDesc.enableDebugLayer = !m_commandLineOptions.disableD3D12DebugLayer;
-    if (!m_commandLineOptions.enablePathTracing || m_commandLineOptions.enableExperimentalNativeRayReconstruction)
+    if (initializeStreamline)
     {
         deviceDesc.deviceCreatedHandler = [](ID3D12Device* device) { Engine::SetStreamlineD3DDevice(device); };
     }
@@ -1505,6 +1508,8 @@ void RtPbrSurveyApp::OnIdle()
     }
 
     m_sceneRenderer.PollCaptureSession();
+    // Both displays use the sample taken before this frame's UI and Present.
+    UpdateWindowFpsTitle(now);
     UpdateUiFrame();
     m_frameUpdateMode = m_captureFrameClock.ChooseUpdateMode(m_sceneRenderer.GetCaptureSessionStatus().state,
                                                              !m_framePaused || m_forwardStepRequested,
@@ -1590,7 +1595,6 @@ void RtPbrSurveyApp::OnIdle()
     }
     LogRayReconstructionDiagnostics();
     AccumulatePathTracingCaptureDiagnostics();
-    UpdateWindowFpsTitle(now);
 
     ++m_automationFrameCounter;
 
@@ -1614,26 +1618,51 @@ void RtPbrSurveyApp::OnIdle()
 
 void RtPbrSurveyApp::UpdateWindowFpsTitle(std::chrono::steady_clock::time_point now)
 {
-    if (m_titleFpsSampleStart == std::chrono::steady_clock::time_point{})
+    const auto& ptSettings = m_sceneRenderer.GetPathTracingSettings();
+    const bool rrSelected = m_renderingPath == RtPbrSurveyEngine::RenderingPath::PathTracing &&
+        Engine::EffectivePathTracingBackend(ptSettings.reconstructionBackend, ptSettings.nrdPreview) ==
+            Engine::PathTracingReconstructionBackend::Rr;
+    const uint64_t rrImageCount = m_sceneRenderer.EngineForDebugTools().RrImagesPresented();
+    const bool modeChanged = rrSelected != m_titleFpsRrSelected;
+    double fps = 0.0;
+    if (m_titleFpsSampleStart == std::chrono::steady_clock::time_point{} || modeChanged)
     {
         m_titleFpsSampleStart = now;
-        return;
+        m_titleFpsFrameCount = 0;
+        m_titleFpsRrStartCount = rrImageCount;
+        m_titleFpsRrSelected = rrSelected;
+        m_rrImageFps = 0.0;
+        if (!modeChanged)
+        {
+            return;
+        }
     }
-
-    ++m_titleFpsFrameCount;
-    const double intervalSeconds = std::chrono::duration<double>(now - m_titleFpsSampleStart).count();
-    if (intervalSeconds < 0.5)
+    else
     {
-        return;
-    }
+        ++m_titleFpsFrameCount;
+        const double intervalSeconds = std::chrono::duration<double>(now - m_titleFpsSampleStart).count();
+        if (intervalSeconds < (rrSelected ? 1.0 : 0.5))
+        {
+            return;
+        }
 
-    const double fps = m_titleFpsFrameCount / intervalSeconds;
-    m_titleFpsSampleStart = now;
-    m_titleFpsFrameCount = 0;
+        fps = m_titleFpsFrameCount / intervalSeconds;
+        if (rrSelected)
+        {
+            m_rrImageFps = (rrImageCount - m_titleFpsRrStartCount) / intervalSeconds;
+        }
+        m_titleFpsSampleStart = now;
+        m_titleFpsFrameCount = 0;
+        m_titleFpsRrStartCount = rrImageCount;
+    }
 
     std::wostringstream stream;
-    stream << GetTitle() << L" (D3D12) - " << std::fixed << std::setprecision(fps <= 20.0 ? 1 : 0)
-           << fps << L" FPS";
+    stream << GetTitle() << L" (D3D12) - " << std::fixed;
+    if (rrSelected)
+    {
+        stream << std::setprecision(1) << m_rrImageFps << L" RR FPS | ";
+    }
+    stream << std::setprecision(fps <= 20.0 ? 1 : 0) << fps << (rrSelected ? L" loop FPS" : L" FPS");
     std::wstring title = stream.str();
     if (title != m_lastFpsTitle && SetWindowTextW(Win32Application::GetHwnd(), title.c_str()))
     {
@@ -3270,6 +3299,7 @@ void RtPbrSurveyApp::CreateSampleScenes()
 
 void RtPbrSurveyApp::LoadSceneCpuData(int sceneIndex, bool cpuDataLoaded)
 {
+    m_pathTracingBeforeRr.reset();
     assert(sceneIndex >= 0 && sceneIndex < static_cast<int>(m_sampleScenes.size()));
 
     m_loadedSceneIndex = sceneIndex;
@@ -3313,6 +3343,7 @@ void RtPbrSurveyApp::LoadSceneCpuData(int sceneIndex, bool cpuDataLoaded)
 
 void RtPbrSurveyApp::LoadFileSceneCpuData(const std::filesystem::path& path)
 {
+    m_pathTracingBeforeRr.reset();
     const std::filesystem::path documentPath = std::filesystem::absolute(
         path.empty() ? std::filesystem::path(m_commandLineOptions.sceneFilePath) : path);
     auto scene = std::make_unique<Engine::SceneDocumentRuntimeScene>(documentPath);

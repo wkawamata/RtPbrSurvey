@@ -651,10 +651,7 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
         enum class RrImage { None, New, Repeated };
         std::array<double, Capacity> sampleTimes{};
         std::array<RrImage, Capacity> rrImages{};
-        double rrRateStart = -1.0;
-        uint64_t rrRateStartCount = 0;
         uint64_t lastRrImageCount = 0;
-        float rrImageRate = 0.0f;
         float historySeconds = 2.0f;
         std::array<float, Capacity> cpu{}, renderGraphDocument{}, gpu{}, fps{}, frameFps{}, rrSdk{}, rrConversion{};
         int count = 0;
@@ -797,25 +794,12 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
         const double now = ImGui::GetTime();
         history.sampleTimes[index] = now;
         history.rrImages[index] = WorkMeterHistory::RrImage::None;
-        if (history.count == 0)
-        {
-            history.rrRateStart = now;
-            history.rrRateStartCount = rrImageCount;
-            history.rrImageRate = 0.0f;
-        }
-        else if (engine.LastPresentUsedRr())
+        if (history.count != 0 && engine.LastPresentUsedRr())
         {
             history.rrImages[index] = rrImageCount != history.lastRrImageCount
                 ? WorkMeterHistory::RrImage::New : WorkMeterHistory::RrImage::Repeated;
         }
         history.lastRrImageCount = rrImageCount;
-        const double rrRateElapsed = now - history.rrRateStart;
-        if (rrRateElapsed >= 1.0)
-        {
-            history.rrImageRate = static_cast<float>((rrImageCount - history.rrRateStartCount) / rrRateElapsed);
-            history.rrRateStart = now;
-            history.rrRateStartCount = rrImageCount;
-        }
         history.frameFps[index] = std::isfinite(frameSeconds) && frameSeconds > 0.0f ? 1.0f / frameSeconds : 0.0f;
         const float missing = std::numeric_limits<float>::quiet_NaN();
         const uint64_t packet = context.gpuCheckPoints.size() >= 2 ? context.gpuCheckPoints.front().frameId : 0;
@@ -834,10 +818,9 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
     {
         auto& history = workMeterHistory;
         const ImVec4 renderGraphCpuColor(1.0f, 0.68f, 0.25f, 1.0f);
-        if (context.pathTracingDiagnostics.reconstructionPresentation.requested ==
-            Engine::PathTracingReconstructionBackend::Rr)
+        if (app.m_titleFpsRrSelected)
         {
-            ImGui::Text("New RR images presented: %.1f FPS", history.rrImageRate);
+            ImGui::Text("New RR images presented: %.1f FPS", app.m_rrImageFps);
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Distinct RR images in successful Present calls per elapsed second.");
         }
@@ -1297,8 +1280,19 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
             renderingPath = static_cast<int>(RenderingPath::PathTracing);
             if (rrSelected)
             {
-                pathTracingSettings.reconstructionBackend = ReconstructionBackend::Native;
-                pathTracingSettings.nrdPreview = false;
+                if (app.m_pathTracingBeforeRr)
+                {
+                    pathTracingSettings = app.m_pathTracingBeforeRr->settings;
+                    const bool nonblocking = app.m_pathTracingBeforeRr->nonblockingFrameAcquisition;
+                    app.m_commandLineOptions.nonblockingFrameAcquisition = nonblocking;
+                    app.m_sceneRenderer.EngineForDebugTools().SetNonblockingFrameAcquisition(nonblocking);
+                    app.m_pathTracingBeforeRr.reset();
+                }
+                else
+                {
+                    pathTracingSettings.reconstructionBackend = ReconstructionBackend::Native;
+                    pathTracingSettings.nrdPreview = false;
+                }
                 pathTracingSettingsChanged = true;
             }
         }
@@ -1306,6 +1300,11 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
         if (ImGui::RadioButton("PT + RR", ptSelected && rrSelected))
         {
             renderingPath = static_cast<int>(RenderingPath::PathTracing);
+            if (!rrSelected)
+            {
+                app.m_pathTracingBeforeRr = RtPbrSurveyApp::PathTracingBeforeRr{
+                    pathTracingSettings, app.m_commandLineOptions.nonblockingFrameAcquisition};
+            }
             pathTracingSettings.reconstructionBackend = ReconstructionBackend::Rr;
             pathTracingSettings.nrdPreview = false;
             pathTracingSettings.rrContinuous = true;
@@ -1369,24 +1368,7 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
                     static_cast<RtPbrSurveyEngine::PathTracingDebugOutput>(debugOutput);
                 pathTracingSettingsChanged = true;
             }
-            pathTracingSettingsChanged |= ImGui::Checkbox("Accumulate", &pathTracingSettings.accumulate);
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Maintains the Native PT accumulator. RR always receives the current frame, not the accumulated image.");
-            ImGui::SameLine();
-            const bool accumulationPaused = context.pathTracingRuntimeState.accumulationPaused;
-            ImGui::PushStyleColor(ImGuiCol_Text, accumulationPaused ? ImVec4(1.0f, 0.2f, 0.2f, 1.0f)
-                                                                  : ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
-            if (ImGui::Button(accumulationPaused ? "Pausing...##Acuumlation" : "Pause##Acuumlation"))
-            {
-                app.m_sceneRenderer.SetPathTracingAccumulationPaused(!accumulationPaused);
-            }
-            ImGui::PopStyleColor();
-            ImGui::SameLine();
-            if (ImGui::Button("Reset##Acuumlation"))
-            {
-                app.m_sceneRenderer.ResetPathTracingAccumulation();
-            }
-            const ReconstructionBackend effectiveBackend = Engine::EffectivePathTracingBackend(
+            ReconstructionBackend effectiveBackend = Engine::EffectivePathTracingBackend(
                 pathTracingSettings.reconstructionBackend, pathTracingSettings.nrdPreview);
             int reconstructionBackend = effectiveBackend == ReconstructionBackend::Nrd    ? 1
                                         : effectiveBackend == ReconstructionBackend::Svgf ? 2
@@ -1398,10 +1380,37 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
                                                             : reconstructionBackend == 2
                                                                 ? ReconstructionBackend::Svgf
                                                                 : ReconstructionBackend::Native;
-                pathTracingSettings.nrdPreview =
-                    pathTracingSettings.reconstructionBackend == ReconstructionBackend::Nrd;
+                effectiveBackend = pathTracingSettings.reconstructionBackend;
+                pathTracingSettings.nrdPreview = effectiveBackend == ReconstructionBackend::Nrd;
+                if (pathTracingSettings.nrdPreview)
+                {
+                    pathTracingSettings.debugOutput = RtPbrSurveyEngine::PathTracingDebugOutput::Radiance;
+                    pathTracingSettings.samplesPerFrame = 1;
+                    pathTracingSettings.pixelCenterPrimary = true;
+                    pathTracingSettings.denoiserDistanceDiagnostics = true;
+                }
                 pathTracingSettingsChanged = true;
             }
+            const bool usesPtAccumulator = effectiveBackend == ReconstructionBackend::Native;
+            ImGui::BeginDisabled(!usesPtAccumulator);
+            pathTracingSettingsChanged |= ImGui::Checkbox("Accumulate", &pathTracingSettings.accumulate);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("Controls accumulation in Native PT mode.");
+            ImGui::SameLine();
+            const bool accumulationPaused = context.pathTracingRuntimeState.accumulationPaused;
+            ImGui::PushStyleColor(ImGuiCol_Text, accumulationPaused ? ImVec4(1.0f, 0.2f, 0.2f, 1.0f)
+                                                                  : ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+            if (ImGui::Button(accumulationPaused ? "Pausing...##Accumulation" : "Pause##Accumulation"))
+            {
+                app.m_sceneRenderer.SetPathTracingAccumulationPaused(!accumulationPaused);
+            }
+            ImGui::PopStyleColor();
+            ImGui::SameLine();
+            if (ImGui::Button("Reset##Accumulation"))
+            {
+                app.m_sceneRenderer.ResetPathTracingAccumulation();
+            }
+            ImGui::EndDisabled();
             const auto& presentation = context.pathTracingDiagnostics.reconstructionPresentation;
             ImGui::Text("Reconstruction output: %s (%s)",
                         Engine::PathTracingReconstructionBackendName(presentation.output),
@@ -1443,11 +1452,16 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
             pathTracingSettingsChanged |= ImGui::Checkbox("Reset Sampling Sequence on Camera Motion",
                                                           &pathTracingSettings.resetSamplingSequenceOnCameraMotion);
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Native PT only. Restart the random sequence for each camera change.");
+                ImGui::SetTooltip("Restart the random sequence for each camera change in Native PT or NRD with continuous camera history.");
             pathTracingSettingsChanged |=
                 ImGui::Checkbox("Denoiser Distance Diagnostics", &pathTracingSettings.denoiserDistanceDiagnostics);
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Controls optional denoiser probes. PT + RR generates its required guides automatically.");
+            if (usesPtAccumulator && pathTracingSettings.accumulate && pathTracingSettings.denoiserDistanceDiagnostics)
+            {
+                ImGui::Text("PT Accumulated Samples: %llu",
+                            static_cast<unsigned long long>(context.pathTracingRuntimeState.accumulatedSampleCount));
+            }
             const RtPbrSurveyEngine::PathTracingSettings defaults;
             int samplesPerFrame = static_cast<int>(pathTracingSettings.samplesPerFrame);
             if (ImGuiWidgets::SliderIntWithControls("Samples / Frame", &samplesPerFrame, 1, 16, 1,

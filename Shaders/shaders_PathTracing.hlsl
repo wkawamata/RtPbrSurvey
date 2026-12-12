@@ -950,9 +950,15 @@ float3 TracePath(uint2 pixel,
             {
                 primarySurface.denoiserPrimaryPosition = float4(hitPosition, 1.0);
             }
-            if (captureDenoiserDistances &&
-                (rrDistanceGuides || (writeNrdOnlyGuides && (primarySamplingFlags & 2u) != 0)) &&
-                !thinScene && (primarySamplingFlags & 40u) == 0)
+            const bool primaryThinTransmission = (hitMaterial.flags & MaterialFlagThinTransmission) != 0 &&
+                hitMaterial.transmissionFactor > 0.0 && hitMaterial.metallic < 1.0;
+            // Leave NRD guides invalid on transmissive primary hits so composition keeps Native PT.
+            const bool nrdDistanceGuides = writeNrdOnlyGuides && (primarySamplingFlags & 2u) != 0 &&
+                !primaryThinTransmission;
+            if (captureDenoiserDistances && writeNrdOnlyGuides && primaryThinTransmission)
+                primarySurface.denoiserPrimaryPosition = float4(hitPosition, 2.0);
+            if (captureDenoiserDistances && ((rrDistanceGuides && !thinScene) || nrdDistanceGuides) &&
+                (primarySamplingFlags & 32u) == 0)
             {
                 if ((hitMaterial.flags & MaterialFlagUnlit) != 0)
                 {

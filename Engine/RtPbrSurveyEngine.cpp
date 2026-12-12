@@ -955,12 +955,6 @@ Engine::NrdRelaxPresentationStatus RtPbrSurveyEngine::ResolvePathTracingNrdPrese
     {
         return Engine::NrdRelaxPresentationStatus::UnsupportedVolume;
     }
-    if (nrdRequested && m_sceneHasAlphaMask)
-    {
-        return Engine::NrdRelaxPresentationStatus::UnsupportedAlphaMask;
-    }
-    if (nrdRequested && m_sceneHasThinTransmission)
-        return Engine::NrdRelaxPresentationStatus::UnsupportedTransmission;
     const auto presentation = ResolvePathTracingReconstructionPresentation();
     return presentation.requested == Engine::PathTracingReconstructionBackend::Nrd
                ? Engine::NrdRelaxPresentationFromCommon(presentation.status)
@@ -2467,12 +2461,15 @@ void RtPbrSurveyEngine::InvalidatePathTracingHistory(PathTracingResetReason reas
     }
 #endif
     m_pathTracingRuntimeState.accumulatedSampleCount = 0;
-    const bool preserveNativeSampling = reason == PathTracingResetReason::Camera &&
+    // Reset image accumulation without repeating the same per-pixel samples
+    // when the temporal denoiser keeps its history across camera motion.
+    const auto backend = Engine::EffectivePathTracingBackend(m_pathTracingSettings.reconstructionBackend,
+                                                           m_pathTracingSettings.nrdPreview);
+    const bool preserveSampling = reason == PathTracingResetReason::Camera &&
         !m_pathTracingSettings.resetSamplingSequenceOnCameraMotion &&
-        Engine::EffectivePathTracingBackend(m_pathTracingSettings.reconstructionBackend,
-                                            m_pathTracingSettings.nrdPreview) ==
-            Engine::PathTracingReconstructionBackend::Native;
-    if (!preserveRr && !preserveNativeSampling)
+        (backend == Engine::PathTracingReconstructionBackend::Native ||
+         (backend == Engine::PathTracingReconstructionBackend::Nrd && preserveCamera));
+    if (!preserveRr && !preserveSampling)
     {
         m_pathTracingRuntimeState.frameSampleIndex = 0;
     }
@@ -8360,8 +8357,7 @@ bool RtPbrSurveyEngine::IsPtRrNativeRequested() const
 
 bool RtPbrSurveyEngine::SupportsPathTracingReconstructionSurfaces() const
 {
-    return !m_sceneHasThinTransmission && !m_sceneHasAlphaMask && !m_sceneHasVolumeTransmission &&
-        m_importedVolumeStatus.empty();
+    return !m_sceneHasVolumeTransmission && m_importedVolumeStatus.empty();
 }
 
 bool RtPbrSurveyEngine::SupportsPtRrSurfaces() const
@@ -9489,17 +9485,22 @@ void RtPbrSurveyEngine::ExecuteScreenshotPass(const RenderPass& pass)
                 break;
 
             case RtPbrSurvey::ScreenshotCaptureSource::PreToneMapSceneColor:
+            {
                 if (capture.request.outputFormat != RtPbrSurvey::ScreenshotOutputFormat::Exr)
                 {
                     throw std::invalid_argument("Pre-tone-map screenshot capture supports EXR only.");
                 }
-                source = m_screenshotPreToneMapSource.resource;
-                normalizeAccumulation = m_screenshotPreToneMapSource.normalizeAccumulation;
+                const PreToneMapCaptureSource captureSource = m_resolveNrdScreenshotSourceAtExecution
+                    ? ResolvePreToneMapCaptureSource()
+                    : m_screenshotPreToneMapSource;
+                source = captureSource.resource;
+                normalizeAccumulation = captureSource.normalizeAccumulation;
                 if (source == nullptr)
                 {
                     throw std::runtime_error("Pre-tone-map scene color is unavailable for the active rendering path.");
                 }
                 break;
+            }
             }
         }
 

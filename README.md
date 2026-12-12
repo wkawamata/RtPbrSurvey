@@ -33,6 +33,8 @@ incomplete.
 
 *Bistro Night with native path tracing only, captured at 1920 × 1080.*
 
+**Bistro Day and Night: four-way noise reduction comparison.** We compare Native PT accumulation, NRD RELAX, SVGF, and DLSS Ray Reconstruction using HDR10 PQ PSNR at frames 1 through 8 and at selected frames up to 256, with a 4096 spp reference for each scene. Both reports include convergence curves and frame 256 error heatmaps. [Bistro Night quality evaluation results (Japanese)](doc/bistro-night-pq-psnr-results_j.md) · [Bistro Day quality evaluation results (Japanese)](doc/bistro-day-pq-psnr-results_j.md)
+
 ## Features
 
 - Deferred rendering with 6 GBuffer targets (Albedo, Normal, Material, MotionVector, PBRParams, Emissive)
@@ -57,7 +59,7 @@ incomplete.
 - **glTF Viewer**: DamagedHelmet, Avocado, BoomBox, Lantern, Sponza, Bistro (FlightHelmet, Suzanne, BoxTextured, CesiumMan are stubs pending asset availability)
 - **glTF Grid Benchmark**: Supported models (DamagedHelmet, Avocado, BoomBox, Lantern, Sponza, Bistro) rendered in instanced grids (up to 1000 instances)
 - **Demo Scenes**: Metallic Roughness Sphere, Shadow Test Ground Cubes, Animated Shadow Grid, Contact Shadow Test, Occluder Wall Test, Cornell Box + Mirror Ball
-- **Path Tracing Validation**: 39 saved scenes under `Assets/Scene/PathTracingValidation/` covering thin/volume transmission, alpha MASK, and material energy validation for the native path tracer
+- **Path Tracing Validation**: 41 saved scenes under `Assets/Scene/PathTracingValidation/` covering thin/volume transmission, alpha MASK, and material energy validation for the native path tracer
 
 Select Bistro from the scene menu or launch with `-AutoSelectGltfAsset Bistro`. Run `git lfs pull --include="Assets/Models/Bistro/glTF/**"` before building to retrieve the bundled geometry and textures. See the [Bistro setup and attribution](Assets/Models/Bistro/README.md) and [license notice](Assets/Models/Bistro/LICENSE.txt).
 
