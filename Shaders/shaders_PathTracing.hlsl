@@ -252,6 +252,22 @@ float2 ComputePrimaryMotionVector(float3 worldPosition, float3 objectPosition, u
     return previousNdc - currentNdc;
 }
 
+// Background (miss) pixels have no surface point to reproject. Project the
+// ray direction as a point at infinity so camera rotation still produces a
+// motion vector; translation correctly contributes nothing at infinity.
+// Without this, temporal denoisers reproject background history from the
+// same screen pixel while the camera rotates.
+float2 ComputeBackgroundMotionVector(float3 rayDirection)
+{
+    const float4 currentClip = mul(float4(rayDirection, 0.0), viewProj);
+    const float4 previousClip = mul(float4(rayDirection, 0.0), prevViewProj);
+    if (abs(currentClip.w) < 0.000001 || abs(previousClip.w) < 0.000001)
+    {
+        return float2(0.0, 0.0);
+    }
+    return previousClip.xy / previousClip.w - currentClip.xy / currentClip.w;
+}
+
 uint HashUint(uint value)
 {
     value ^= value >> 16;
@@ -720,6 +736,7 @@ float3 TracePath(uint2 pixel,
     const float2 randomSubpixelPosition = float2(NextRandom(randomState), NextRandom(randomState));
     const float2 subpixelPosition = (primarySamplingFlags & 1u) != 0 ? float2(0.5, 0.5) : randomSubpixelPosition;
     RayDesc ray = MakePrimaryRay(pixel, subpixelPosition, dimensions);
+    primarySurface.motionVector = ComputeBackgroundMotionVector(ray.Direction);
     float3 radiance = 0.0;
     float3 throughput = 1.0;
     bool primarySpecularPath = false;

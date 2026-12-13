@@ -84,17 +84,6 @@ float2 BilinearFetch2(Texture2D<float2> texture, float2 pixelPosition)
     return lerp(lerp(topLeft, topRight, fraction.x), lerp(bottomLeft, bottomRight, fraction.x), fraction.y);
 }
 
-float BilinearFetch1(Texture2D<float> texture, float2 pixelPosition)
-{
-    const int2 base = int2(floor(pixelPosition));
-    const float2 fraction = pixelPosition - float2(base);
-    const float topLeft = texture.Load(int3(ClampPixel(base), 0));
-    const float topRight = texture.Load(int3(ClampPixel(base + int2(1, 0)), 0));
-    const float bottomLeft = texture.Load(int3(ClampPixel(base + int2(0, 1)), 0));
-    const float bottomRight = texture.Load(int3(ClampPixel(base + int2(1, 1)), 0));
-    return lerp(lerp(topLeft, topRight, fraction.x), lerp(bottomLeft, bottomRight, fraction.x), fraction.y);
-}
-
 [numthreads(8, 8, 1)]
 void TemporalMain(uint3 dispatchThreadId : SV_DispatchThreadID)
 {
@@ -121,8 +110,17 @@ void TemporalMain(uint3 dispatchThreadId : SV_DispatchThreadID)
     float2 moments = float2(Luminance(current), Luminance(current) * Luminance(current));
     if (historyValid)
     {
-        const float previousViewZ = BilinearFetch1(g_viewZPrevious, previousPixel);
-        const float3 previousNormal = BilinearFetch4(g_normalPrevious, previousPixel).xyz;
+        // Validate against the nearest previous texel, not a bilinear blend:
+        // blending depth across a silhouette or shrinking the normal by
+        // interpolation falsely rejects history along edges and curved
+        // surfaces during camera motion, dropping those pixels to a single
+        // raw sample. Radiance and moments below stay bilinear.
+        const int2 previousNearest = ClampPixel(int2(round(previousPixel)));
+        const float previousViewZ = g_viewZPrevious.Load(int3(previousNearest, 0));
+        const float3 previousNormalRaw = g_normalPrevious.Load(int3(previousNearest, 0)).xyz;
+        const float previousNormalLength = length(previousNormalRaw);
+        const float3 previousNormal =
+            previousNormalLength > 0.5 ? previousNormalRaw / previousNormalLength : previousNormalRaw;
 
         // Disocclusion rejection: depth or normal disagreement, including
         // surface/background transitions (ViewZ == 0 marks a miss).
