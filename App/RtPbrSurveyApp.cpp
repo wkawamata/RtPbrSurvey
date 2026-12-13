@@ -478,6 +478,8 @@ void RtPbrSurveyApp::OnInit()
             m_commandLineOptions.nrdPrepassProfile);
     m_sceneRenderer.EngineForDebugTools().SetNrdAntilagDisabledForDiagnostics(
         m_commandLineOptions.nrdDisableAntilag);
+    m_sceneRenderer.EngineForDebugTools().SetNrdTransmissionFilterDisabledForDiagnostics(
+        m_commandLineOptions.nrdDisableTransmissionFilter);
     m_sceneRenderer.EngineForDebugTools().SetNrdFailureInjectionForDiagnostics(
         m_commandLineOptions.nrdDiagnosticFailure == "initialization",
         m_commandLineOptions.nrdDiagnosticFailure == "last-dispatch"       ? 0u
@@ -486,6 +488,8 @@ void RtPbrSurveyApp::OnInit()
 #else
     if (m_commandLineOptions.nrdDisableAntilag)
         throw std::invalid_argument("-NrdDisableAntilag requires NRD SDK diagnostics.");
+    if (m_commandLineOptions.nrdDisableTransmissionFilter)
+        throw std::invalid_argument("-NrdDisableTransmissionFilter requires NRD SDK diagnostics.");
     if (!m_commandLineOptions.nrdDiagnosticFailure.empty())
         throw std::invalid_argument("-NrdDiagnosticFailure requires NRD SDK diagnostics.");
     if (!m_commandLineOptions.nrdPrepassProfile.empty())
