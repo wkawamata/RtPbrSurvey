@@ -851,7 +851,10 @@ auto RtPbrSurveyEngine::MakeNrdCompositionPass() -> RenderPass
                        PathTracingGuideNrdSpecularFactor,
                        PathTracingGuideStableRadiance,
                        PathTracingGuideBackgroundRadiance,
-                       PathTracingGuideNrdInputAdmission})
+                       PathTracingGuideNrdInputAdmission,
+                       PathTracingGuideDenoiserPrimaryPosition,
+                       PathTracingGuideNormalRoughness,
+                       PathTracingGuideViewZ})
     {
         reads.push_back({kPathTracingGuideTextureResourceNames[index], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE});
     }

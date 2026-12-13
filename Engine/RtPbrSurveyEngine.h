@@ -535,6 +535,7 @@ public:
     void SetNrdFailureInjectionForDiagnostics(bool initialization, UINT afterFrames);
     void SetNrdPrepassProfileForDiagnostics(const std::string& profile);
     void SetNrdAntilagDisabledForDiagnostics(bool disabled);
+    void SetNrdTransmissionFilterDisabledForDiagnostics(bool disabled);
     void SetPathTracingReferenceComponentForDiagnostics(const std::string& component);
 #endif
     const CameraState& GetCamera() const;
@@ -1420,6 +1421,7 @@ private:
     Engine::NrdPrepassSettings m_nrdPrepass;
     std::string m_nrdPrepassProfile = "control";
     bool m_nrdAntilagDisabled = false;
+    bool m_nrdTransmissionFilterDisabled = false;
     UINT m_pathTracingReferenceComponent = 0;
     std::string m_pathTracingReferenceComponentName;
     bool m_nrdComposedOutputValid = false;

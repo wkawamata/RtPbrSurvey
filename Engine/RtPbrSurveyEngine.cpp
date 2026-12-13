@@ -1708,6 +1708,11 @@ void RtPbrSurveyEngine::SetNrdAntilagDisabledForDiagnostics(bool disabled)
     m_nrdAntilagDisabled = disabled;
 }
 
+void RtPbrSurveyEngine::SetNrdTransmissionFilterDisabledForDiagnostics(bool disabled)
+{
+    m_nrdTransmissionFilterDisabled = disabled;
+}
+
 void RtPbrSurveyEngine::SetNrdPrepassProfileForDiagnostics(const std::string& profile)
 {
     if (m_nrdGpu)
@@ -3996,8 +4001,11 @@ void RtPbrSurveyEngine::CreatePipelineStates()
                                       PathTracingGuideStableRadiance,
                                       PathTracingGuideBackgroundRadiance,
                                       UINT_MAX,
-                                      PathTracingGuideNrdInputAdmission};
-    CD3DX12_DESCRIPTOR_RANGE1 compositionReads[8], compositionWrites[2];
+                                      PathTracingGuideNrdInputAdmission,
+                                      PathTracingGuideDenoiserPrimaryPosition,
+                                      PathTracingGuideNormalRoughness,
+                                      PathTracingGuideViewZ};
+    CD3DX12_DESCRIPTOR_RANGE1 compositionReads[11], compositionWrites[2];
     for (UINT i = 0; i < _countof(compositionInputs); ++i)
     {
         const UINT offset = compositionInputs[i] == UINT_MAX ? 2 : 2 * (2 + compositionInputs[i]);
@@ -4008,9 +4016,9 @@ void RtPbrSurveyEngine::CreatePipelineStates()
         compositionWrites[i].Init(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, i, 0, D3D12_DESCRIPTOR_RANGE_FLAG_NONE, 2 * i);
     }
     CD3DX12_ROOT_PARAMETER1 compositionParameters[3];
-    compositionParameters[0].InitAsDescriptorTable(8, compositionReads);
+    compositionParameters[0].InitAsDescriptorTable(11, compositionReads);
     compositionParameters[1].InitAsDescriptorTable(2, compositionWrites);
-    compositionParameters[2].InitAsConstants(3, 0);
+    compositionParameters[2].InitAsConstants(4, 0);
     CD3DX12_VERSIONED_ROOT_SIGNATURE_DESC compositionRoot;
     compositionRoot.Init_1_1(3, compositionParameters);
     ComPtr<ID3DBlob> compositionSignature, compositionError;
@@ -8793,12 +8801,23 @@ void RtPbrSurveyEngine::ExecuteNrdCompositionPass(const RenderPass& pass)
 {
     UNREFERENCED_PARAMETER(pass);
 #ifdef RTPBRSURVEY_NRD_SDK_DIAGNOSTICS
-    const UINT dimensions[] = {m_renderWidth, m_renderHeight, m_nrdFailureReason.empty() ? 0u : 1u};
+    // The transmission fallback filter is strongest for a raw 1 spp Native
+    // estimate (camera motion) and fades out as accumulation converges, so
+    // static captures keep the unfiltered Native values.
+    const UINT accumulatedSamples =
+        m_pathTracingRuntimeState.accumulatedSampleCount + m_pathTracingPendingSampleCount;
+    // Above 16 accumulated samples the filter turns off entirely so static
+    // captures stay bit-exact Native fallback (composition validation).
+    const float filterStrength = m_nrdTransmissionFilterDisabled || accumulatedSamples >= 16
+                                     ? 0.0f
+                                     : 0.85f * 4.0f / (4.0f + static_cast<float>(accumulatedSamples));
+    const UINT dimensions[] = {m_renderWidth, m_renderHeight, m_nrdFailureReason.empty() ? 0u : 1u,
+                               static_cast<UINT>(filterStrength * 1000.0f + 0.5f)};
     m_commandList->SetComputeRootSignature(m_nrdCompositionRootSignature.Get());
     m_commandList->SetPipelineState(m_nrdCompositionPipeline.Get());
     m_commandList->SetComputeRootDescriptorTable(0, m_pathTracingAccumulationSrv.gpu);
     m_commandList->SetComputeRootDescriptorTable(1, m_pathTracingGuideTextureUavs[PathTracingGuideNrdSceneColor].gpu);
-    m_commandList->SetComputeRoot32BitConstants(2, 3, dimensions, 0);
+    m_commandList->SetComputeRoot32BitConstants(2, 4, dimensions, 0);
     m_commandList->Dispatch((m_renderWidth + 7) / 8, (m_renderHeight + 7) / 8, 1);
     m_nrdComposedOutputValid =
         m_nrdFailureReason.empty() && m_pathTracingSampleCommitPending && m_nrdLastDispatchCount > 0;
