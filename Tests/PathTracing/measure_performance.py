@@ -278,8 +278,7 @@ def main():
             "-EnablePathTracing", "-PathTracingSeed", "7", "-PathTracingEnvironmentMode", "5",
             "-CaptureAfterFrames", str(capture_frame), "-LogFPS", "1", "-LogToFile", str(output / (name+".log")),
             "-CapturePath", str(output / (name+".pfm")), "-ExitAfterCapture"]
-        if args.disable_vsync:
-            command.append("-DisableVSync")
+        command.append("-DisableVSync" if args.disable_vsync else "-EnableVSync")
         record = dict(name=name, case=case["name"], repeat=repeat, command=command, powerBefore=power_state(),
             sceneSha256=hashlib.sha256(scene_path.read_bytes()).hexdigest(), presetSha256=hashlib.sha256(preset_path.read_bytes()).hexdigest())
         startup = subprocess.STARTUPINFO()

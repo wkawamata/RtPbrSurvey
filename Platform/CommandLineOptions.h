@@ -89,7 +89,7 @@ struct CommandLineOptions
     bool useSceneDefaults = false;
     bool enablePathTracing = false;
     std::string pathTracingReconstruction;
-    bool disableVSync = false;
+    bool disableVSync = true;
     bool disablePresentTearing = false;
     bool disableD3D12DebugLayer = false;
     UINT pathTracingSampleTarget = 0;

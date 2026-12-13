@@ -95,7 +95,7 @@ only that harness's own child. Raw logs and data live under ignored build folder
 
 ## 同じプロセス内でのVSync比較
 
-詳細トレースに -RrFenceTraceVSyncCycle を付けると、計測区間を三等分し、
+詳細トレースに -EnableVSync と -RrFenceTraceVSyncCycle を付けると、計測区間を三等分し、
 VSyncをON→OFF→ONと切り替える。起動時はVSync ON、詳細トレース12秒以上が必要。
 集計の presentSyncSegments は起動時の設定値ではなく、各Presentの実際の
 SyncIntervalで区間を識別する。切替の前後1秒は比較から外す。各区間で
@@ -103,7 +103,7 @@ Present頻度、新規RR画像の採用頻度、CPU側のRR評価APIの時間を
 
 ## 同じプロセス内でのフレーム資源取得の比較
 
-詳細トレースに -RrFenceTraceNonblockingCycle を付けると、VSync ONの
+詳細トレースに -EnableVSync と -RrFenceTraceNonblockingCycle を付けると、VSync ONの
 状態でBlocking→Nonblocking→Blockingを比較できる。12秒以上の詳細
 トレースを指定し、VSync切替オプションとは併用しない。
 保留中の資源取得がある場合は、取得を済ませてから次のモードへ切り替える。
