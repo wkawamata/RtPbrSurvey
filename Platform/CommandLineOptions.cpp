@@ -793,6 +793,12 @@ _Use_decl_annotations_ CommandLineOptions ParseCommandLineOptions(WCHAR* argv[],
             options.nrdPreview = true;
             options.enablePathTracing = true;
         }
+        else if (IsCommandLineArg(argv[i], L"-NrdDisableTransmissionFilter"))
+        {
+            options.nrdDisableTransmissionFilter = true;
+            options.nrdPreview = true;
+            options.enablePathTracing = true;
+        }
         else if (IsCommandLineArg(argv[i], L"-NrdPreview"))
         {
             options.nrdPreview = true;

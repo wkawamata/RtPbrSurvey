@@ -135,6 +135,7 @@ struct CommandLineOptions
     std::string nrdDiagnosticFailure;
     std::string nrdPrepassProfile;
     bool nrdDisableAntilag = false;
+    bool nrdDisableTransmissionFilter = false;
     std::string pathTracingReferenceComponent;
     float pathTracingObjectMotionX = 0.0f;
     UINT pathTracingEnvironmentMode = 0;
