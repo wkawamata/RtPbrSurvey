@@ -40,7 +40,7 @@ foreach ($count in $Instances)
             '-BenchmarkMode', $Mode,
             '-BenchmarkFrames', $Frames, '-BenchmarkWarmupFrames', $WarmupFrames,
             '-WindowSize', $Width, $Height, '-DisableD3D12DebugLayer')
-        if (!$VSync) { $arguments += '-DisableVSync' }
+        if ($VSync) { $arguments += '-EnableVSync' } else { $arguments += '-DisableVSync' }
         $arguments += @('-BenchmarkInstancing', $Instancing)
         $arguments += @('-BenchmarkGBuffer', $GBuffer)
         $arguments += @('-BenchmarkDepthPrepass', $DepthPrepass)

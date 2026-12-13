@@ -16,6 +16,8 @@ Flags are parsed in `RtPbrSurveyApp::ParseCommandLineArgs()`. All flags are opti
 | `-ExitAfterCapture` | None | Close the application after the CLI screenshot succeeds or fails. Used with `-CapturePath`. |
 | `-EnableDlssRayReconstruction` | None | Enable the experimental DLSS Ray Reconstruction render-graph path for automation. Native RR evaluate still requires the separate native flag. |
 | `-EnableExperimentalNativeRayReconstruction` | None | Opt into the guarded native DLSS Ray Reconstruction evaluate call. Implies `-EnableDlssRayReconstruction`; specify both flags in validation commands for clarity. |
+| `-EnableVSync` | None | Start with vertical sync enabled. The default is off. |
+| `-DisableVSync` | None | Start with vertical sync disabled. |
 
 ## Path Tracing Experiments
 
