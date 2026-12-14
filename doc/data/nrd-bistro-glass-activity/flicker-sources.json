@@ -1,0 +1,148 @@
+[
+  {
+    "xy": [
+      906,
+      332
+    ],
+    "luma": {
+      "29": 0.00025972539033100475,
+      "30": 82.39180169677734,
+      "31": 0.0017453724396880716
+    },
+    "branch": "transmission",
+    "emission_sum": 82.39157405991554,
+    "relative_unexplained": 2.7628581619313085e-06,
+    "dominant_bounce": 4,
+    "dominant_node": "RootNode/Level/Lights_Day/paris_streetlight_01/Glass_mesh/subset_0",
+    "material": "LMBR_0000189_glass"
+  },
+  {
+    "xy": [
+      1049,
+      434
+    ],
+    "luma": {
+      "29": 6.481987200913864e-06,
+      "30": 2.250951264923811,
+      "31": 0.0001960299503087299
+    },
+    "branch": "transmission",
+    "emission_sum": 2.250951264923811,
+    "relative_unexplained": 0.0,
+    "dominant_bounce": 6,
+    "dominant_node": "RootNode/Level/Lights_Day/paris_wall_light_interior_8/Paris_Wall_Light_Interior/subset_0",
+    "material": "LMBR_0000184_Paris_Wall_Light_Interior_01"
+  },
+  {
+    "xy": [
+      1137,
+      365
+    ],
+    "luma": {
+      "29": 0.0018026460147812032,
+      "30": 0.93741826171875,
+      "31": 0.0001780494207821903
+    },
+    "branch": "native",
+    "emission_sum": 0.9379088442623615,
+    "relative_unexplained": 0.00052333367467376,
+    "dominant_bounce": 6,
+    "dominant_node": "RootNode/Level/Lights_Day/paris_ceiling_light_4/Paris_Ceiling_Light_01/subset_0",
+    "material": "LMBR_00001a5_Paris_Ceiling_Lamp"
+  },
+  {
+    "xy": [
+      1075,
+      391
+    ],
+    "luma": {
+      "29": 0.004103045199718326,
+      "30": 0.8059003087460995,
+      "31": 0.009653767377045005
+    },
+    "branch": "transmission",
+    "emission_sum": 0.8057388695031404,
+    "relative_unexplained": 0.00020032160455462053,
+    "dominant_bounce": 4,
+    "dominant_node": "RootNode/Level/Lights_Day/paris_wall_light_interior_6/Paris_Wall_Light_Interior/subset_0",
+    "material": "LMBR_0000184_Paris_Wall_Light_Interior_01"
+  },
+  {
+    "xy": [
+      894,
+      380
+    ],
+    "luma": {
+      "29": 0.005951299396599643,
+      "30": 1.000525867256497,
+      "31": 0.0062924098886782305
+    },
+    "branch": "transmission",
+    "emission_sum": 1.000525571346283,
+    "relative_unexplained": 2.9575468618233235e-07,
+    "dominant_bounce": 4,
+    "dominant_node": "RootNode/Level/Lights_Day/paris_stringlights_geomcache_01c5/Merged/subset_5",
+    "material": "LMBR_000019b_Paris_StringLights_01_Orange_Color"
+  },
+  {
+    "xy": [
+      746,
+      356
+    ],
+    "luma": {
+      "29": 5.967223367570114e-05,
+      "30": 0.21229836082607506,
+      "31": 4.971077619920834e-05
+    },
+    "branch": "transmission",
+    "emission_sum": 0.21229836082607506,
+    "relative_unexplained": 0.0,
+    "dominant_bounce": 4,
+    "dominant_node": "RootNode/Level/Lights_Day/Paris_Bistro_Lantern_8/Merged/subset_0",
+    "material": "LMBR_000019f_Mesh"
+  },
+  {
+    "xy": [
+      1090,
+      418
+    ],
+    "luma": {
+      "29": 0.0006661266516952308,
+      "30": 0.13746803482323883,
+      "31": 0.0007827489507209975
+    }
+  },
+  {
+    "xy": [
+      1103,
+      415
+    ],
+    "luma": {
+      "29": 0.0007669580395333468,
+      "30": 0.1287880754083395,
+      "31": 0.0008673477719305082
+    }
+  },
+  {
+    "xy": [
+      1099,
+      419
+    ],
+    "luma": {
+      "29": 0.0040320091888774185,
+      "30": 0.12451181172430514,
+      "31": 0.03280057970583439
+    }
+  },
+  {
+    "xy": [
+      1109,
+      419
+    ],
+    "luma": {
+      "29": 0.003744864897616207,
+      "30": 0.07324383874312043,
+      "31": 0.02794650067165494
+    }
+  }
+]

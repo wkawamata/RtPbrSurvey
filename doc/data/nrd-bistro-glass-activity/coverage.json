@@ -1,0 +1,32 @@
+{
+  "day": {
+    "before": {
+      "ROI_transmission": 0,
+      "ROI_both": 0,
+      "ROI_reflection_only": 23454,
+      "full_frame_both": 16302
+    },
+    "after": {
+      "ROI_transmission": 23135,
+      "ROI_both": 22372,
+      "ROI_reflection_only": 1082,
+      "full_frame_both": 54558
+    },
+    "static_changed_pixels": 0
+  },
+  "night": {
+    "before": {
+      "ROI_transmission": 25,
+      "ROI_both": 25,
+      "ROI_reflection_only": 3731,
+      "full_frame_both": 9898
+    },
+    "after": {
+      "ROI_transmission": 3534,
+      "ROI_both": 3525,
+      "ROI_reflection_only": 231,
+      "full_frame_both": 66549
+    },
+    "static_changed_pixels": 12846
+  }
+}

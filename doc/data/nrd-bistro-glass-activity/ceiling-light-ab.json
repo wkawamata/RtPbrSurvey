@@ -1,0 +1,32 @@
+{
+  "specular_input_at_y284_by_x_before_after": {
+    "345": [
+      84.66247618255615,
+      0.0
+    ],
+    "346": [
+      135.840051473999,
+      0.0
+    ],
+    "347": [
+      152.7750544418335,
+      0.0
+    ]
+  },
+  "crop_xyxy": [
+    512,
+    310,
+    1184,
+    466
+  ],
+  "peak_motion_video_difference_cluster_approx_xy": [
+    747,
+    328
+  ],
+  "mean_isolated_bright_pixels_before_after": [
+    183.20338983050848,
+    158.35593220338984
+  ],
+  "frames": 60,
+  "lamp_count": 4
+}

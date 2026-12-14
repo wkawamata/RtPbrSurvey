@@ -1,0 +1,16 @@
+{
+  "day": {
+    "average_isolated_bright_pixels_before_after": [
+      657.8305084745763,
+      455.3898305084746
+    ],
+    "frames_excluding_first": 59
+  },
+  "night": {
+    "average_isolated_bright_pixels_before_after": [
+      328.50847457627117,
+      127.47457627118644
+    ],
+    "frames_excluding_first": 59
+  }
+}

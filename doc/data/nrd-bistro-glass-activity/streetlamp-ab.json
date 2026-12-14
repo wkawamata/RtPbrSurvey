@@ -1,0 +1,23 @@
+{
+  "final_linear_luma_at_y337_by_x_before_after": {
+    "415": [
+      114.12383499755859,
+      60.09300069274902
+    ]
+  },
+  "crop_xyxy": [
+    512,
+    310,
+    1184,
+    466
+  ],
+  "peak_motion_video_difference_cluster_approx_xy": [
+    638,
+    322
+  ],
+  "mean_isolated_bright_pixels_before_after": [
+    158.35593220338984,
+    157.84745762711864
+  ],
+  "frames": 60
+}
