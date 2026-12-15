@@ -1,0 +1,68 @@
+{
+  "mode_0": {
+    "specular_input_rgb": [
+      46.202816009521484,
+      38.812503814697266,
+      17.4394588470459
+    ],
+    "specular_input_luma": 38.84055034065247,
+    "specular_output_at_orange_luma": 0.08032941844537853,
+    "orange_final_linear_luma": 0.01580992412995547,
+    "donor_specular_factor_rgb": [
+      0.19410794973373413,
+      0.19935336709022522,
+      0.20704665780067444
+    ],
+    "donor_specular_modulated_luma": 7.701157075866313,
+    "input_admission_donor": [
+      1.0,
+      0.0,
+      1.0
+    ],
+    "input_admission_orange": [
+      1.0,
+      0.0,
+      1.0
+    ]
+  },
+  "mode_2": {
+    "specular_input_rgb": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "specular_input_luma": 0.0,
+    "specular_output_at_orange_luma": 0.07391657459288835,
+    "orange_final_linear_luma": 0.015041649025585501,
+    "donor_specular_factor_rgb": [
+      0.19410794973373413,
+      0.19935336709022522,
+      0.20704665780067444
+    ],
+    "donor_specular_modulated_luma": 0.0,
+    "input_admission_donor": [
+      1.0,
+      0.0,
+      1.0
+    ],
+    "input_admission_orange": [
+      1.0,
+      0.0,
+      1.0
+    ]
+  },
+  "frame_zero_based": 30,
+  "sample_counter": 61,
+  "matched_camera_positions_and_sample_indices": 60,
+  "roi_xywh": [
+    512,
+    310,
+    672,
+    156
+  ],
+  "mean_isolated_bright_pixels_mode_0_2": [
+    105.38983050847457,
+    140.05084745762713
+  ],
+  "display_mapping": "Reinhard, then sRGB, applied to both EXR streams"
+}
