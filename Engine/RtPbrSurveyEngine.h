@@ -68,6 +68,7 @@
 #include "Shared/DiffuseEnvironmentVisibility.h"
 #include "Renderer/DebugLinePass.h"
 #include "Renderer/ParticleRenderPass.h"
+#include "Renderer/ProceduralGridPass.h"
 #include "Shared/ParticleData.h"
 #include "Renderer/SvgfDenoiserPass.h"
 #include "Runtime/DebugLine.h"
@@ -525,6 +526,7 @@ public:
     // upload is recorded on an internal command list and waited on, so
     // this is a scene-load-time call, not a per-frame one.
     void SetParticleSystem(const RtPbrSurvey::ParticleSystemSettings& settings);
+    void SetProceduralGridSettings(const Engine::ProceduralGridDesc& settings) { m_proceduralGridSettings = settings; }
     void SetCamera(const CameraState& camera);
 #ifdef RTPBRSURVEY_NRD_SDK_DIAGNOSTICS
     void SetNrdContinuousCameraHistory(bool enabled);
@@ -841,6 +843,7 @@ private:
             static constexpr const char* ShadowMaskDebug = "ShadowMaskDebug";
             static constexpr const char* DebugLine = "DebugLine";
             static constexpr const char* Particle = "Particle";
+            static constexpr const char* ProceduralGrid = "ProceduralGrid";
             static constexpr const char* HybridReflection = "HybridReflection";
             static constexpr const char* ReflectionRayHitDebug = "ReflectionRayHitDebug";
             static constexpr const char* RayQueryShadow = "RayQueryShadow";
@@ -1503,6 +1506,8 @@ private:
     Engine::ParticleRenderPass m_particlePass;
     RtPbrSurvey::ParticleSystemSettings m_particleSettings;
     bool m_particleSettingsDirty = false;
+    Engine::ProceduralGridPass m_proceduralGridPass;
+    Engine::ProceduralGridDesc m_proceduralGridSettings;
     Engine::SvgfDenoiserPass m_svgfDenoiser;
     bool m_svgfOutputValid = false;
 
@@ -2201,6 +2206,7 @@ private:
     bool CanCompositeDebugLinesAfterToneMap() const;
     bool m_compositeDebugLinesAfterToneMap = false;
     RenderPass MakeParticlePass();
+    RenderPass MakeProceduralGridPass();
     RenderPass MakeImGuiPass();
     RenderPass MakeScreenshotPass();
     void BuildRenderPasses(FramePasses passes);
@@ -2322,6 +2328,7 @@ private:
     void ExecuteShadowMaskDebugPass(const RenderPass& pass);
     void ExecuteDebugLinePass(const RenderPass& pass);
     void ExecuteParticlePass(const RenderPass& pass);
+    void ExecuteProceduralGridPass(const RenderPass& pass);
     void ExecuteImGuiPass(const RenderPass& pass);
     void ExecuteScreenshotPass(const RenderPass& pass);
     void RecordDebugDumpPass();

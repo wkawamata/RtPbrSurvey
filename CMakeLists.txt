@@ -101,6 +101,7 @@ set(RTPBRSURVEY_RENDERER_SOURCES
     Renderer/DebugDumpReport.cpp
     Renderer/DebugLinePass.cpp
     Renderer/ParticleRenderPass.cpp
+    Renderer/ProceduralGridPass.cpp
     Renderer/DebugResourceViewRegistry.cpp
     Renderer/DebugTexturePreviewPass.cpp
     Renderer/EdgeAwareSpatialReflectionPass.cpp
@@ -352,6 +353,8 @@ if(RTPBRSURVEY_BUILD_SHADERS)
     rtpbrsurvey_add_shader(RTPBRSURVEY_SHADER_OUTPUTS Shaders/shaders_DebugLine.hlsl ps_6_0 PSMain)
     rtpbrsurvey_add_shader(RTPBRSURVEY_SHADER_OUTPUTS Shaders/shaders_Particle.hlsl vs_6_0 VSMain)
     rtpbrsurvey_add_shader(RTPBRSURVEY_SHADER_OUTPUTS Shaders/shaders_Particle.hlsl ps_6_0 PSMain)
+    rtpbrsurvey_add_shader(RTPBRSURVEY_SHADER_OUTPUTS Shaders/shaders_ProceduralGrid.hlsl vs_6_0 VSMain)
+    rtpbrsurvey_add_shader(RTPBRSURVEY_SHADER_OUTPUTS Shaders/shaders_ProceduralGrid.hlsl ps_6_0 PSMain)
     rtpbrsurvey_add_shader(RTPBRSURVEY_SHADER_OUTPUTS Shaders/shaders_SvgfDenoiser.hlsl cs_6_0 TemporalMain)
     rtpbrsurvey_add_shader(RTPBRSURVEY_SHADER_OUTPUTS Shaders/shaders_SvgfDenoiser.hlsl cs_6_0 AtrousMain)
     rtpbrsurvey_add_shader(RTPBRSURVEY_SHADER_OUTPUTS Shaders/shaders_DebugTexturePreview.hlsl vs_6_0 VSMain)

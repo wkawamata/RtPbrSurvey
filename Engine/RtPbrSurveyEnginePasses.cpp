@@ -164,6 +164,10 @@ void RtPbrSurveyEngine::AddFrameScenePasses(const Engine::PathTracingReconstruct
             {
                 AddPass(MakeDebugLinePass());
             }
+            if (m_proceduralGridSettings.enabled && m_renderingPath != RenderingPath::PathTracing)
+            {
+                AddPass(MakeProceduralGridPass());
+            }
             if (m_particleSettings.enabled)
             {
                 AddPass(MakeParticlePass());
@@ -1653,6 +1657,18 @@ auto RtPbrSurveyEngine::MakeParticlePass() -> RenderPass
         .Rtv(RtvName::LightPass)
         .Dsv(DsvName::Depth)
         .Operation(Op::Particle, &RtPbrSurveyEngine::ExecuteParticlePass)
+        .Build();
+}
+
+auto RtPbrSurveyEngine::MakeProceduralGridPass() -> RenderPass
+{
+    return m_renderGraphRuntime.Authoring()
+        .CreatePass(L"ProceduralGridPass")
+        .Reads({{kDepthStencilResourceName, D3D12_RESOURCE_STATE_DEPTH_READ}})
+        .Writes({{kLightPassRenderTargetResourceName, D3D12_RESOURCE_STATE_RENDER_TARGET}})
+        .Rtv(RtvName::LightPass)
+        .Dsv(DsvName::Depth)
+        .Operation(Op::ProceduralGrid, &RtPbrSurveyEngine::ExecuteProceduralGridPass)
         .Build();
 }
 

@@ -1910,7 +1910,7 @@ bool RtPbrSurveyApp::DrawParticleTestUi()
         ImGui::SliderInt("Particle", &m_selectedParticleTestMarker, 0, _countof(m_particleTestMarkers) - 1);
         ParticleTestMarker& marker = m_particleTestMarkers[m_selectedParticleTestMarker];
         changed |= ImGui::DragFloat3("Position (XYZ)", &marker.position.x, 0.025f);
-        changed |= ImGui::DragFloat("Diameter (world units)", &marker.diameter, 0.01f, 0.01f, 5.0f,
+        changed |= ImGui::DragFloat("Diameter (world units)", &marker.diameter, 0.01f, 0.01f, 10000.0f,
                                     "%.2f", ImGuiSliderFlags_AlwaysClamp);
         changed |= ImGui::ColorEdit4("RGBA", &marker.color.x);
         if (m_useParticleTestBillboards && !pathTracing)
@@ -1921,6 +1921,34 @@ bool RtPbrSurveyApp::DrawParticleTestUi()
         else
         {
             changed |= ImGui::Checkbox("Depth test", &m_particleTestDepth);
+        }
+        ImGui::SeparatorText("3D Grid");
+        if (pathTracing)
+        {
+            ImGui::TextUnformatted("Grid is available in raster rendering.");
+        }
+        ImGui::BeginDisabled(pathTracing);
+        ImGui::Checkbox("Show grid", &m_particleTestGridEnabled);
+        ImGui::DragFloat("Cell spacing", &m_particleTestGridSpacing, 0.01f, 0.01f, 1000.0f,
+                         "%.2f", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::InputInt("Half extent", &m_particleTestGridHalfExtent);
+        m_particleTestGridHalfExtent = (std::clamp)(m_particleTestGridHalfExtent, 1, 18918);
+        ImGui::DragFloat("Line width (pixels)", &m_particleTestGridLineWidth, 0.1f, 0.5f, 128.0f,
+                         "%.1f", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::ColorEdit4("Grid RGBA", m_particleTestGridColor);
+        ImGui::InputInt("Grid max lines", &m_particleTestGridMaxLines);
+        m_particleTestGridMaxLines = (std::clamp)(m_particleTestGridMaxLines, 1, 715827882);
+        ImGui::EndDisabled();
+        const unsigned long long side = static_cast<unsigned long long>(m_particleTestGridHalfExtent) * 2ull + 1ull;
+        const unsigned long long requestedLines = 3ull * side * side;
+        if (requestedLines > static_cast<unsigned long long>(m_particleTestGridMaxLines))
+        {
+            ImGui::Text("Showing %d of %llu grid lines. Increase the limit for a denser grid.",
+                        m_particleTestGridMaxLines, requestedLines);
+        }
+        else
+        {
+            ImGui::Text("Showing all %llu grid lines.", requestedLines);
         }
         if (pathTracing)
         {
@@ -4849,6 +4877,15 @@ void RtPbrSurveyApp::UpdateUiFrame()
     const bool particleTestActive =
         m_appMode == AppMode::Running && m_loadedScene != nullptr && m_loadedScene == m_particleTestScene;
     const bool edited = particleTestActive && m_debugUiVisible && DrawParticleTestUi();
+    Engine::ProceduralGridDesc gridSettings;
+    gridSettings.enabled = particleTestActive && m_particleTestGridEnabled &&
+                           m_renderingPath != RtPbrSurveyEngine::RenderingPath::PathTracing;
+    gridSettings.spacing = m_particleTestGridSpacing;
+    gridSettings.halfExtent = static_cast<unsigned int>((std::max)(1, m_particleTestGridHalfExtent));
+    gridSettings.lineWidthPixels = m_particleTestGridLineWidth;
+    std::copy_n(m_particleTestGridColor, 4, gridSettings.color);
+    gridSettings.maxLineCount = static_cast<unsigned int>(m_particleTestGridMaxLines);
+    m_sceneRenderer.SetProceduralGridSettings(gridSettings);
     const bool useBillboards = particleTestActive && m_useParticleTestBillboards &&
                               m_renderingPath != RtPbrSurveyEngine::RenderingPath::PathTracing;
     const bool useCrossMarkers = particleTestActive && !useBillboards;

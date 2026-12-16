@@ -3256,6 +3256,14 @@ void RtPbrSurveyEngine::LoadAssets()
             CD3DX12_SHADER_BYTECODE(particlePs.data, particlePs.size));
     }
     {
+        const ShaderBytecode gridVs = LoadShaderBytecode(L"shaders_ProceduralGrid_VSMain.cso");
+        const ShaderBytecode gridPs = LoadShaderBytecode(L"shaders_ProceduralGrid_PSMain.cso");
+        m_proceduralGridPass.Create(
+            m_graphicsDevice.Device(),
+            CD3DX12_SHADER_BYTECODE(gridVs.data, gridVs.size),
+            CD3DX12_SHADER_BYTECODE(gridPs.data, gridPs.size));
+    }
+    {
         const ShaderBytecode svgfTemporal = LoadShaderBytecode(L"shaders_SvgfDenoiser_TemporalMain.cso");
         const ShaderBytecode svgfAtrous = LoadShaderBytecode(L"shaders_SvgfDenoiser_AtrousMain.cso");
         m_svgfDenoiser.Create(m_graphicsDevice.Device(),
@@ -9358,6 +9366,17 @@ void RtPbrSurveyEngine::ExecuteParticlePass(const RenderPass& pass)
     m_particlePass.RecordDraw(m_commandList.Get(), drawDesc);
     ID3D12DescriptorHeap* heaps[] = {m_heap.Get()};
     m_commandList->SetDescriptorHeaps(_countof(heaps), heaps);
+    m_commandList->SetGraphicsRootSignature(m_rootSignature.Get());
+}
+
+void RtPbrSurveyEngine::ExecuteProceduralGridPass(const RenderPass& pass)
+{
+    UNREFERENCED_PARAMETER(pass);
+
+    const Engine::SceneViewport viewport = ResolvedSceneViewport();
+    m_proceduralGridPass.RecordDraw(
+        m_commandList.Get(), m_constantBufferData.viewProjection, viewport.width, viewport.height,
+        m_proceduralGridSettings);
     m_commandList->SetGraphicsRootSignature(m_rootSignature.Get());
 }
 

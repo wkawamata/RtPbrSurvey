@@ -254,6 +254,12 @@ private:
     bool m_useParticleTestBillboards = false;
     bool m_particleTestBillboardsActive = false;
     bool m_particleTestAdditive = false;
+    bool m_particleTestGridEnabled = true;
+    float m_particleTestGridSpacing = 1.0f;
+    float m_particleTestGridLineWidth = 1.5f;
+    float m_particleTestGridColor[4] = {0.35f, 0.4f, 0.48f, 0.8f};
+    int m_particleTestGridHalfExtent = 10;
+    int m_particleTestGridMaxLines = 10000;
 
     std::vector<RtPbrSurvey::DebugLineHandle> m_sceneEditorSelectionLineHandles;
 
