@@ -47,3 +47,32 @@
 
 - 所見: この視点では1,323本は平均0.014 ms。9,747本は平均0.184 ms、最大2.588 msで、上限付近の負荷は平均だけでは判断できない。カメラ位置や画面上で格子が占める面積を変えた場合は未測定。
 - 終了: 各計測プロセスの終了を待ってから次の条件を起動した。計測用の一時変更を戻し、通常のDebug x64を再ビルドした。
+
+## define-fluid-build-layout
+
+- 予定: RtFluidEngineの配置、公開API、Visual Studioビルド、RtPbrSurveyとの接続方法を決め、基盤作成の承認に出す。
+- 実施: Phase 0資料と現行のRtPbrSurveyのMSBuild・CMake構成を照合した。既存のMSBuildは単独EXEを作る。CMakeには外部ホスト用の静的ライブラリ RtPbrSurvey::SceneRenderer があるため、統合ホストはこのターゲットを使う。
+
+### 配置と公開ヘッダー
+
+| 親リポジトリ内のパス | 役割 |
+| --- | --- |
+| CMakeLists.txt、CMakePresets.json | VS用生成設定と統合オプション。 |
+| RtFluidEngine/CMakeLists.txt | C++20の静的ライブラリ RtFluidEngine と別名 RtFluid::Engine を定義。 |
+| RtFluidEngine/Include/RtFluid/ | 利用側が参照するヘッダー。最小構成では FluidEngine.h と FluidTypes.h。 |
+| RtFluidEngine/Source/、RtFluidEngine/Shaders/ | DX12実装、内部ヘッダー、計算用HLSL。 |
+| Application/FluidDebugViewer/ | 将来の統合EXE。シーン、入力、粒子描画への接続を担当。 |
+| RtPbrSurvey/ | 固定コミットを参照するGitサブモジュール。 |
+| docs/codex/ | ブランチ別の作業予定と実施状況。 |
+
+- 公開APIは初期化、固定時間刻みの計算コマンド記録、リセット、出力バッファ参照を扱う予定。公開型は標準C++型と必要最小限のD3D12インターフェースに絞る。具体的な粒子レイアウト、リソース状態、寿命は design-particle-buffer-handoff で決める。
+- 初回はホストが持つDeviceとDIRECT Queueを使い、ホストが実行順と完了Fenceを管理する。統合時は同一Device上のバッファを利用する。描画側への変換や接続はホストに置き、CPUへの粒子読み戻しは行わない。既存の SetParticleSystem だけで外部GPUバッファを直接描けるかは確認が必要。
+
+### Visual Studioと参照方法
+
+- CMakeをビルド定義の正本とし、Visual Studio 2022のジェネレーターでx64・v143のソリューションを生成する。DebugとReleaseに対応する。生成された .sln、.vcxproj、ビルド出力はGit管理外とする。生成設定とビルド手順は後続タスクで記録する。
+- 初回の既定構成はRtFluidEngine単体。サブモジュールがなくても構成でき、Windows SDKのD3D12ヘッダーを使う。計算シェーダーが必要になる段階で、Engine側のDXC取得方法と出力先を定義する。
+- 統合構成を有効にしたときだけ、親のCMakeから RtPbrSurvey を add_subdirectory し、FluidDebugViewer が RtFluid::Engine と RtPbrSurvey::SceneRenderer を PRIVATE でリンクする。描画側のシェーダー・DLLの配置は既存の rtpbrsurvey_copy_runtime_files を使用候補とし、アセット探索とSDKの復元を統合ビルド時に確認する。
+- RtFluidEngineにはRtPbrSurveyのヘッダー、ターゲット、アセット、パッケージパスを渡さない。RtPbrSurveyの単独ビルドも維持する。依存方向は FluidDebugViewer → RtFluidEngine、および FluidDebugViewer → RtPbrSurvey::SceneRenderer。
+- 完了条件: 承認後の scaffold-fluid-engine で、サブモジュール未取得の状態からVS 2022 x64のDebug・Releaseを構成し、RtFluidEngineをビルドできること。統合ホストとサブモジュール追加は別途承認対象。
+- 検証: 既存ソースとビルド定義の確認まで。新規プロジェクトの生成・ビルド・実行は未実施。
