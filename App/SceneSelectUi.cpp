@@ -28,12 +28,15 @@ void DrawSceneSelectUi(RtPbrSurveyApp& app, bool& evaluationCasesWindowOpen)
     }
     ImGui::Separator();
 
+    static std::vector<std::filesystem::path> sceneFiles =
+        FindSavedSceneFiles(std::filesystem::current_path() / "Assets");
+    static std::filesystem::path selectedPath;
+    static std::string loadError;
+    static int sectionIndex = 0;
+    const int prevSelectedSceneIndex = app.m_selectedSceneIndex;
+
     if (ImGui::CollapsingHeader("Saved Scenes", ImGuiTreeNodeFlags_DefaultOpen))
     {
-        static std::vector<std::filesystem::path> sceneFiles =
-            FindSavedSceneFiles(std::filesystem::current_path() / "Assets");
-        static std::filesystem::path selectedPath;
-        static std::string loadError;
         if (ImGui::Button("Refresh##SavedScenes"))
         {
             sceneFiles = FindSavedSceneFiles(std::filesystem::current_path() / "Assets");
@@ -52,27 +55,11 @@ void DrawSceneSelectUi(RtPbrSurveyApp& app, bool& evaluationCasesWindowOpen)
                 {
                     selectedPath = path;
                     loadError.clear();
+                    sectionIndex = 0;
                 }
                 ImGui::PopID();
             }
             ImGui::EndListBox();
-        }
-        ImGui::BeginDisabled(selectedPath.empty());
-        const bool run = ImGui::Button("Run##SavedScenes");
-        ImGui::EndDisabled();
-        if (run)
-        {
-            try
-            {
-                app.OpenFileScene(selectedPath);
-                loadError.clear();
-                ImGui::End();
-                return;
-            }
-            catch (const std::exception& error)
-            {
-                loadError = error.what();
-            }
         }
         if (!loadError.empty())
         {
@@ -149,12 +136,6 @@ void DrawSceneSelectUi(RtPbrSurveyApp& app, bool& evaluationCasesWindowOpen)
         }
         ImGui::EndCombo();
     }
-    ImGui::BeginDisabled(!viewerSelectionActive);
-    if (ImGui::Button("Load Scene"))
-    {
-        app.BeginMenuSceneLoad();
-    }
-    ImGui::EndDisabled();
     ImGui::PopID();
 
     ImGui::Dummy(ImVec2(0.0f, 4.0f));
@@ -185,12 +166,6 @@ void DrawSceneSelectUi(RtPbrSurveyApp& app, bool& evaluationCasesWindowOpen)
         }
         ImGui::EndCombo();
     }
-    ImGui::BeginDisabled(!benchmarkSelectionActive);
-    if (ImGui::Button("Load Scene"))
-    {
-        app.BeginMenuSceneLoad();
-    }
-    ImGui::EndDisabled();
     ImGui::PopID();
 
     ImGui::Dummy(ImVec2(0.0f, 4.0f));
@@ -231,12 +206,72 @@ void DrawSceneSelectUi(RtPbrSurveyApp& app, bool& evaluationCasesWindowOpen)
     {
         ImGui::TreePop();
     }
-    ImGui::BeginDisabled(!demoSelectionActive);
-    if (ImGui::Button("Load Scene"))
+
+    if (app.m_selectedSceneIndex != prevSelectedSceneIndex)
     {
-        app.BeginMenuSceneLoad();
+        if (app.m_selectedSceneIndex < benchmarkStart)
+        {
+            sectionIndex = 1;
+        }
+        else if (app.m_selectedSceneIndex < demoSceneStart)
+        {
+            sectionIndex = 2;
+        }
+        else if (app.m_selectedSceneIndex < sceneCount)
+        {
+            sectionIndex = 3;
+        }
     }
+
+    ImGui::Separator();
+    constexpr const char* kSectionNames[] = { "Saved Scenes", "glTF Viewer", "glTF Grid Benchmark", "Demo Scenes" };
+    ImGui::Text("対象セクション");
+    if (ImGui::BeginCombo("##section", kSectionNames[sectionIndex]))
+    {
+        for (int i = 0; i < 4; ++i)
+        {
+            const bool selected = sectionIndex == i;
+            if (ImGui::Selectable(kSectionNames[i], selected))
+            {
+                sectionIndex = i;
+            }
+            if (selected)
+            {
+                ImGui::SetItemDefaultFocus();
+            }
+        }
+        ImGui::EndCombo();
+    }
+
+    const bool selectionActive =
+        sectionIndex == 0 ? !selectedPath.empty()
+        : sectionIndex == 1 ? viewerSelectionActive
+        : sectionIndex == 2 ? benchmarkSelectionActive
+                            : demoSelectionActive;
+    ImGui::BeginDisabled(!selectionActive);
+    const bool loadAndRun = ImGui::Button("Load & Run");
     ImGui::EndDisabled();
+    if (loadAndRun)
+    {
+        if (sectionIndex == 0)
+        {
+            try
+            {
+                app.OpenFileScene(selectedPath);
+                loadError.clear();
+                ImGui::End();
+                return;
+            }
+            catch (const std::exception& error)
+            {
+                loadError = error.what();
+            }
+        }
+        else
+        {
+            app.BeginMenuSceneLoad();
+        }
+    }
 
     const bool hasLoadedScene = app.m_loadedSceneIndex >= 0;
     const bool selectedSceneIsLoaded = hasLoadedScene && app.m_selectedSceneIndex == app.m_loadedSceneIndex;
