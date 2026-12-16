@@ -2488,11 +2488,15 @@ void RtPbrSurveyEngine::InvalidatePathTracingHistory(PathTracingResetReason reas
     m_pathTracingRuntimeState.accumulatedSampleCount = 0;
     // Reset image accumulation without repeating the same per-pixel samples
     // when the temporal denoiser keeps its history across camera motion.
+    // SVGF preserves its history on camera motion (above), so it must also
+    // keep the sample sequence; otherwise every frame while the camera moves
+    // reuses sample index 0 and the noise pattern locks to the screen.
     const auto backend = Engine::EffectivePathTracingBackend(m_pathTracingSettings.reconstructionBackend,
                                                            m_pathTracingSettings.nrdPreview);
     const bool preserveSampling = reason == PathTracingResetReason::Camera &&
         !m_pathTracingSettings.resetSamplingSequenceOnCameraMotion &&
         (backend == Engine::PathTracingReconstructionBackend::Native ||
+         backend == Engine::PathTracingReconstructionBackend::Svgf ||
          (backend == Engine::PathTracingReconstructionBackend::Nrd && preserveCamera));
     if (!preserveRr && !preserveSampling)
     {
