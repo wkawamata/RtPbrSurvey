@@ -67,6 +67,7 @@
 #include "Renderer/DiffuseEnvironmentVisibilityPass.h"
 #include "Shared/DiffuseEnvironmentVisibility.h"
 #include "Renderer/DebugLinePass.h"
+#include "Renderer/ProceduralGridPass.h"
 #include "Runtime/DebugLine.h"
 #include "Renderer/RayReconstructionSupport.h"
 #include "Renderer/TemporalUpscalerSupport.h"
@@ -636,6 +637,7 @@ public:
     bool UpdateDebugLine(RtPbrSurvey::DebugLineHandle handle, const RtPbrSurvey::DebugLineDesc& desc);
     void RemoveDebugLine(RtPbrSurvey::DebugLineHandle handle);
     void ClearDebugLines();
+    void SetProceduralGridSettings(const Engine::ProceduralGridDesc& settings) { m_proceduralGridSettings = settings; }
 
 private:
     static constexpr UINT kFrameCount = kSwapChainBufferCount;
@@ -1449,6 +1451,8 @@ private:
     Engine::StreamlineEvaluateResult m_temporalUpscalerLastEvaluateResult;
     Engine::ToneMapPass m_toneMapPass;
     Engine::DebugLinePass m_debugLinePass;
+    Engine::ProceduralGridPass m_proceduralGridPass;
+    Engine::ProceduralGridDesc m_proceduralGridSettings;
 
     ComPtr<ID3D12GraphicsCommandList> m_commandList;
     UINT m_rtvDescriptorSize;
@@ -2123,6 +2127,7 @@ private:
     RenderPass MakeReflectionRayHitDebugPass();
     RenderPass MakeShadowMaskDebugPass();
     RenderPass MakeDebugLinePass();
+    RenderPass MakeProceduralGridPass();
     RenderPass MakeImGuiPass();
     RenderPass MakeScreenshotPass();
     void BuildRenderPasses(FramePasses passes);
@@ -2234,6 +2239,7 @@ private:
     void ExecuteReflectionRayHitDebugPass(const RenderPass& pass);
     void ExecuteShadowMaskDebugPass(const RenderPass& pass);
     void ExecuteDebugLinePass(const RenderPass& pass);
+    void ExecuteProceduralGridPass(const RenderPass& pass);
     void ExecuteImGuiPass(const RenderPass& pass);
     void ExecuteScreenshotPass(const RenderPass& pass);
     void RecordDebugDumpPass();

@@ -615,6 +615,11 @@ namespace RtPbrSurvey
         m_engine.RemoveDebugLine(handle);
     }
 
+    void SceneRenderer::SetProceduralGridSettings(const Engine::ProceduralGridDesc& settings)
+    {
+        m_engine.SetProceduralGridSettings(settings);
+    }
+
     void SceneRenderer::ClearDebugLines()
     {
         m_engine.ClearDebugLines();

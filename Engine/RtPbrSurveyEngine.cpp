@@ -3065,6 +3065,11 @@ void RtPbrSurveyEngine::LoadAssets()
     CreateSpecularDebugRayQueryRootSignature();
     CreateRayQueryTlasDebugRootSignature();
     {
+        const ShaderBytecode gridVs = LoadShaderBytecode(L"shaders_ProceduralGrid_VSMain.cso");
+        const ShaderBytecode gridPs = LoadShaderBytecode(L"shaders_ProceduralGrid_PSMain.cso");
+        m_proceduralGridPass.Create(m_graphicsDevice.Device(),
+                                    CD3DX12_SHADER_BYTECODE(gridVs.data, gridVs.size),
+                                    CD3DX12_SHADER_BYTECODE(gridPs.data, gridPs.size));
         const ShaderBytecode debugLineVs = LoadShaderBytecode(L"shaders_DebugLine_VSMain.cso");
         const ShaderBytecode debugLinePs = LoadShaderBytecode(L"shaders_DebugLine_PSMain.cso");
         m_debugLinePass.Create(
@@ -8735,6 +8740,14 @@ void RtPbrSurveyEngine::ExecuteShadowMaskDebugPass(const RenderPass& pass)
     UNREFERENCED_PARAMETER(pass);
 
     Engine::RecordShadowMaskDebugPass(m_commandList.Get());
+}
+
+void RtPbrSurveyEngine::ExecuteProceduralGridPass(const RenderPass&)
+{
+    const Engine::SceneViewport viewport = ResolvedSceneViewport();
+    m_proceduralGridPass.RecordDraw(m_commandList.Get(), m_constantBufferData.viewProjection,
+                                   viewport.width, viewport.height, m_proceduralGridSettings);
+    m_commandList->SetGraphicsRootSignature(m_rootSignature.Get());
 }
 
 void RtPbrSurveyEngine::ExecuteDebugLinePass(const RenderPass& pass)

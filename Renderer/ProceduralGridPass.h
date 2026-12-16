@@ -1,0 +1,38 @@
+#pragma once
+
+#include <d3d12.h>
+#include <wrl/client.h>
+#include <DirectXMath.h>
+
+namespace Engine
+{
+
+struct ProceduralGridDesc
+{
+    bool enabled = false;
+    bool xzPlane = false;
+    float origin[3] = {0.0f, 0.0f, 0.0f};
+    float spacing = 1.0f;
+    unsigned int halfExtent = 10;
+    float lineWidthPixels = 1.5f;
+    float color[4] = {0.35f, 0.4f, 0.48f, 0.8f};
+    unsigned int maxLineCount = 10000;
+};
+
+class ProceduralGridPass
+{
+public:
+    void Create(ID3D12Device* device, D3D12_SHADER_BYTECODE vertexShader, D3D12_SHADER_BYTECODE pixelShader);
+    void RecordDraw(
+        ID3D12GraphicsCommandList* commandList,
+        const DirectX::XMFLOAT4X4& viewProjection,
+        unsigned int viewportWidth,
+        unsigned int viewportHeight,
+        const ProceduralGridDesc& desc) const;
+
+private:
+    Microsoft::WRL::ComPtr<ID3D12RootSignature> m_rootSignature;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> m_pipelineState;
+};
+
+} // namespace Engine

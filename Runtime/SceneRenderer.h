@@ -149,6 +149,7 @@ namespace RtPbrSurvey
         bool UpdateDebugLine(DebugLineHandle handle, const DebugLineDesc& desc);
         void RemoveDebugLine(DebugLineHandle handle);
         void ClearDebugLines();
+        void SetProceduralGridSettings(const Engine::ProceduralGridDesc& settings);
 
         RtPbrSurveyEngine& EngineForDebugTools();
         const RtPbrSurveyEngine& EngineForDebugTools() const;

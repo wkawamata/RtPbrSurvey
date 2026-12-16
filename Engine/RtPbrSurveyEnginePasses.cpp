@@ -155,6 +155,10 @@ void RtPbrSurveyEngine::AddFrameScenePasses(const Engine::PathTracingReconstruct
         if (!m_rasterBenchmarkMode)
         {
             AddPass(MakeDebugLinePass());
+            if (m_proceduralGridSettings.enabled && m_renderingPath != RenderingPath::PathTracing)
+            {
+                AddPass(MakeProceduralGridPass());
+            }
         }
         if (ShouldRunTemporalUpscaler())
         {
@@ -1545,6 +1549,18 @@ auto RtPbrSurveyEngine::MakeReflectionRayHitDebugPass() -> RenderPass
     }
 
     return builder.Build();
+}
+
+auto RtPbrSurveyEngine::MakeProceduralGridPass() -> RenderPass
+{
+    return m_renderGraphRuntime.Authoring()
+        .CreatePass(L"ProceduralGridPass")
+        .Reads({{kDepthStencilResourceName, D3D12_RESOURCE_STATE_DEPTH_READ}})
+        .Writes({{kLightPassRenderTargetResourceName, D3D12_RESOURCE_STATE_RENDER_TARGET}})
+        .Rtv(RtvName::LightPass)
+        .Dsv(DsvName::Depth)
+        .Operation("ProceduralGrid", &RtPbrSurveyEngine::ExecuteProceduralGridPass)
+        .Build();
 }
 
 auto RtPbrSurveyEngine::MakeDebugLinePass() -> RenderPass
