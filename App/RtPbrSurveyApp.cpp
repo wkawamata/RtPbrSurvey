@@ -4361,6 +4361,20 @@ void RtPbrSurveyApp::ExecuteOpenSelectedScene(bool cpuDataLoaded)
     m_sceneConfig.LoadAndApplyForScene(
         m_selectedSceneIndex, *this, m_sceneRenderer.EngineForDebugTools(), LoadedScene());
 
+    if (&LoadedScene() == m_particleTestScene)
+    {
+        m_renderingPath = RtPbrSurveyEngine::RenderingPath::Deferred;
+        m_renderViewMode = RtPbrSurveyEngine::RenderViewMode::LightPass;
+        m_iblEnabled = false;
+        m_lightingParams.skyboxEnabled = false;
+
+        RtPbrSurveyEngine::LightingParams lightingParams = m_lightingParams;
+        lightingParams.iblIntensity = 0.0f;
+        m_sceneRenderer.SetLightingParams(lightingParams);
+        m_sceneRenderer.SetRenderingPath(m_renderingPath);
+        m_sceneRenderer.SetRenderViewMode(m_renderViewMode);
+    }
+
     m_displayInstanceCount = LoadedScene().DisplayInstanceCount();
     m_sceneRenderer.SetDisplayInstanceCount(m_displayInstanceCount);
     ApplyRayReconstructionCommandLineOverrides();

@@ -23,3 +23,11 @@
 - ホイールでカメラを近づけ、格子が画面の大部分に拡大する距離まで確認した。その範囲では修正前のような異常な線の伸びを確認しなかった。
 - 描画モード、IBL、Skyboxの個別設定値と、カメラが格子を通過するときの挙動は未確認。
 - 通常視点、OFF、近距離の画像をチャットで共有。撮影用に起動したプロセスが終了したことを確認した。
+
+## set-particle-test-defaults
+
+- 予定: Particle Testを開いたときにDeferred、IBL OFF、Show Skybox OFFを適用し、起動時のUIで確認する。
+- 実施: App/RtPbrSurveyApp.cppのシーン開始処理で、保存設定を読んだ後にParticle Testの初期値を適用した。Deferredの表示はLitから開始し、明示されたコマンドライン指定は後から適用する。
+- ビルド: Visual Studio 2022 Debug x64成功。既存のMSB4011とMSB8029の警告あり。
+- 実機: 新規起動してParticle Testを開き、設定値を操作せずにRenderingとImage Based Lightingを展開した。DeferredとLitの選択、IBL EnabledとShow Skyboxのチェックが外れていることを確認し、撮影した。
+- 終了: 確認用アプリを閉じ、プロセスが終了したことを確認した。
