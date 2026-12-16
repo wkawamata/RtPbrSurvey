@@ -85,6 +85,7 @@ cbuffer PathTracingConstants : register(b1)
 };
 
 static const uint hitNormalSource = 0;
+#define RTPBRSURVEY_PACKED_PT_VERTEX 1
 #include "SceneRayQuery.hlsli"
 #include "PathTracingSampling.hlsli"
 #include "ThinTransmission.hlsli"
