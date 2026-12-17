@@ -6809,6 +6809,12 @@ void RtPbrSurveyEngine::SetParticleSystem(const RtPbrSurvey::ParticleSystemSetti
     m_particleSettingsDirty = true;
 }
 
+void RtPbrSurveyEngine::SetParticleGpuProducer(ParticleGpuProducer producer)
+{
+    m_particleGpuProducer = std::move(producer);
+    m_particleSettingsDirty = true;
+}
+
 void RtPbrSurveyEngine::ApplyPendingParticleSettings()
 {
     if (!m_particleSettingsDirty)
@@ -6826,6 +6832,10 @@ void RtPbrSurveyEngine::ApplyPendingParticleSettings()
         return;
     }
     m_particlePass.CreateBuffers(m_graphicsDevice.Device(), m_particleSettings.capacity);
+    if (m_particleGpuProducer)
+    {
+        return;
+    }
 
     // Record the initial upload on the engine command list and wait for
     // it, mirroring ReloadSceneResources. BeginFrame resets the list again
@@ -9363,6 +9373,12 @@ void RtPbrSurveyEngine::ExecuteParticlePass(const RenderPass& pass)
     drawDesc.cameraUp = {view.m[0][1], view.m[1][1], view.m[2][1]};
     drawDesc.cameraPosition = m_constantBufferData.cameraPosition;
     drawDesc.blendMode = m_particleSettings.blendMode;
+    if (m_particleGpuProducer)
+    {
+        m_particlePass.PrepareForExternalWrite(m_commandList.Get());
+        m_particleGpuProducer(*m_commandList.Get(), *m_particlePass.ParticleBuffer(), *m_particlePass.ArgsBuffer(),
+                              m_particlePass.Capacity());
+    }
     m_particlePass.RecordDraw(m_commandList.Get(), drawDesc);
     ID3D12DescriptorHeap* heaps[] = {m_heap.Get()};
     m_commandList->SetDescriptorHeaps(_countof(heaps), heaps);

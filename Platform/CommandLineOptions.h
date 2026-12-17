@@ -83,6 +83,7 @@ struct CommandLineOptions
     bool benchmarkReverseDrawOrder = false;
     std::wstring autoSelectGltfAssetName;
     bool autoSelectHybridReflectionEstimatorTest = false;
+    bool autoSelectParticleTest = false;
     std::wstring evaluationCaseName;
     std::filesystem::path sceneFilePath;
     std::filesystem::path renderPresetPath;

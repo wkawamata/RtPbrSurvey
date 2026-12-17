@@ -918,6 +918,15 @@ dxc.exe -nologo -Tps_6_0 -E"PSMain" -Zi -Qembed_debug -Fo"$(OutDir)%(Filename)_P
   <ItemGroup>
     <RuntimeAsset Include="$(ProjectDir)Assets\**\*" />
   </ItemGroup>
+  <ItemDefinitionGroup Condition="'$(RtFluidRoot)'!=''">
+    <ClCompile>
+      <PreprocessorDefinitions>RTPBRSURVEY_WITH_RTFLUID;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(RtFluidRoot)\RtFluidEngine\Include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <AdditionalDependencies>$(RtFluidRoot)\out\build\vs2022-x64\RtFluidEngine\$(Configuration)\RtFluidEngine.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
     <Import Project="packages\Microsoft.Direct3D.D3D12.1.618.3\build\native\Microsoft.Direct3D.D3D12.targets" Condition="Exists('packages\Microsoft.Direct3D.D3D12.1.618.3\build\native\Microsoft.Direct3D.D3D12.targets')" />

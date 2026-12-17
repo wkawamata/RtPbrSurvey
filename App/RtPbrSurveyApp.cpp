@@ -57,12 +57,19 @@ public:
         m_builder.Clear();
         const Engine::SceneMeshId cube = m_builder.AddCube(1.0f);
         const uint32_t floor = m_builder.AddSolidColorMaterial(70, 76, 86, 255);
+#ifndef RTPBRSURVEY_WITH_RTFLUID
         const uint32_t blocker = m_builder.AddSolidColorMaterial(130, 140, 155, 255);
+#endif
         const uint32_t backdrop = m_builder.AddSolidColorMaterial(24, 28, 36, 255);
+#ifdef RTPBRSURVEY_WITH_RTFLUID
+        m_builder.AddInstance(cube, DirectX::XMMatrixScaling(2.0f, 0.1f, 2.0f) *
+            DirectX::XMMatrixTranslation(0.0f, -1.05f, 0.0f), floor);
+#else
         m_builder.AddInstance(cube, DirectX::XMMatrixScaling(8.0f, 0.1f, 8.0f) *
             DirectX::XMMatrixTranslation(0.0f, -0.7f, 0.0f), floor);
         m_builder.AddInstance(cube, DirectX::XMMatrixScaling(0.85f, 1.2f, 0.35f) *
             DirectX::XMMatrixTranslation(0.0f, -0.05f, 0.0f), blocker);
+#endif
         m_builder.AddInstance(cube, DirectX::XMMatrixScaling(16.0f, 8.0f, 0.1f) *
             DirectX::XMMatrixTranslation(0.0f, 2.0f, -4.0f), backdrop);
         Reset();
@@ -612,7 +619,7 @@ void RtPbrSurveyApp::OnInit()
     }
     else if (!m_commandLineOptions.benchmarkReportPath.empty() || m_commandLineOptions.autoSelectGltfDamagedHelmet ||
         !m_commandLineOptions.autoSelectGltfAssetName.empty() ||
-        m_commandLineOptions.autoSelectHybridReflectionEstimatorTest ||
+        m_commandLineOptions.autoSelectHybridReflectionEstimatorTest || m_commandLineOptions.autoSelectParticleTest ||
         !m_commandLineOptions.evaluationCaseName.empty())
     {
         if (!m_commandLineOptions.evaluationCaseName.empty())
@@ -647,6 +654,16 @@ void RtPbrSurveyApp::OnInit()
         else if (!m_commandLineOptions.benchmarkReportPath.empty())
         {
             m_selectedSceneIndex = m_gltfViewerCount;
+        }
+        else if (m_commandLineOptions.autoSelectParticleTest)
+        {
+            const auto scene = std::find_if(m_sampleScenes.begin(), m_sampleScenes.end(),
+                                            [this](const auto& candidate) { return candidate.get() == m_particleTestScene; });
+            if (scene == m_sampleScenes.end())
+            {
+                throw std::runtime_error("Particle Test scene is unavailable.");
+            }
+            m_selectedSceneIndex = static_cast<int>(std::distance(m_sampleScenes.begin(), scene));
         }
         else if (m_commandLineOptions.autoSelectHybridReflectionEstimatorTest)
         {
@@ -1894,6 +1911,13 @@ bool RtPbrSurveyApp::DrawParticleTestUi()
     if (ImGui::Begin("Particle Test###ParticleTestControls"))
     {
         const bool pathTracing = m_renderingPath == RtPbrSurveyEngine::RenderingPath::PathTracing;
+#ifdef RTPBRSURVEY_WITH_RTFLUID
+        ImGui::TextUnformatted(pathTracing ? "GPU box requires raster rendering." : "GPU box: 512 particles, 120 steps/s");
+        if (ImGui::Button("Reset GPU particles"))
+        {
+            m_boxResetRequested = true;
+        }
+#else
         if (!pathTracing)
         {
             int display = m_useParticleTestBillboards ? 1 : 0;
@@ -1922,6 +1946,7 @@ bool RtPbrSurveyApp::DrawParticleTestUi()
         {
             changed |= ImGui::Checkbox("Depth test", &m_particleTestDepth);
         }
+#endif
         ImGui::SeparatorText("3D Grid");
         if (pathTracing)
         {
@@ -4890,7 +4915,62 @@ void RtPbrSurveyApp::UpdateUiFrame()
     }
     const bool particleTestActive =
         m_appMode == AppMode::Running && m_loadedScene != nullptr && m_loadedScene == m_particleTestScene;
+#ifdef RTPBRSURVEY_WITH_RTFLUID
+    const bool useGpuBox = particleTestActive && m_renderingPath != RtPbrSurveyEngine::RenderingPath::PathTracing;
+    if (useGpuBox != m_boxParticlesActive)
+    {
+        auto& renderer = m_sceneRenderer.EngineForDebugTools();
+        if (useGpuBox)
+        {
+            if (!m_boxSimulation.ParticleBuffer())
+            {
+                ThrowIfFailed(m_boxSimulation.Initialize(m_graphicsDevice.Device()));
+            }
+            m_boxResetRequested = true;
+            m_particleTestGridHalfExtent = 2;
+            m_particleTestGridSpacing = 0.5f;
+            renderer.SetParticleGpuProducer([this](ID3D12GraphicsCommandList& commands, ID3D12Resource& particles,
+                                                   ID3D12Resource& args, UINT capacity)
+            {
+                if (m_boxResetRequested)
+                {
+                    m_boxSimulation.RecordReset(commands);
+                    m_boxElapsed = 0.0f;
+                    m_boxResetRequested = false;
+                }
+                while (m_boxElapsed >= RtFluid::BoxSimulation::FixedStepSeconds)
+                {
+                    m_boxSimulation.RecordStep(commands);
+                    m_boxElapsed -= RtFluid::BoxSimulation::FixedStepSeconds;
+                }
+                m_boxSimulation.RecordRenderOutput(commands, particles, args, capacity);
+            });
+            RtPbrSurvey::ParticleSystemSettings particles;
+            particles.enabled = true;
+            particles.capacity = RtFluid::BoxSimulation::ParticleCount;
+            m_sceneRenderer.SetParticleSystem(particles);
+        }
+        else
+        {
+            renderer.SetParticleGpuProducer({});
+            m_sceneRenderer.SetParticleSystem({});
+        }
+        m_boxParticlesActive = useGpuBox;
+    }
+    if (useGpuBox && !m_framePaused)
+    {
+        const bool scriptedCapture = m_commandLineOptions.autoSelectParticleTest &&
+                                     !m_commandLineOptions.capturePath.empty();
+        const float elapsed = scriptedCapture ? RtFluid::BoxSimulation::FixedStepSeconds : ImGui::GetIO().DeltaTime;
+        m_boxElapsed = (std::min)(m_boxElapsed + elapsed, 0.1f);
+    }
+    if (particleTestActive && m_debugUiVisible)
+    {
+        DrawParticleTestUi();
+    }
+#else
     const bool edited = particleTestActive && m_debugUiVisible && DrawParticleTestUi();
+#endif
     Engine::ProceduralGridDesc gridSettings;
     gridSettings.enabled = particleTestActive && m_particleTestGridEnabled &&
                            m_renderingPath != RtPbrSurveyEngine::RenderingPath::PathTracing;
@@ -4900,6 +4980,7 @@ void RtPbrSurveyApp::UpdateUiFrame()
     std::copy_n(m_particleTestGridColor, 4, gridSettings.color);
     gridSettings.maxLineCount = static_cast<unsigned int>(m_particleTestGridMaxLines);
     m_sceneRenderer.SetProceduralGridSettings(gridSettings);
+#ifndef RTPBRSURVEY_WITH_RTFLUID
     const bool useBillboards = particleTestActive && m_useParticleTestBillboards &&
                               m_renderingPath != RtPbrSurveyEngine::RenderingPath::PathTracing;
     const bool useCrossMarkers = particleTestActive && !useBillboards;
@@ -4928,6 +5009,7 @@ void RtPbrSurveyApp::UpdateUiFrame()
             ClearParticleTestLines();
         }
     }
+#endif
     DrawMenuSceneLoadDialog();
     m_sceneRenderer.DrawToolUi();
     if (((m_appMode == AppMode::Running && m_debugUiVisible) || m_appMode == AppMode::SceneEditorEdit) &&

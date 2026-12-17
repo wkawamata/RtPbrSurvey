@@ -11,6 +11,10 @@
 
 #pragma once
 
+#ifdef RTPBRSURVEY_WITH_RTFLUID
+#include <RtFluid/BoxSimulation.h>
+#endif
+
 #include "App/DebugUi.h"
 #include "App/EvaluationCaseUi.h"
 #include "App/SceneConfig.h"
@@ -299,6 +303,12 @@ private:
     Platform::CommandLineOptions m_commandLineOptions;
 
     GraphicsDevice m_graphicsDevice;
+#ifdef RTPBRSURVEY_WITH_RTFLUID
+    RtFluid::BoxSimulation m_boxSimulation;
+    bool m_boxParticlesActive = false;
+    bool m_boxResetRequested = true;
+    float m_boxElapsed = 0.0f;
+#endif
     ComPtr<ID3D12DescriptorHeap> m_imguiHeap;
     Engine::ImGuiSystem m_imguiSystem;
     RtPbrSurvey::DebugTextureInspectorManager m_debugTextureInspectors;

@@ -526,6 +526,8 @@ public:
     // upload is recorded on an internal command list and waited on, so
     // this is a scene-load-time call, not a per-frame one.
     void SetParticleSystem(const RtPbrSurvey::ParticleSystemSettings& settings);
+    using ParticleGpuProducer = std::function<void(ID3D12GraphicsCommandList&, ID3D12Resource&, ID3D12Resource&, UINT)>;
+    void SetParticleGpuProducer(ParticleGpuProducer producer);
     void SetProceduralGridSettings(const Engine::ProceduralGridDesc& settings) { m_proceduralGridSettings = settings; }
     void SetCamera(const CameraState& camera);
 #ifdef RTPBRSURVEY_NRD_SDK_DIAGNOSTICS
@@ -1504,6 +1506,7 @@ private:
     Engine::ToneMapPass m_toneMapPass;
     Engine::DebugLinePass m_debugLinePass;
     Engine::ParticleRenderPass m_particlePass;
+    ParticleGpuProducer m_particleGpuProducer;
     RtPbrSurvey::ParticleSystemSettings m_particleSettings;
     bool m_particleSettingsDirty = false;
     Engine::ProceduralGridPass m_proceduralGridPass;
