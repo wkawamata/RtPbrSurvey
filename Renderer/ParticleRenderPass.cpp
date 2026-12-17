@@ -52,12 +52,15 @@ void ParticleRenderPass::Create(
 
 void ParticleRenderPass::CreateRootSignature(ID3D12Device* device)
 {
-    CD3DX12_DESCRIPTOR_RANGE1 srvRange = {};
-    srvRange.Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 0);
+    CD3DX12_DESCRIPTOR_RANGE1 particleSrv = {};
+    particleSrv.Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0);
+    CD3DX12_DESCRIPTOR_RANGE1 spriteSrv = {};
+    spriteSrv.Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 1);
 
-    CD3DX12_ROOT_PARAMETER1 rootParameters[2] = {};
+    CD3DX12_ROOT_PARAMETER1 rootParameters[3] = {};
     rootParameters[0].InitAsConstants(sizeof(ParticleConstants) / sizeof(UINT), 0);
-    rootParameters[1].InitAsDescriptorTable(1, &srvRange);
+    rootParameters[1].InitAsDescriptorTable(1, &particleSrv, D3D12_SHADER_VISIBILITY_VERTEX);
+    rootParameters[2].InitAsDescriptorTable(1, &spriteSrv, D3D12_SHADER_VISIBILITY_PIXEL);
 
     CD3DX12_STATIC_SAMPLER_DESC sampler = {};
     sampler.Init(0);
@@ -320,7 +323,10 @@ void ParticleRenderPass::RecordDraw(
     constants.cameraPosition = desc.cameraPosition;
     constants.useTexture = desc.useTexture ? 1 : 0;
     commandList->SetGraphicsRoot32BitConstants(0, sizeof(ParticleConstants) / sizeof(UINT), &constants, 0);
-    commandList->SetGraphicsRootDescriptorTable(1, m_descriptorHeap->GetGPUDescriptorHandleForHeapStart());
+    const auto heapStart = m_descriptorHeap->GetGPUDescriptorHandleForHeapStart();
+    const UINT descriptorSize = m_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    commandList->SetGraphicsRootDescriptorTable(1, heapStart);
+    commandList->SetGraphicsRootDescriptorTable(2, CD3DX12_GPU_DESCRIPTOR_HANDLE(heapStart, kSpriteSrvSlot, descriptorSize));
     commandList->SetPipelineState(desc.blendMode == RtPbrSurvey::ParticleBlendMode::Additive ?
                                       m_additivePipelineState.Get() :
                                       m_alphaPipelineState.Get());
