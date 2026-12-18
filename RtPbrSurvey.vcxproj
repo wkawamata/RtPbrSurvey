@@ -265,6 +265,7 @@
       <ClInclude Include="App\SavedSceneFiles.h" />
       <ClInclude Include="App\SceneEditorSession.h" />
     <ClInclude Include="App\RtPbrSurveyApp.h" />
+    <ClInclude Include="App\fluid\FluidParticleTest.h" />
     <ClInclude Include="App\SceneConfig.h" />
     <ClInclude Include="App\RenderPresetStore.h" />
     <ClInclude Include="TextureSemantic.h" />
@@ -419,6 +420,9 @@
       <ClCompile Include="App\SceneEditorUi.cpp" />
       <ClCompile Include="App\SceneEditorSession.cpp" />
     <ClCompile Include="App\RtPbrSurveyApp.cpp" />
+    <ClCompile Include="App\fluid\FluidParticleTest.cpp">
+      <ExcludedFromBuild Condition="'$(RtPbrEnableFluid)'!='true'">true</ExcludedFromBuild>
+    </ClCompile>
     <ClCompile Include="App\PathTracingHistoryValidation.cpp" />
     <ClCompile Include="App\SceneConfig.cpp" />
     <ClCompile Include="App\RenderPresetStore.cpp" />
@@ -918,7 +922,7 @@ dxc.exe -nologo -Tps_6_0 -E"PSMain" -Zi -Qembed_debug -Fo"$(OutDir)%(Filename)_P
   <ItemGroup>
     <RuntimeAsset Include="$(ProjectDir)Assets\**\*" />
   </ItemGroup>
-  <ItemDefinitionGroup Condition="'$(RtFluidRoot)'!=''">
+  <ItemDefinitionGroup Condition="'$(RtPbrEnableFluid)'=='true'">
     <ClCompile>
       <PreprocessorDefinitions>RTPBRSURVEY_WITH_RTFLUID;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalIncludeDirectories>$(RtFluidRoot)\RtFluidEngine\Include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
@@ -927,6 +931,11 @@ dxc.exe -nologo -Tps_6_0 -E"PSMain" -Zi -Qembed_debug -Fo"$(OutDir)%(Filename)_P
       <AdditionalDependencies>$(RtFluidRoot)\out\build\vs2022-x64\RtFluidEngine\$(Configuration)\RtFluidEngine.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
+  <Target Name="ValidateRtFluidIntegration" BeforeTargets="PrepareForBuild" Condition="'$(RtPbrEnableFluid)'=='true'">
+    <Error Condition="'$(RtFluidRoot)'==''" Text="Set RtFluidRoot to the RtFluidSurvey source directory to enable fluid rendering." />
+    <Error Condition="!Exists('$(RtFluidRoot)\out\build\vs2022-x64\RtFluidEngine\$(Configuration)\RtFluidEngine.lib')"
+           Text="Build RtFluidEngine for $(Configuration) x64 before building RtPbrSurvey with fluid enabled." />
+  </Target>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
     <Import Project="packages\Microsoft.Direct3D.D3D12.1.618.3\build\native\Microsoft.Direct3D.D3D12.targets" Condition="Exists('packages\Microsoft.Direct3D.D3D12.1.618.3\build\native\Microsoft.Direct3D.D3D12.targets')" />

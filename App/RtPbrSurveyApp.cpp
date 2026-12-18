@@ -50,26 +50,28 @@ namespace
 class ParticleTestScene : public Engine::SampleScene
 {
 public:
-    const char* Name() const override { return "Particle Test"; }
+    explicit ParticleTestScene(bool fluid = false) : m_fluid(fluid) {}
+    const char* Name() const override { return m_fluid ? "Fluid Particle Test" : "Particle Test"; }
 
     void Load() override
     {
         m_builder.Clear();
+#ifdef RTPBRSURVEY_WITH_RTFLUID
+        if (m_fluid)
+        {
+            App::FluidParticleTest::BuildScene(m_builder);
+            Reset();
+            return;
+        }
+#endif
         const Engine::SceneMeshId cube = m_builder.AddCube(1.0f);
         const uint32_t floor = m_builder.AddSolidColorMaterial(70, 76, 86, 255);
-#ifndef RTPBRSURVEY_WITH_RTFLUID
         const uint32_t blocker = m_builder.AddSolidColorMaterial(130, 140, 155, 255);
-#endif
         const uint32_t backdrop = m_builder.AddSolidColorMaterial(24, 28, 36, 255);
-#ifdef RTPBRSURVEY_WITH_RTFLUID
-        m_builder.AddInstance(cube, DirectX::XMMatrixScaling(2.0f, 0.1f, 2.0f) *
-            DirectX::XMMatrixTranslation(0.0f, -1.05f, 0.0f), floor);
-#else
         m_builder.AddInstance(cube, DirectX::XMMatrixScaling(8.0f, 0.1f, 8.0f) *
             DirectX::XMMatrixTranslation(0.0f, -0.7f, 0.0f), floor);
         m_builder.AddInstance(cube, DirectX::XMMatrixScaling(0.85f, 1.2f, 0.35f) *
             DirectX::XMMatrixTranslation(0.0f, -0.05f, 0.0f), blocker);
-#endif
         m_builder.AddInstance(cube, DirectX::XMMatrixScaling(16.0f, 8.0f, 0.1f) *
             DirectX::XMMatrixTranslation(0.0f, 2.0f, -4.0f), backdrop);
         Reset();
@@ -98,6 +100,7 @@ public:
 
 private:
     Engine::SceneBuilder m_builder;
+    bool m_fluid;
 };
 
 const char* RenderingPathMetadataName(RtPbrSurveyEngine::RenderingPath renderingPath)
@@ -658,7 +661,14 @@ void RtPbrSurveyApp::OnInit()
         else if (m_commandLineOptions.autoSelectParticleTest)
         {
             const auto scene = std::find_if(m_sampleScenes.begin(), m_sampleScenes.end(),
-                                            [this](const auto& candidate) { return candidate.get() == m_particleTestScene; });
+                                            [this](const auto& candidate)
+                                            {
+#ifdef RTPBRSURVEY_WITH_RTFLUID
+                                                return candidate.get() == m_fluidParticleTestScene;
+#else
+                                                return candidate.get() == m_particleTestScene;
+#endif
+                                            });
             if (scene == m_sampleScenes.end())
             {
                 throw std::runtime_error("Particle Test scene is unavailable.");
@@ -1912,41 +1922,42 @@ bool RtPbrSurveyApp::DrawParticleTestUi()
     {
         const bool pathTracing = m_renderingPath == RtPbrSurveyEngine::RenderingPath::PathTracing;
 #ifdef RTPBRSURVEY_WITH_RTFLUID
-        ImGui::TextUnformatted(pathTracing ? "GPU box requires raster rendering." : "GPU box: 512 particles, 120 steps/s");
-        if (ImGui::Button("Reset GPU particles"))
+        if (m_loadedScene == m_fluidParticleTestScene)
         {
-            m_boxResetRequested = true;
+            m_fluidParticleTest.DrawControls(!pathTracing);
         }
-#else
-        if (!pathTracing)
+        else
+#endif
         {
-            int display = m_useParticleTestBillboards ? 1 : 0;
-            if (ImGui::Combo("Display", &display, "Cross markers\0Billboards\0"))
+            if (!pathTracing)
             {
-                m_useParticleTestBillboards = display == 1;
-                changed = true;
+                int display = m_useParticleTestBillboards ? 1 : 0;
+                if (ImGui::Combo("Display", &display, "Cross markers\0Billboards\0"))
+                {
+                    m_useParticleTestBillboards = display == 1;
+                    changed = true;
+                }
+            }
+            else
+            {
+                ImGui::TextUnformatted("Display: Cross markers (Billboards require raster rendering)");
+            }
+            ImGui::SliderInt("Particle", &m_selectedParticleTestMarker, 0, _countof(m_particleTestMarkers) - 1);
+            ParticleTestMarker& marker = m_particleTestMarkers[m_selectedParticleTestMarker];
+            changed |= ImGui::DragFloat3("Position (XYZ)", &marker.position.x, 0.025f);
+            changed |= ImGui::DragFloat("Diameter (world units)", &marker.diameter, 0.01f, 0.01f, 10000.0f,
+                                        "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            changed |= ImGui::ColorEdit4("RGBA", &marker.color.x);
+            if (m_useParticleTestBillboards && !pathTracing)
+            {
+                changed |= ImGui::Checkbox("Additive blend", &m_particleTestAdditive);
+                ImGui::TextUnformatted("Billboards use scene depth.");
+            }
+            else
+            {
+                changed |= ImGui::Checkbox("Depth test", &m_particleTestDepth);
             }
         }
-        else
-        {
-            ImGui::TextUnformatted("Display: Cross markers (Billboards require raster rendering)");
-        }
-        ImGui::SliderInt("Particle", &m_selectedParticleTestMarker, 0, _countof(m_particleTestMarkers) - 1);
-        ParticleTestMarker& marker = m_particleTestMarkers[m_selectedParticleTestMarker];
-        changed |= ImGui::DragFloat3("Position (XYZ)", &marker.position.x, 0.025f);
-        changed |= ImGui::DragFloat("Diameter (world units)", &marker.diameter, 0.01f, 0.01f, 10000.0f,
-                                    "%.2f", ImGuiSliderFlags_AlwaysClamp);
-        changed |= ImGui::ColorEdit4("RGBA", &marker.color.x);
-        if (m_useParticleTestBillboards && !pathTracing)
-        {
-            changed |= ImGui::Checkbox("Additive blend", &m_particleTestAdditive);
-            ImGui::TextUnformatted("Billboards use scene depth.");
-        }
-        else
-        {
-            changed |= ImGui::Checkbox("Depth test", &m_particleTestDepth);
-        }
-#endif
         ImGui::SeparatorText("3D Grid");
         if (pathTracing)
         {
@@ -3476,6 +3487,10 @@ void RtPbrSurveyApp::CreateSampleScenes()
     m_sampleScenes.push_back(Engine::SceneFactory::CreateHybridReflectionSpatialFilterTest());
     m_sampleScenes.push_back(std::make_unique<ParticleTestScene>());
     m_particleTestScene = m_sampleScenes.back().get();
+#ifdef RTPBRSURVEY_WITH_RTFLUID
+    m_sampleScenes.push_back(std::make_unique<ParticleTestScene>(true));
+    m_fluidParticleTestScene = m_sampleScenes.back().get();
+#endif
 }
 
 void RtPbrSurveyApp::LoadSceneCpuData(int sceneIndex, bool cpuDataLoaded)
@@ -4386,7 +4401,11 @@ void RtPbrSurveyApp::ExecuteOpenSelectedScene(bool cpuDataLoaded)
     m_sceneConfig.LoadAndApplyForScene(
         m_selectedSceneIndex, *this, m_sceneRenderer.EngineForDebugTools(), LoadedScene());
 
-    if (&LoadedScene() == m_particleTestScene)
+    bool particleTest = &LoadedScene() == m_particleTestScene;
+#ifdef RTPBRSURVEY_WITH_RTFLUID
+    particleTest = particleTest || &LoadedScene() == m_fluidParticleTestScene;
+#endif
+    if (particleTest)
     {
         m_renderingPath = RtPbrSurveyEngine::RenderingPath::Deferred;
         m_renderViewMode = RtPbrSurveyEngine::RenderViewMode::LightPass;
@@ -4916,63 +4935,28 @@ void RtPbrSurveyApp::UpdateUiFrame()
     const bool particleTestActive =
         m_appMode == AppMode::Running && m_loadedScene != nullptr && m_loadedScene == m_particleTestScene;
 #ifdef RTPBRSURVEY_WITH_RTFLUID
-    const bool useGpuBox = particleTestActive && m_renderingPath != RtPbrSurveyEngine::RenderingPath::PathTracing;
-    if (useGpuBox != m_boxParticlesActive)
+    const bool fluidParticleTestActive = m_appMode == AppMode::Running && m_loadedScene != nullptr &&
+                                         m_loadedScene == m_fluidParticleTestScene;
+    const bool useGpuBox = fluidParticleTestActive && m_renderingPath != RtPbrSurveyEngine::RenderingPath::PathTracing;
+    if (fluidParticleTestActive)
     {
-        auto& renderer = m_sceneRenderer.EngineForDebugTools();
-        if (useGpuBox)
-        {
-            if (!m_boxSimulation.ParticleBuffer())
-            {
-                ThrowIfFailed(m_boxSimulation.Initialize(m_graphicsDevice.Device()));
-            }
-            m_boxResetRequested = true;
-            m_particleTestGridHalfExtent = 2;
-            m_particleTestGridSpacing = 0.5f;
-            renderer.SetParticleGpuProducer([this](ID3D12GraphicsCommandList& commands, ID3D12Resource& particles,
-                                                   ID3D12Resource& args, UINT capacity)
-            {
-                if (m_boxResetRequested)
-                {
-                    m_boxSimulation.RecordReset(commands);
-                    m_boxElapsed = 0.0f;
-                    m_boxResetRequested = false;
-                }
-                while (m_boxElapsed >= RtFluid::BoxSimulation::FixedStepSeconds)
-                {
-                    m_boxSimulation.RecordStep(commands);
-                    m_boxElapsed -= RtFluid::BoxSimulation::FixedStepSeconds;
-                }
-                m_boxSimulation.RecordRenderOutput(commands, particles, args, capacity);
-            });
-            RtPbrSurvey::ParticleSystemSettings particles;
-            particles.enabled = true;
-            particles.capacity = RtFluid::BoxSimulation::ParticleCount;
-            m_sceneRenderer.SetParticleSystem(particles);
-        }
-        else
-        {
-            renderer.SetParticleGpuProducer({});
-            m_sceneRenderer.SetParticleSystem({});
-        }
-        m_boxParticlesActive = useGpuBox;
+        ClearParticleTestBillboards();
     }
-    if (useGpuBox && !m_framePaused)
+    const bool scriptedCapture = m_commandLineOptions.autoSelectParticleTest &&
+                                 !m_commandLineOptions.capturePath.empty();
+    if (m_fluidParticleTest.Update(m_sceneRenderer.EngineForDebugTools(), m_graphicsDevice.Device(),
+                                   useGpuBox, !m_framePaused, ImGui::GetIO().DeltaTime, scriptedCapture))
     {
-        const bool scriptedCapture = m_commandLineOptions.autoSelectParticleTest &&
-                                     !m_commandLineOptions.capturePath.empty();
-        const float elapsed = scriptedCapture ? RtFluid::BoxSimulation::FixedStepSeconds : ImGui::GetIO().DeltaTime;
-        m_boxElapsed = (std::min)(m_boxElapsed + elapsed, 0.1f);
+        m_particleTestGridHalfExtent = App::FluidParticleTest::GridHalfExtent;
+        m_particleTestGridSpacing = App::FluidParticleTest::GridSpacing;
     }
-    if (particleTestActive && m_debugUiVisible)
-    {
-        DrawParticleTestUi();
-    }
+    const bool showParticlePanel = particleTestActive || fluidParticleTestActive;
 #else
-    const bool edited = particleTestActive && m_debugUiVisible && DrawParticleTestUi();
+    const bool showParticlePanel = particleTestActive;
 #endif
+    const bool edited = showParticlePanel && m_debugUiVisible && DrawParticleTestUi();
     Engine::ProceduralGridDesc gridSettings;
-    gridSettings.enabled = particleTestActive && m_particleTestGridEnabled &&
+    gridSettings.enabled = showParticlePanel && m_particleTestGridEnabled &&
                            m_renderingPath != RtPbrSurveyEngine::RenderingPath::PathTracing;
     gridSettings.spacing = m_particleTestGridSpacing;
     gridSettings.halfExtent = static_cast<unsigned int>((std::max)(1, m_particleTestGridHalfExtent));
@@ -4980,7 +4964,6 @@ void RtPbrSurveyApp::UpdateUiFrame()
     std::copy_n(m_particleTestGridColor, 4, gridSettings.color);
     gridSettings.maxLineCount = static_cast<unsigned int>(m_particleTestGridMaxLines);
     m_sceneRenderer.SetProceduralGridSettings(gridSettings);
-#ifndef RTPBRSURVEY_WITH_RTFLUID
     const bool useBillboards = particleTestActive && m_useParticleTestBillboards &&
                               m_renderingPath != RtPbrSurveyEngine::RenderingPath::PathTracing;
     const bool useCrossMarkers = particleTestActive && !useBillboards;
@@ -5009,7 +4992,6 @@ void RtPbrSurveyApp::UpdateUiFrame()
             ClearParticleTestLines();
         }
     }
-#endif
     DrawMenuSceneLoadDialog();
     m_sceneRenderer.DrawToolUi();
     if (((m_appMode == AppMode::Running && m_debugUiVisible) || m_appMode == AppMode::SceneEditorEdit) &&

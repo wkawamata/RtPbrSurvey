@@ -12,7 +12,7 @@
 #pragma once
 
 #ifdef RTPBRSURVEY_WITH_RTFLUID
-#include <RtFluid/BoxSimulation.h>
+#include "App/fluid/FluidParticleTest.h"
 #endif
 
 #include "App/DebugUi.h"
@@ -253,6 +253,9 @@ private:
         {{1.15f, 0.1f, -1.75f}, 0.45f, {0.3f, 0.65f, 1.0f, 0.7f}},
     };
     Engine::SampleScene* m_particleTestScene = nullptr;
+#ifdef RTPBRSURVEY_WITH_RTFLUID
+    Engine::SampleScene* m_fluidParticleTestScene = nullptr;
+#endif
     int m_selectedParticleTestMarker = 0;
     bool m_particleTestDepth = true;
     bool m_useParticleTestBillboards = false;
@@ -304,10 +307,7 @@ private:
 
     GraphicsDevice m_graphicsDevice;
 #ifdef RTPBRSURVEY_WITH_RTFLUID
-    RtFluid::BoxSimulation m_boxSimulation;
-    bool m_boxParticlesActive = false;
-    bool m_boxResetRequested = true;
-    float m_boxElapsed = 0.0f;
+    App::FluidParticleTest m_fluidParticleTest;
 #endif
     ComPtr<ID3D12DescriptorHeap> m_imguiHeap;
     Engine::ImGuiSystem m_imguiSystem;
