@@ -304,14 +304,7 @@ void ParticleRenderPass::RecordDraw(
         return;
     }
 
-    TransitionParticleBuffer(commandList, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    if (m_argsBufferState != D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT)
-    {
-        const auto barrier = CD3DX12_RESOURCE_BARRIER::Transition(
-            m_argsBuffer.Get(), m_argsBufferState, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
-        commandList->ResourceBarrier(1, &barrier);
-        m_argsBufferState = D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
-    }
+    PrepareForIndirectDraw(commandList);
 
     commandList->SetGraphicsRootSignature(m_rootSignature.Get());
     ID3D12DescriptorHeap* heaps[] = {m_descriptorHeap.Get()};
@@ -330,6 +323,24 @@ void ParticleRenderPass::RecordDraw(
     commandList->SetPipelineState(desc.blendMode == RtPbrSurvey::ParticleBlendMode::Additive ?
                                       m_additivePipelineState.Get() :
                                       m_alphaPipelineState.Get());
+    RecordIndirect(commandList);
+}
+
+void ParticleRenderPass::PrepareForIndirectDraw(ID3D12GraphicsCommandList* commandList) const
+{
+    TransitionParticleBuffer(commandList, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    if (m_argsBufferState != D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT)
+    {
+        const auto barrier = CD3DX12_RESOURCE_BARRIER::Transition(
+            m_argsBuffer.Get(), m_argsBufferState, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+        commandList->ResourceBarrier(1, &barrier);
+        m_argsBufferState = D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
+    }
+
+}
+
+void ParticleRenderPass::RecordIndirect(ID3D12GraphicsCommandList* commandList) const
+{
     commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
     commandList->ExecuteIndirect(m_commandSignature.Get(), 1, m_argsBuffer.Get(), 0, nullptr, 0);
 }

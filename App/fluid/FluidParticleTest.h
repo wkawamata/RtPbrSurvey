@@ -35,7 +35,8 @@ private:
                       ID3D12Resource& args, UINT capacity);
 
     RtFluid::PicSimulation m_simulation;
-    int m_display = 0;
+    int m_display = 5;
+    int m_renderDisplay = 5;
     int m_slice = 10;
     bool m_active = false;
     bool m_paused = false;

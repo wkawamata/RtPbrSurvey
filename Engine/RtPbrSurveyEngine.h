@@ -68,6 +68,9 @@
 #include "Shared/DiffuseEnvironmentVisibility.h"
 #include "Renderer/DebugLinePass.h"
 #include "Renderer/ParticleRenderPass.h"
+#ifdef RTPBRSURVEY_WATER_SURFACE
+#include "Renderer/fluid/WaterSurfacePass.h"
+#endif
 #include "Renderer/ProceduralGridPass.h"
 #include "Shared/ParticleData.h"
 #include "Renderer/SvgfDenoiserPass.h"
@@ -528,6 +531,9 @@ public:
     void SetParticleSystem(const RtPbrSurvey::ParticleSystemSettings& settings);
     using ParticleGpuProducer = std::function<void(ID3D12GraphicsCommandList&, ID3D12Resource&, ID3D12Resource&, UINT)>;
     void SetParticleGpuProducer(ParticleGpuProducer producer);
+#ifdef RTPBRSURVEY_WATER_SURFACE
+    void SetWaterSurfaceEnabled(bool enabled) { m_waterSurfaceEnabled = enabled; }
+#endif
     void SetProceduralGridSettings(const Engine::ProceduralGridDesc& settings) { m_proceduralGridSettings = settings; }
     void SetCamera(const CameraState& camera);
 #ifdef RTPBRSURVEY_NRD_SDK_DIAGNOSTICS
@@ -1506,6 +1512,10 @@ private:
     Engine::ToneMapPass m_toneMapPass;
     Engine::DebugLinePass m_debugLinePass;
     Engine::ParticleRenderPass m_particlePass;
+#ifdef RTPBRSURVEY_WATER_SURFACE
+    Engine::WaterSurfacePass m_waterSurface;
+    bool m_waterSurfaceEnabled = false;
+#endif
     ParticleGpuProducer m_particleGpuProducer;
     RtPbrSurvey::ParticleSystemSettings m_particleSettings;
     bool m_particleSettingsDirty = false;

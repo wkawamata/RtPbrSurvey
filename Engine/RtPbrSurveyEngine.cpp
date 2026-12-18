@@ -3255,6 +3255,19 @@ void RtPbrSurveyEngine::LoadAssets()
             CD3DX12_SHADER_BYTECODE(particleVs.data, particleVs.size),
             CD3DX12_SHADER_BYTECODE(particlePs.data, particlePs.size));
     }
+#ifdef RTPBRSURVEY_WATER_SURFACE
+    {
+        const auto splatVs = LoadShaderBytecode(L"shaders_WaterSurface_SplatVS.cso");
+        const auto splatPs = LoadShaderBytecode(L"shaders_WaterSurface_SplatPS.cso");
+        const auto fullscreenVs = LoadShaderBytecode(L"shaders_WaterSurface_FullscreenVS.cso");
+        const auto filterPs = LoadShaderBytecode(L"shaders_WaterSurface_FilterPS.cso");
+        const auto compositePs = LoadShaderBytecode(L"shaders_WaterSurface_CompositePS.cso");
+        m_waterSurface.Create(m_graphicsDevice.Device(),
+            {splatVs.data, splatVs.size}, {splatPs.data, splatPs.size},
+            {fullscreenVs.data, fullscreenVs.size}, {filterPs.data, filterPs.size},
+            {compositePs.data, compositePs.size});
+    }
+#endif
     {
         const ShaderBytecode gridVs = LoadShaderBytecode(L"shaders_ProceduralGrid_VSMain.cso");
         const ShaderBytecode gridPs = LoadShaderBytecode(L"shaders_ProceduralGrid_PSMain.cso");
@@ -9379,7 +9392,24 @@ void RtPbrSurveyEngine::ExecuteParticlePass(const RenderPass& pass)
         m_particleGpuProducer(*m_commandList.Get(), *m_particlePass.ParticleBuffer(), *m_particlePass.ArgsBuffer(),
                               m_particlePass.Capacity());
     }
-    m_particlePass.RecordDraw(m_commandList.Get(), drawDesc);
+#ifdef RTPBRSURVEY_WATER_SURFACE
+    if (m_waterSurfaceEnabled && m_renderingPath == RenderingPath::Deferred)
+    {
+        if (!m_waterSurface.Matches(m_depthStencil.Get(), m_lightPassRenderTarget.Get()))
+        {
+            WaitForGpu();
+            m_waterSurface.Resize(m_depthStencil.Get(), m_lightPassRenderTarget.Get());
+        }
+        m_particlePass.PrepareForIndirectDraw(m_commandList.Get());
+        m_gpuWorkMeter.SetCheckPoint(m_commandList.Get(), "Water particle simulation");
+        m_waterSurface.Record(m_commandList.Get(), drawDesc, m_constantBufferData.invViewProjection,
+            m_particlePass, [this](const char* name) { m_gpuWorkMeter.SetCheckPoint(m_commandList.Get(), name); });
+    }
+    else
+#endif
+    {
+        m_particlePass.RecordDraw(m_commandList.Get(), drawDesc);
+    }
     ID3D12DescriptorHeap* heaps[] = {m_heap.Get()};
     m_commandList->SetDescriptorHeaps(_countof(heaps), heaps);
     m_commandList->SetGraphicsRootSignature(m_rootSignature.Get());

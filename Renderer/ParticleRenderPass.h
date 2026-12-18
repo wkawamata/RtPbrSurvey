@@ -73,6 +73,9 @@ public:
         ID3D12GraphicsCommandList* commandList,
         const ParticleDrawDesc& desc) const;
 
+    void PrepareForIndirectDraw(ID3D12GraphicsCommandList* commandList) const;
+    void RecordIndirect(ID3D12GraphicsCommandList* commandList) const;
+
     // External producer interface. The producer writes the particle buffer
     // through the UAV and the live instance count into the second field of
     // the arguments buffer (D3D12_DRAW_INSTANCED_ARGUMENTS), then the

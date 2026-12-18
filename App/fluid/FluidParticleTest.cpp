@@ -59,9 +59,9 @@ void FluidParticleTest::DrawControls(bool rasterRendering)
         return;
     }
 
-    const char* displays[] = {"Particles", "Velocity vectors", "Pressure", "Divergence (after projection)", "Liquid cells"};
+    const char* displays[] = {"Particles", "Velocity vectors", "Pressure", "Divergence (after projection)", "Liquid cells", "Water surface (SSFR)"};
     ImGui::Combo("Fluid field", &m_display, displays, IM_ARRAYSIZE(displays));
-    if (m_display != 0)
+    if (m_display > 0 && m_display < 5)
     {
         ImGui::SliderInt("Z slice", &m_slice, 0, 19);
         if (m_display == 1)
@@ -175,6 +175,8 @@ bool FluidParticleTest::Update(RtPbrSurveyEngine& renderer, ID3D12Device* device
         renderer.SetParticleSystem({});
     }
     m_active = active;
+    m_renderDisplay = m_display;
+    renderer.SetWaterSurfaceEnabled(active && m_renderDisplay == 5);
 
     if (active && advance && !m_paused)
     {
@@ -214,7 +216,7 @@ void FluidParticleTest::RecordOutput(ID3D12GraphicsCommandList& commands, ID3D12
         }
     }
     m_simulation.RecordRenderOutput(commands, particles, args, capacity,
-                                    static_cast<RtFluid::PicDisplay>(m_display), m_slice);
+                                    static_cast<RtFluid::PicDisplay>(m_renderDisplay == 5 ? 0 : m_renderDisplay), m_slice);
 }
 
 } // namespace App
