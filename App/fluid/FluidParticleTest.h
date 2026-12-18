@@ -21,6 +21,7 @@ public:
 
     static void BuildScene(Engine::SceneBuilder& builder);
     void DrawControls(bool rasterRendering);
+    void SetDisplay(int display) { m_display = display; }
     bool CheckControls(std::uint64_t frame);
     // Returns true when the GPU PIC scene was activated this frame.
     bool Update(RtPbrSurveyEngine& renderer, ID3D12Device* device, bool active, bool advance,
@@ -34,6 +35,8 @@ private:
                       ID3D12Resource& args, UINT capacity);
 
     RtFluid::PicSimulation m_simulation;
+    int m_display = 0;
+    int m_slice = 10;
     bool m_active = false;
     bool m_paused = false;
     bool m_stepRequested = false;

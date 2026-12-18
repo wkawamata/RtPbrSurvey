@@ -84,6 +84,7 @@ struct CommandLineOptions
     std::wstring autoSelectGltfAssetName;
     bool autoSelectHybridReflectionEstimatorTest = false;
     bool autoSelectParticleTest = false;
+    int fluidField = -1;
     bool checkFluidSimulationControls = false;
     std::wstring evaluationCaseName;
     std::filesystem::path sceneFilePath;

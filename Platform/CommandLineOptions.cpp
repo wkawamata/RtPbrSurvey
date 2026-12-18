@@ -439,6 +439,16 @@ _Use_decl_annotations_ CommandLineOptions ParseCommandLineOptions(WCHAR* argv[],
             options.autoSelectParticleTest = true;
             options.checkFluidSimulationControls = true;
         }
+        else if (IsCommandLineArg(argv[i], L"-FluidField"))
+        {
+            if (i + 1 >= argc)
+                throw std::invalid_argument("-FluidField expects 0..4.");
+            const std::wstring field = argv[++i];
+            if (field.size() != 1 || field[0] < L'0' || field[0] > L'4')
+                throw std::invalid_argument("-FluidField expects 0..4.");
+            options.fluidField = field[0] - L'0';
+            options.autoSelectParticleTest = true;
+        }
         else if (IsCommandLineArg(argv[i], L"-AutoSelectParticleTest"))
         {
             options.autoSelectParticleTest = true;

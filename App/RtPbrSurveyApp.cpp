@@ -4970,6 +4970,10 @@ void RtPbrSurveyApp::UpdateUiFrame()
     if (m_fluidParticleTest.Update(m_sceneRenderer.EngineForDebugTools(), m_graphicsDevice.Device(),
                                    useGpuBox, !m_framePaused, ImGui::GetIO().DeltaTime, scriptedCapture))
     {
+        if (m_commandLineOptions.fluidField >= 0)
+        {
+            m_fluidParticleTest.SetDisplay(m_commandLineOptions.fluidField);
+        }
         m_particleTestGridHalfExtent = App::FluidParticleTest::GridHalfExtent;
         m_particleTestGridSpacing = App::FluidParticleTest::GridSpacing;
     }

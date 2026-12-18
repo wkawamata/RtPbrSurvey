@@ -59,6 +59,21 @@ void FluidParticleTest::DrawControls(bool rasterRendering)
         return;
     }
 
+    const char* displays[] = {"Particles", "Velocity vectors", "Pressure", "Divergence (after projection)", "Liquid cells"};
+    ImGui::Combo("Fluid field", &m_display, displays, IM_ARRAYSIZE(displays));
+    if (m_display != 0)
+    {
+        ImGui::SliderInt("Z slice", &m_slice, 0, 19);
+        if (m_display == 1)
+            ImGui::TextUnformatted("Blue -> amber: 0 - 1.5 m/s");
+        else if (m_display == 2)
+            ImGui::TextUnformatted("Blue - gray - red: -2500 / 0 / +2500 Pa");
+        else if (m_display == 3)
+            ImGui::TextUnformatted("Blue - gray - red: -0.2 / 0 / +0.2 1/s");
+        else
+            ImGui::TextUnformatted("Green: liquid cell");
+    }
+
     bool paused = m_paused;
     if (ImGui::Checkbox("Pause simulation", &paused))
     {
@@ -151,7 +166,7 @@ bool FluidParticleTest::Update(RtPbrSurveyEngine& renderer, ID3D12Device* device
 
         RtPbrSurvey::ParticleSystemSettings particles;
         particles.enabled = true;
-        particles.capacity = RtFluid::PicSimulation::ParticleCount;
+        particles.capacity = RtFluid::PicSimulation::DisplayCapacity;
         renderer.SetParticleSystem(particles);
     }
     else if (!active && m_active)
@@ -184,7 +199,7 @@ void FluidParticleTest::RecordOutput(ID3D12GraphicsCommandList& commands, ID3D12
     {
         if (m_stepRequested)
         {
-            m_simulation.RecordStep(commands);
+            m_simulation.RecordStep(commands, true);
             ++m_completedSteps;
             m_stepRequested = false;
         }
@@ -193,12 +208,13 @@ void FluidParticleTest::RecordOutput(ID3D12GraphicsCommandList& commands, ID3D12
     {
         while (m_elapsedSeconds >= RtFluid::PicSimulation::FixedStepSeconds)
         {
-            m_simulation.RecordStep(commands);
+            m_simulation.RecordStep(commands, true);
             m_elapsedSeconds -= RtFluid::PicSimulation::FixedStepSeconds;
             ++m_completedSteps;
         }
     }
-    m_simulation.RecordRenderOutput(commands, particles, args, capacity);
+    m_simulation.RecordRenderOutput(commands, particles, args, capacity,
+                                    static_cast<RtFluid::PicDisplay>(m_display), m_slice);
 }
 
 } // namespace App
