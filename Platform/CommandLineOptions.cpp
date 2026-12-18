@@ -434,6 +434,11 @@ _Use_decl_annotations_ CommandLineOptions ParseCommandLineOptions(WCHAR* argv[],
                 options.autoSelectGltfAssetName = argv[++i];
             }
         }
+        else if (IsCommandLineArg(argv[i], L"-CheckFluidSimulationControls"))
+        {
+            options.autoSelectParticleTest = true;
+            options.checkFluidSimulationControls = true;
+        }
         else if (IsCommandLineArg(argv[i], L"-AutoSelectParticleTest"))
         {
             options.autoSelectParticleTest = true;

@@ -21,17 +21,24 @@ public:
 
     static void BuildScene(Engine::SceneBuilder& builder);
     void DrawControls(bool rasterRendering);
+    bool CheckControls(std::uint64_t frame);
     // Returns true when the GPU box was activated this frame.
     bool Update(RtPbrSurveyEngine& renderer, ID3D12Device* device, bool active, bool advance,
                 float frameSeconds, bool scriptedCapture);
 
 private:
+    void SetPaused(bool paused);
+    void RequestStep();
+    void RequestReset();
     void RecordOutput(ID3D12GraphicsCommandList& commands, ID3D12Resource& particles,
                       ID3D12Resource& args, UINT capacity);
 
     RtFluid::BoxSimulation m_simulation;
     bool m_active = false;
+    bool m_paused = false;
+    bool m_stepRequested = false;
     bool m_resetRequested = true;
+    std::uint64_t m_completedSteps = 0;
     float m_elapsedSeconds = 0.0f;
 };
 

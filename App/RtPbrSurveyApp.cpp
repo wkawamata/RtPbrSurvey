@@ -4950,6 +4950,11 @@ void RtPbrSurveyApp::UpdateUiFrame()
         m_particleTestGridHalfExtent = App::FluidParticleTest::GridHalfExtent;
         m_particleTestGridSpacing = App::FluidParticleTest::GridSpacing;
     }
+    if (m_commandLineOptions.checkFluidSimulationControls &&
+        !m_fluidParticleTest.CheckControls(m_automationFrameCounter))
+    {
+        FailAutomatedCapture("Fluid simulation control check: unexpected step count or pause state.");
+    }
     const bool showParticlePanel = particleTestActive || fluidParticleTestActive;
 #else
     const bool showParticlePanel = particleTestActive;

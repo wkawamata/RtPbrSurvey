@@ -33,12 +33,75 @@ void FluidParticleTest::DrawControls(bool rasterRendering)
     else
     {
         ImGui::TextUnformatted("GPU box requires raster rendering.");
+        return;
     }
 
+    bool paused = m_paused;
+    if (ImGui::Checkbox("Pause simulation", &paused))
+    {
+        SetPaused(paused);
+    }
+
+    ImGui::BeginDisabled(!m_paused);
+    if (ImGui::Button("Step 1/120 s"))
+    {
+        RequestStep();
+    }
+    ImGui::EndDisabled();
+
+    ImGui::SameLine();
     if (ImGui::Button("Reset GPU particles"))
     {
-        m_resetRequested = true;
+        RequestReset();
     }
+
+    ImGui::Text("Steps: %llu  |  Time: %.6f s", static_cast<unsigned long long>(m_completedSteps),
+                static_cast<double>(m_completedSteps) * RtFluid::BoxSimulation::FixedStepSeconds);
+}
+
+void FluidParticleTest::SetPaused(bool paused)
+{
+    m_paused = paused;
+    m_elapsedSeconds = 0.0f;
+    m_stepRequested = false;
+}
+
+void FluidParticleTest::RequestStep()
+{
+    if (m_paused)
+    {
+        m_stepRequested = true;
+    }
+}
+
+void FluidParticleTest::RequestReset()
+{
+    m_resetRequested = true;
+    m_stepRequested = false;
+}
+
+bool FluidParticleTest::CheckControls(std::uint64_t frame)
+{
+    if (!m_active)
+    {
+        return false;
+    }
+
+    // Leave several ordinary render frames between operations to catch drift.
+    const std::uint64_t expected = frame <= 5 || frame > 20 ? 0 : frame <= 12 ? 1 : 2;
+    if (m_completedSteps != expected)
+    {
+        return false;
+    }
+    switch (frame)
+    {
+    case 0: SetPaused(true); break;
+    case 5:
+    case 12: RequestStep(); break;
+    case 20: RequestReset(); break;
+    default: break;
+    }
+    return m_paused;
 }
 
 bool FluidParticleTest::Update(RtPbrSurveyEngine& renderer, ID3D12Device* device, bool active, bool advance,
@@ -52,7 +115,11 @@ bool FluidParticleTest::Update(RtPbrSurveyEngine& renderer, ID3D12Device* device
             ThrowIfFailed(m_simulation.Initialize(device));
         }
 
+        m_paused = false;
+        m_stepRequested = false;
         m_resetRequested = true;
+        m_completedSteps = 0;
+        m_elapsedSeconds = 0.0f;
         renderer.SetParticleGpuProducer([this](ID3D12GraphicsCommandList& commands, ID3D12Resource& particles,
                                                ID3D12Resource& args, UINT capacity)
         {
@@ -71,7 +138,7 @@ bool FluidParticleTest::Update(RtPbrSurveyEngine& renderer, ID3D12Device* device
     }
     m_active = active;
 
-    if (active && advance)
+    if (active && advance && !m_paused)
     {
         const float elapsed = scriptedCapture ? RtFluid::BoxSimulation::FixedStepSeconds : frameSeconds;
         m_elapsedSeconds = (std::min)(m_elapsedSeconds + elapsed, 0.1f);
@@ -87,12 +154,26 @@ void FluidParticleTest::RecordOutput(ID3D12GraphicsCommandList& commands, ID3D12
     {
         m_simulation.RecordReset(commands);
         m_elapsedSeconds = 0.0f;
+        m_completedSteps = 0;
         m_resetRequested = false;
     }
-    while (m_elapsedSeconds >= RtFluid::BoxSimulation::FixedStepSeconds)
+    if (m_paused)
     {
-        m_simulation.RecordStep(commands);
-        m_elapsedSeconds -= RtFluid::BoxSimulation::FixedStepSeconds;
+        if (m_stepRequested)
+        {
+            m_simulation.RecordStep(commands);
+            ++m_completedSteps;
+            m_stepRequested = false;
+        }
+    }
+    else
+    {
+        while (m_elapsedSeconds >= RtFluid::BoxSimulation::FixedStepSeconds)
+        {
+            m_simulation.RecordStep(commands);
+            m_elapsedSeconds -= RtFluid::BoxSimulation::FixedStepSeconds;
+            ++m_completedSteps;
+        }
     }
     m_simulation.RecordRenderOutput(commands, particles, args, capacity);
 }
