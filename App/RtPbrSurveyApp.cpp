@@ -80,8 +80,9 @@ public:
     void Reset() override
     {
         Engine::Scene& scene = m_builder.GetScene();
-        scene.camera.pos = {0.0f, 0.0f, 5.5f};
-        scene.camera.gazePoint = {0.0f, 0.0f, 0.0f};
+        scene.camera.pos = m_fluid ? DirectX::XMFLOAT3{1.45f, 1.35f, 2.65f}
+                                   : DirectX::XMFLOAT3{0.0f, 0.0f, 5.5f};
+        scene.camera.gazePoint = {0.0f, m_fluid ? 0.45f : 0.0f, 0.0f};
         scene.camera.fov = 50.0f;
     }
 
@@ -3526,13 +3527,20 @@ void RtPbrSurveyApp::LoadSceneCpuData(int sceneIndex, bool cpuDataLoaded)
     else
     {
         auto& camera = LoadedScene().GetScene().camera;
+        XMFLOAT3 target{};
+#ifdef RTPBRSURVEY_WITH_RTFLUID
+        if (m_loadedScene == m_fluidParticleTestScene)
+        {
+            target = camera.gazePoint;
+        }
+#endif
         const XMVECTOR camPos = XMLoadFloat3(&camera.pos);
-        const XMVECTOR dir = XMVector3Normalize(XMVectorSet(0.0f, 0.0f, 0.0f, 0.0f) - camPos);
+        const XMVECTOR dir = XMVector3Normalize(XMLoadFloat3(&target) - camPos);
         XMFLOAT3 dirF;
         XMStoreFloat3(&dirF, dir);
         camera.rot.x = std::asin(std::clamp(dirF.y, -1.0f, 1.0f));
         camera.rot.y = std::atan2(dirF.x, dirF.z);
-        camera.gazePoint = {0.0f, 0.0f, 0.0f};
+        camera.gazePoint = target;
     }
 }
 
@@ -4400,6 +4408,21 @@ void RtPbrSurveyApp::ExecuteOpenSelectedScene(bool cpuDataLoaded)
     // Apply saved config for the incoming scene
     m_sceneConfig.LoadAndApplyForScene(
         m_selectedSceneIndex, *this, m_sceneRenderer.EngineForDebugTools(), LoadedScene());
+#ifdef RTPBRSURVEY_WITH_RTFLUID
+    if (&LoadedScene() == m_fluidParticleTestScene && m_commandLineOptions.autoSelectParticleTest &&
+        !m_commandLineOptions.capturePath.empty())
+    {
+        LoadedScene().Reset();
+        auto& camera = LoadedScene().GetScene().camera;
+        const XMVECTOR direction = XMVector3Normalize(XMLoadFloat3(&camera.gazePoint) -
+                                                      XMLoadFloat3(&camera.pos));
+        XMFLOAT3 forward{};
+        XMStoreFloat3(&forward, direction);
+        camera.rot = {std::asin(std::clamp(forward.y, -1.0f, 1.0f)),
+                      std::atan2(forward.x, forward.z), 0.0f};
+        m_debugCamera.SetMode(RtPbrSurvey::DebugCameraController::Mode::FreeLook);
+    }
+#endif
 
     bool particleTest = &LoadedScene() == m_particleTestScene;
 #ifdef RTPBRSURVEY_WITH_RTFLUID
@@ -4962,6 +4985,9 @@ void RtPbrSurveyApp::UpdateUiFrame()
     const bool edited = showParticlePanel && m_debugUiVisible && DrawParticleTestUi();
     Engine::ProceduralGridDesc gridSettings;
     gridSettings.enabled = showParticlePanel && m_particleTestGridEnabled &&
+#ifdef RTPBRSURVEY_WITH_RTFLUID
+                           !scriptedCapture &&
+#endif
                            m_renderingPath != RtPbrSurveyEngine::RenderingPath::PathTracing;
     gridSettings.spacing = m_particleTestGridSpacing;
     gridSettings.halfExtent = static_cast<unsigned int>((std::max)(1, m_particleTestGridHalfExtent));

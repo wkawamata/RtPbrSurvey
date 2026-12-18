@@ -17,22 +17,45 @@ void FluidParticleTest::BuildScene(Engine::SceneBuilder& builder)
     const Engine::SceneMeshId cube = builder.AddCube(1.0f);
     const uint32_t floor = builder.AddSolidColorMaterial(70, 76, 86, 255);
     const uint32_t backdrop = builder.AddSolidColorMaterial(24, 28, 36, 255);
-    builder.AddInstance(cube, DirectX::XMMatrixScaling(2.0f, 0.1f, 2.0f) *
-        DirectX::XMMatrixTranslation(0.0f, -1.05f, 0.0f), floor);
+    builder.AddInstance(cube, DirectX::XMMatrixScaling(1.6f, 0.1f, 1.0f) *
+        DirectX::XMMatrixTranslation(0.0f, -0.05f, 0.0f), floor);
     builder.AddInstance(cube, DirectX::XMMatrixScaling(16.0f, 8.0f, 0.1f) *
-        DirectX::XMMatrixTranslation(0.0f, 2.0f, -4.0f), backdrop);
+        DirectX::XMMatrixTranslation(0.0f, 0.0f, -4.0f), backdrop);
+    const uint32_t frame = builder.AddSolidColorMaterial(100, 112, 132, 255);
+    constexpr float lineWidth = 0.012f;
+    for (const float y : {0.0f, 1.2f})
+    {
+        for (const float x : {-0.8f, 0.8f})
+        {
+            builder.AddInstance(cube, DirectX::XMMatrixScaling(lineWidth, lineWidth, 1.0f) *
+                DirectX::XMMatrixTranslation(x, y, 0.0f), frame);
+        }
+        for (const float z : {-0.5f, 0.5f})
+        {
+            builder.AddInstance(cube, DirectX::XMMatrixScaling(1.6f, lineWidth, lineWidth) *
+                DirectX::XMMatrixTranslation(0.0f, y, z), frame);
+        }
+    }
+    for (const float x : {-0.8f, 0.8f})
+    {
+        for (const float z : {-0.5f, 0.5f})
+        {
+            builder.AddInstance(cube, DirectX::XMMatrixScaling(lineWidth, 1.2f, lineWidth) *
+                DirectX::XMMatrixTranslation(x, 0.6f, z), frame);
+        }
+    }
 }
 
 void FluidParticleTest::DrawControls(bool rasterRendering)
 {
     if (rasterRendering)
     {
-        ImGui::Text("GPU box: %u particles, %.0f steps/s", RtFluid::BoxSimulation::ParticleCount,
-                    1.0 / RtFluid::BoxSimulation::FixedStepSeconds);
+        ImGui::Text("GPU PIC: %u particles, %.0f steps/s", RtFluid::PicSimulation::ParticleCount,
+                    1.0 / RtFluid::PicSimulation::FixedStepSeconds);
     }
     else
     {
-        ImGui::TextUnformatted("GPU box requires raster rendering.");
+        ImGui::TextUnformatted("GPU PIC requires raster rendering.");
         return;
     }
 
@@ -56,7 +79,7 @@ void FluidParticleTest::DrawControls(bool rasterRendering)
     }
 
     ImGui::Text("Steps: %llu  |  Time: %.6f s", static_cast<unsigned long long>(m_completedSteps),
-                static_cast<double>(m_completedSteps) * RtFluid::BoxSimulation::FixedStepSeconds);
+                static_cast<double>(m_completedSteps) * RtFluid::PicSimulation::FixedStepSeconds);
 }
 
 void FluidParticleTest::SetPaused(bool paused)
@@ -128,7 +151,7 @@ bool FluidParticleTest::Update(RtPbrSurveyEngine& renderer, ID3D12Device* device
 
         RtPbrSurvey::ParticleSystemSettings particles;
         particles.enabled = true;
-        particles.capacity = RtFluid::BoxSimulation::ParticleCount;
+        particles.capacity = RtFluid::PicSimulation::ParticleCount;
         renderer.SetParticleSystem(particles);
     }
     else if (!active && m_active)
@@ -140,7 +163,7 @@ bool FluidParticleTest::Update(RtPbrSurveyEngine& renderer, ID3D12Device* device
 
     if (active && advance && !m_paused)
     {
-        const float elapsed = scriptedCapture ? RtFluid::BoxSimulation::FixedStepSeconds : frameSeconds;
+        const float elapsed = scriptedCapture ? RtFluid::PicSimulation::FixedStepSeconds : frameSeconds;
         m_elapsedSeconds = (std::min)(m_elapsedSeconds + elapsed, 0.1f);
     }
 
@@ -168,10 +191,10 @@ void FluidParticleTest::RecordOutput(ID3D12GraphicsCommandList& commands, ID3D12
     }
     else
     {
-        while (m_elapsedSeconds >= RtFluid::BoxSimulation::FixedStepSeconds)
+        while (m_elapsedSeconds >= RtFluid::PicSimulation::FixedStepSeconds)
         {
             m_simulation.RecordStep(commands);
-            m_elapsedSeconds -= RtFluid::BoxSimulation::FixedStepSeconds;
+            m_elapsedSeconds -= RtFluid::PicSimulation::FixedStepSeconds;
             ++m_completedSteps;
         }
     }

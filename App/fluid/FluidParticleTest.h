@@ -1,7 +1,7 @@
 #pragma once
 
 #ifdef RTPBRSURVEY_WITH_RTFLUID
-#include <RtFluid/BoxSimulation.h>
+#include <RtFluid/PicSimulation.h>
 
 class RtPbrSurveyEngine;
 
@@ -22,7 +22,7 @@ public:
     static void BuildScene(Engine::SceneBuilder& builder);
     void DrawControls(bool rasterRendering);
     bool CheckControls(std::uint64_t frame);
-    // Returns true when the GPU box was activated this frame.
+    // Returns true when the GPU PIC scene was activated this frame.
     bool Update(RtPbrSurveyEngine& renderer, ID3D12Device* device, bool active, bool advance,
                 float frameSeconds, bool scriptedCapture);
 
@@ -33,7 +33,7 @@ private:
     void RecordOutput(ID3D12GraphicsCommandList& commands, ID3D12Resource& particles,
                       ID3D12Resource& args, UINT capacity);
 
-    RtFluid::BoxSimulation m_simulation;
+    RtFluid::PicSimulation m_simulation;
     bool m_active = false;
     bool m_paused = false;
     bool m_stepRequested = false;
