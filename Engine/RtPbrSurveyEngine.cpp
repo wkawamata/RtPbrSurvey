@@ -3266,6 +3266,13 @@ void RtPbrSurveyEngine::LoadAssets()
             {splatVs.data, splatVs.size}, {splatPs.data, splatPs.size},
             {fullscreenVs.data, fullscreenVs.size}, {filterPs.data, filterPs.size},
             {compositePs.data, compositePs.size});
+        const auto clear = LoadShaderBytecode(L"shaders_WaterMesh_Clear.cso");
+        const auto deposit = LoadShaderBytecode(L"shaders_WaterMesh_Deposit.cso");
+        const auto clearVertices = LoadShaderBytecode(L"shaders_WaterMesh_ClearVertices.cso");
+        const auto marching = LoadShaderBytecode(L"shaders_WaterMesh_MarchingCubes.cso");
+        m_waterMesh.Create(m_graphicsDevice.Device(),
+            {clear.data, clear.size}, {deposit.data, deposit.size},
+            {clearVertices.data, clearVertices.size}, {marching.data, marching.size});
     }
 #endif
     {
@@ -3519,7 +3526,7 @@ void RtPbrSurveyEngine::CreatePathTracingRootSignature()
         physicalSignalRanges[i].Init(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 13 + i, 0,
                                      D3D12_DESCRIPTOR_RANGE_FLAG_NONE, 2 * i);
     }
-    CD3DX12_ROOT_PARAMETER1 rootParameters[26] = {};
+    CD3DX12_ROOT_PARAMETER1 rootParameters[28] = {};
     rootParameters[0].InitAsDescriptorTable(1, &sceneColorUavRange);
     rootParameters[1].InitAsDescriptorTable(1, &accumulationUavRange);
     rootParameters[2].InitAsDescriptorTable(1, &normalRoughnessUavRange);
@@ -3537,7 +3544,7 @@ void RtPbrSurveyEngine::CreatePathTracingRootSignature()
     rootParameters[14].InitAsDescriptorTable(1, &textureSrvRange);
     rootParameters[15].InitAsShaderResourceView(5, 0);
     rootParameters[16].InitAsDescriptorTable(1, &environmentSrvRange);
-    rootParameters[17].InitAsConstants(34, 1, 0);
+    rootParameters[17].InitAsConstants(30, 1, 0);
     rootParameters[18].InitAsDescriptorTable(1, &lightCbvRange);
     rootParameters[19].InitAsShaderResourceView(7, 0);
     for (UINT i = 0; i < _countof(additionalGuideUavRanges); ++i)
@@ -3545,6 +3552,8 @@ void RtPbrSurveyEngine::CreatePathTracingRootSignature()
         rootParameters[20 + i].InitAsDescriptorTable(1, &additionalGuideUavRanges[i]);
     }
     rootParameters[25].InitAsDescriptorTable(_countof(physicalSignalRanges), physicalSignalRanges);
+    rootParameters[26].InitAsShaderResourceView(8, 0);
+    rootParameters[27].InitAsShaderResourceView(9, 0);
 
     UINT rootSignatureDwords = 0;
     for (const CD3DX12_ROOT_PARAMETER1& parameter : rootParameters)
@@ -8229,6 +8238,28 @@ void RtPbrSurveyEngine::ExecutePathTracingPass(const RenderPass& pass)
 
     Engine::PathTracingPassDesc passDesc = {};
     passDesc.rootSignature = m_pathTracingRootSignature.Get();
+    passDesc.waterTlas = m_accelerationStructures.tlas->GetGPUVirtualAddress();
+    passDesc.waterDensity = m_vertexBuffer->GetGPUVirtualAddress();
+#ifdef RTPBRSURVEY_WATER_SURFACE
+    if (m_waterPathTracingEnabled && m_particleGpuProducer && m_particlePass.HasBuffers())
+    {
+        m_particlePass.PrepareForExternalWrite(m_commandList.Get());
+        m_particleGpuProducer(*m_commandList.Get(), *m_particlePass.ParticleBuffer(), *m_particlePass.ArgsBuffer(),
+                              m_particlePass.Capacity());
+        m_particlePass.PrepareForIndirectDraw(m_commandList.Get());
+        m_gpuWorkMeter.SetCheckPoint(m_commandList.Get(), "Water particle simulation");
+        if (m_waterMeshDirty || !m_waterMesh.Ready())
+        {
+            m_waterMesh.Record(m_commandList.Get(), m_particlePass.ParticleBuffer(),
+                [this](const char* name) { m_gpuWorkMeter.SetCheckPoint(m_commandList.Get(), name); });
+            m_waterMeshDirty = false;
+            InvalidatePathTracingHistory(PathTracingResetReason::Scene);
+        }
+        passDesc.waterEnabled = true;
+        passDesc.waterTlas = m_waterMesh.Tlas();
+        passDesc.waterDensity = m_waterMesh.Density();
+    }
+#endif
     const bool writeGuides = std::any_of(pass.writes.begin(), pass.writes.end(),
         [](const Engine::ResourceUsage& usage)
         {
@@ -8314,6 +8345,14 @@ void RtPbrSurveyEngine::ExecutePathTracingPass(const RenderPass& pass)
     passDesc.rrDistanceGuides = CanRunPtRrNative();
 #endif
     passDesc.denoiserDistanceDiagnostics = m_pathTracingSettings.denoiserDistanceDiagnostics;
+    if (passDesc.waterEnabled)
+    {
+        // The test scene uses a constant environment for secondary rays.
+        // The raster debug scene keeps its IBL disabled.
+        passDesc.environmentEnabled = 1;
+        passDesc.environmentSamplingMode = 1;
+        passDesc.environmentIntensity = 0.5f;
+    }
     passDesc.sampleStartIndex = m_pathTracingRuntimeState.frameSampleIndex;
     passDesc.randomSeed = m_pathTracingSettings.randomSeed;
     passDesc.previousSampleCount =

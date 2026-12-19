@@ -22,7 +22,9 @@ public:
     static void BuildScene(Engine::SceneBuilder& builder);
     void DrawControls(bool rasterRendering);
     void SetDisplay(int display) { m_display = display; }
-    bool CheckControls(std::uint64_t frame);
+    int Display() const { return m_display; }
+    bool Active() const { return m_active; }
+    bool CheckControls(std::uint64_t frame, bool checkWaterModes);
     // Returns true when the GPU PIC scene was activated this frame.
     bool Update(RtPbrSurveyEngine& renderer, ID3D12Device* device, bool active, bool advance,
                 float frameSeconds, bool scriptedCapture);

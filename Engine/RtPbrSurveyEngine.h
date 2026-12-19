@@ -70,6 +70,7 @@
 #include "Renderer/ParticleRenderPass.h"
 #ifdef RTPBRSURVEY_WATER_SURFACE
 #include "Renderer/fluid/WaterSurfacePass.h"
+#include "Renderer/fluid/WaterMeshPass.h"
 #endif
 #include "Renderer/ProceduralGridPass.h"
 #include "Shared/ParticleData.h"
@@ -533,6 +534,11 @@ public:
     void SetParticleGpuProducer(ParticleGpuProducer producer);
 #ifdef RTPBRSURVEY_WATER_SURFACE
     void SetWaterSurfaceEnabled(bool enabled) { m_waterSurfaceEnabled = enabled; }
+    void SetWaterPathTracingEnabled(bool enabled, bool dirty)
+    {
+        m_waterMeshDirty |= dirty || enabled != m_waterPathTracingEnabled;
+        m_waterPathTracingEnabled = enabled;
+    }
 #endif
     void SetProceduralGridSettings(const Engine::ProceduralGridDesc& settings) { m_proceduralGridSettings = settings; }
     void SetCamera(const CameraState& camera);
@@ -1515,6 +1521,9 @@ private:
 #ifdef RTPBRSURVEY_WATER_SURFACE
     Engine::WaterSurfacePass m_waterSurface;
     bool m_waterSurfaceEnabled = false;
+    Engine::WaterMeshPass m_waterMesh;
+    bool m_waterPathTracingEnabled = false;
+    bool m_waterMeshDirty = true;
 #endif
     ParticleGpuProducer m_particleGpuProducer;
     RtPbrSurvey::ParticleSystemSettings m_particleSettings;

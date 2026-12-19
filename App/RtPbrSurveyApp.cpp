@@ -4960,7 +4960,38 @@ void RtPbrSurveyApp::UpdateUiFrame()
 #ifdef RTPBRSURVEY_WITH_RTFLUID
     const bool fluidParticleTestActive = m_appMode == AppMode::Running && m_loadedScene != nullptr &&
                                          m_loadedScene == m_fluidParticleTestScene;
-    const bool useGpuBox = fluidParticleTestActive && m_renderingPath != RtPbrSurveyEngine::RenderingPath::PathTracing;
+    const bool useGpuBox = fluidParticleTestActive;
+    if (fluidParticleTestActive)
+    {
+        if (!m_fluidParticleTest.Active())
+        {
+            if (m_commandLineOptions.fluidField >= 0)
+                m_fluidParticleTest.SetDisplay(m_commandLineOptions.fluidField);
+            else if (m_commandLineOptions.enablePathTracing)
+                m_fluidParticleTest.SetDisplay(6);
+        }
+        const bool waterPathTracing = m_fluidParticleTest.Display() == 6;
+        const auto requested = waterPathTracing ? RtPbrSurveyEngine::RenderingPath::PathTracing :
+                                                   RtPbrSurveyEngine::RenderingPath::Deferred;
+        if (m_renderingPath != requested)
+        {
+            m_renderingPath = requested;
+            m_sceneRenderer.SetRenderingPath(requested);
+            m_renderViewMode = RtPbrSurveyEngine::RenderViewMode::LightPass;
+            m_sceneRenderer.SetRenderViewMode(m_renderViewMode);
+        }
+        // Dynamic water has no valid temporal reprojection guides yet.
+        if (waterPathTracing)
+        {
+            auto settings = m_sceneRenderer.GetPathTracingSettings();
+            if (settings.reconstructionBackend != Engine::PathTracingReconstructionBackend::Native || settings.nrdPreview)
+            {
+                settings.reconstructionBackend = Engine::PathTracingReconstructionBackend::Native;
+                settings.nrdPreview = false;
+                m_sceneRenderer.SetPathTracingSettings(settings);
+            }
+        }
+    }
     if (fluidParticleTestActive)
     {
         ClearParticleTestBillboards();
@@ -4970,15 +5001,11 @@ void RtPbrSurveyApp::UpdateUiFrame()
     if (m_fluidParticleTest.Update(m_sceneRenderer.EngineForDebugTools(), m_graphicsDevice.Device(),
                                    useGpuBox, !m_framePaused, ImGui::GetIO().DeltaTime, scriptedCapture))
     {
-        if (m_commandLineOptions.fluidField >= 0)
-        {
-            m_fluidParticleTest.SetDisplay(m_commandLineOptions.fluidField);
-        }
         m_particleTestGridHalfExtent = App::FluidParticleTest::GridHalfExtent;
         m_particleTestGridSpacing = App::FluidParticleTest::GridSpacing;
     }
     if (m_commandLineOptions.checkFluidSimulationControls &&
-        !m_fluidParticleTest.CheckControls(m_automationFrameCounter))
+        !m_fluidParticleTest.CheckControls(m_automationFrameCounter, m_commandLineOptions.fluidField == 6))
     {
         FailAutomatedCapture("Fluid simulation control check: unexpected step count or pause state.");
     }

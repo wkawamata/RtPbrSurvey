@@ -16,9 +16,17 @@ void FluidParticleTest::BuildScene(Engine::SceneBuilder& builder)
 {
     const Engine::SceneMeshId cube = builder.AddCube(1.0f);
     const uint32_t floor = builder.AddSolidColorMaterial(70, 76, 86, 255);
+    const uint32_t floorLight = builder.AddSolidColorMaterial(160, 165, 170, 255);
     const uint32_t backdrop = builder.AddSolidColorMaterial(24, 28, 36, 255);
-    builder.AddInstance(cube, DirectX::XMMatrixScaling(1.6f, 0.1f, 1.0f) *
-        DirectX::XMMatrixTranslation(0.0f, -0.05f, 0.0f), floor);
+    for (int z = 0; z < 5; ++z)
+    {
+        for (int x = 0; x < 8; ++x)
+        {
+            builder.AddInstance(cube, DirectX::XMMatrixScaling(0.2f, 0.1f, 0.2f) *
+                DirectX::XMMatrixTranslation(-0.7f + x * 0.2f, -0.085f, -0.4f + z * 0.2f),
+                (x + z) % 2 == 0 ? floor : floorLight);
+        }
+    }
     builder.AddInstance(cube, DirectX::XMMatrixScaling(16.0f, 8.0f, 0.1f) *
         DirectX::XMMatrixTranslation(0.0f, 0.0f, -4.0f), backdrop);
     const uint32_t frame = builder.AddSolidColorMaterial(100, 112, 132, 255);
@@ -46,20 +54,12 @@ void FluidParticleTest::BuildScene(Engine::SceneBuilder& builder)
     }
 }
 
-void FluidParticleTest::DrawControls(bool rasterRendering)
+void FluidParticleTest::DrawControls(bool /*rasterRendering*/)
 {
-    if (rasterRendering)
-    {
-        ImGui::Text("GPU PIC: %u particles, %.0f steps/s", RtFluid::PicSimulation::ParticleCount,
-                    1.0 / RtFluid::PicSimulation::FixedStepSeconds);
-    }
-    else
-    {
-        ImGui::TextUnformatted("GPU PIC requires raster rendering.");
-        return;
-    }
+    ImGui::Text("GPU PIC: %u particles, %.0f steps/s", RtFluid::PicSimulation::ParticleCount,
+                1.0 / RtFluid::PicSimulation::FixedStepSeconds);
 
-    const char* displays[] = {"Particles", "Velocity vectors", "Pressure", "Divergence (after projection)", "Liquid cells", "Water surface (SSFR)"};
+    const char* displays[] = {"Particles", "Velocity vectors", "Pressure", "Divergence (after projection)", "Liquid cells", "Water surface (SSFR)", "Water surface (Path Tracing)"};
     ImGui::Combo("Fluid field", &m_display, displays, IM_ARRAYSIZE(displays));
     if (m_display > 0 && m_display < 5)
     {
@@ -118,7 +118,7 @@ void FluidParticleTest::RequestReset()
     m_stepRequested = false;
 }
 
-bool FluidParticleTest::CheckControls(std::uint64_t frame)
+bool FluidParticleTest::CheckControls(std::uint64_t frame, bool checkWaterModes)
 {
     if (!m_active)
     {
@@ -130,6 +130,16 @@ bool FluidParticleTest::CheckControls(std::uint64_t frame)
     if (m_completedSteps != expected)
     {
         return false;
+    }
+    if (checkWaterModes)
+    {
+        const int expectedDisplay = frame > 8 && frame <= 16 ? 5 : 6;
+        if (m_display != expectedDisplay)
+            return false;
+        if (frame == 8)
+            SetDisplay(5);
+        else if (frame == 16)
+            SetDisplay(6);
     }
     switch (frame)
     {
@@ -158,10 +168,14 @@ bool FluidParticleTest::Update(RtPbrSurveyEngine& renderer, ID3D12Device* device
         m_resetRequested = true;
         m_completedSteps = 0;
         m_elapsedSeconds = 0.0f;
-        renderer.SetParticleGpuProducer([this](ID3D12GraphicsCommandList& commands, ID3D12Resource& particles,
+        renderer.SetParticleGpuProducer([this, &renderer](ID3D12GraphicsCommandList& commands, ID3D12Resource& particles,
                                                ID3D12Resource& args, UINT capacity)
         {
+            const bool reset = m_resetRequested;
+            const auto previousSteps = m_completedSteps;
             RecordOutput(commands, particles, args, capacity);
+            if (m_renderDisplay == 6)
+                renderer.SetWaterPathTracingEnabled(true, reset || previousSteps != m_completedSteps);
         });
 
         RtPbrSurvey::ParticleSystemSettings particles;
@@ -184,6 +198,8 @@ bool FluidParticleTest::Update(RtPbrSurveyEngine& renderer, ID3D12Device* device
         m_elapsedSeconds = (std::min)(m_elapsedSeconds + elapsed, 0.1f);
     }
 
+    renderer.SetWaterPathTracingEnabled(active && m_renderDisplay == 6,
+        m_resetRequested || m_stepRequested || m_elapsedSeconds >= RtFluid::PicSimulation::FixedStepSeconds);
     return activated;
 }
 
@@ -216,7 +232,7 @@ void FluidParticleTest::RecordOutput(ID3D12GraphicsCommandList& commands, ID3D12
         }
     }
     m_simulation.RecordRenderOutput(commands, particles, args, capacity,
-                                    static_cast<RtFluid::PicDisplay>(m_renderDisplay == 5 ? 0 : m_renderDisplay), m_slice);
+                                    static_cast<RtFluid::PicDisplay>(m_renderDisplay >= 5 ? 0 : m_renderDisplay), m_slice);
 }
 
 } // namespace App
