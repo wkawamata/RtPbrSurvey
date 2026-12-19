@@ -42,6 +42,7 @@ ByteAddressBuffer g_instanceData : register(t3);
 StructuredBuffer<Material> g_materialData : register(t4);
 RaytracingAccelerationStructure g_waterTlas : register(t8);
 StructuredBuffer<uint> g_waterDensity : register(t9);
+StructuredBuffer<float3> g_waterVertices : register(t10);
 ByteAddressBuffer g_meshRanges : register(t5);
 TextureCube<float4> g_environmentMap : register(t6);
 Texture2D g_texture[] : register(t0, space8);
@@ -79,8 +80,7 @@ cbuffer PathTracingConstants : register(b1)
     uint russianRouletteMode;
     uint skyboxEnabled;
     uint environmentSamplingMode;
-    uint3 waterConstantsPadding;
-    float4 backgroundColor;
+    float3 backgroundColor;
     uint emissiveTriangleCount;
     uint emissiveSamplingMode;
 };
@@ -837,8 +837,19 @@ float3 TracePath(uint2 pixel,
             if (waterHit)
             {
                 const float3 position = ray.Origin + ray.Direction * waterQuery.CommittedRayT();
+                const uint waterVertex = waterQuery.CommittedPrimitiveIndex() * 3;
+                const float3 a = g_waterVertices[waterVertex];
+                const float3 b = g_waterVertices[waterVertex + 1];
+                const float3 c = g_waterVertices[waterVertex + 2];
                 float3 normal = WaterNormal(position);
-                if (dot(normal, ray.Direction) > 0) normal = -normal;
+                float3 geometric = cross(b - a, c - a);
+                geometric = dot(geometric, geometric) > 1e-16 ? normalize(geometric) : normal;
+                if (dot(geometric, ray.Direction) > 0)
+                    geometric = -geometric;
+                if (dot(normal, geometric) < 0)
+                    normal = -normal;
+                if (dot(normal, ray.Direction) >= 0)
+                    normal = geometric;
                 if (bounce == 0)
                 {
                     primarySurface.normalRoughness = float4(normal, 0.0);
@@ -851,18 +862,29 @@ float3 TracePath(uint2 pixel,
                 }
                 cameraThroughThinSheets = false;
                 const float eta = insideWater ? 1.333 : 1.0 / 1.333;
-                const float3 transmitted = refract(ray.Direction, normal, eta);
+                float3 transmitted = refract(ray.Direction, normal, eta);
+                float3 reflected = reflect(ray.Direction, normal);
+                // Shading normals may not send a ray through the wrong triangle side.
+                if (dot(reflected, geometric) <= 0 ||
+                    (dot(transmitted, transmitted) > 1e-8 && dot(transmitted, geometric) >= 0))
+                {
+                    normal = geometric;
+                    transmitted = refract(ray.Direction, normal, eta);
+                    reflected = reflect(ray.Direction, normal);
+                }
                 const float fresnel = 0.0204 + 0.9796 * pow(1 - saturate(dot(-ray.Direction, normal)), 5);
-                if (dot(transmitted, transmitted) < 1e-8 || NextRandom(randomState) < fresnel)
-                    ray.Direction = reflect(ray.Direction, normal);
+                const bool reflectPath = dot(transmitted, transmitted) < 1e-8 || NextRandom(randomState) < fresnel;
+                if (reflectPath)
+                    ray.Direction = reflected;
                 else
                 {
                     ray.Direction = normalize(transmitted);
                     insideWater = !insideWater;
                     primaryTransmission = true;
                 }
-                ray.Origin = position + ray.Direction * 0.0015;
-                ray.TMin = 0.0005;
+                // Offset across the real triangle, with a small bias to retain thin films.
+                ray.Origin = position + geometric * (reflectPath ? 0.00015 : -0.00015);
+                ray.TMin = 0.00005;
                 ray.TMax = rayTMax;
                 previousEnvironmentNeeActive = false;
                 previousEmissiveNeeActive = false;

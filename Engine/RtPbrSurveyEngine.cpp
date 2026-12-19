@@ -3526,7 +3526,7 @@ void RtPbrSurveyEngine::CreatePathTracingRootSignature()
         physicalSignalRanges[i].Init(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 13 + i, 0,
                                      D3D12_DESCRIPTOR_RANGE_FLAG_NONE, 2 * i);
     }
-    CD3DX12_ROOT_PARAMETER1 rootParameters[28] = {};
+    CD3DX12_ROOT_PARAMETER1 rootParameters[29] = {};
     rootParameters[0].InitAsDescriptorTable(1, &sceneColorUavRange);
     rootParameters[1].InitAsDescriptorTable(1, &accumulationUavRange);
     rootParameters[2].InitAsDescriptorTable(1, &normalRoughnessUavRange);
@@ -3544,7 +3544,7 @@ void RtPbrSurveyEngine::CreatePathTracingRootSignature()
     rootParameters[14].InitAsDescriptorTable(1, &textureSrvRange);
     rootParameters[15].InitAsShaderResourceView(5, 0);
     rootParameters[16].InitAsDescriptorTable(1, &environmentSrvRange);
-    rootParameters[17].InitAsConstants(30, 1, 0);
+    rootParameters[17].InitAsConstants(26, 1, 0);
     rootParameters[18].InitAsDescriptorTable(1, &lightCbvRange);
     rootParameters[19].InitAsShaderResourceView(7, 0);
     for (UINT i = 0; i < _countof(additionalGuideUavRanges); ++i)
@@ -3554,6 +3554,7 @@ void RtPbrSurveyEngine::CreatePathTracingRootSignature()
     rootParameters[25].InitAsDescriptorTable(_countof(physicalSignalRanges), physicalSignalRanges);
     rootParameters[26].InitAsShaderResourceView(8, 0);
     rootParameters[27].InitAsShaderResourceView(9, 0);
+    rootParameters[28].InitAsShaderResourceView(10, 0);
 
     UINT rootSignatureDwords = 0;
     for (const CD3DX12_ROOT_PARAMETER1& parameter : rootParameters)
@@ -8240,6 +8241,7 @@ void RtPbrSurveyEngine::ExecutePathTracingPass(const RenderPass& pass)
     passDesc.rootSignature = m_pathTracingRootSignature.Get();
     passDesc.waterTlas = m_accelerationStructures.tlas->GetGPUVirtualAddress();
     passDesc.waterDensity = m_vertexBuffer->GetGPUVirtualAddress();
+    passDesc.waterVertices = passDesc.waterDensity;
 #ifdef RTPBRSURVEY_WATER_SURFACE
     if (m_waterPathTracingEnabled && m_particleGpuProducer && m_particlePass.HasBuffers())
     {
@@ -8258,6 +8260,7 @@ void RtPbrSurveyEngine::ExecutePathTracingPass(const RenderPass& pass)
         passDesc.waterEnabled = true;
         passDesc.waterTlas = m_waterMesh.Tlas();
         passDesc.waterDensity = m_waterMesh.Density();
+        passDesc.waterVertices = m_waterMesh.Vertices();
     }
 #endif
     const bool writeGuides = std::any_of(pass.writes.begin(), pass.writes.end(),

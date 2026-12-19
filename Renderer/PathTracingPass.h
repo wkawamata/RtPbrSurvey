@@ -41,6 +41,7 @@ struct PathTracingPassDesc
     RayQuerySceneBindings scene;
     D3D12_GPU_VIRTUAL_ADDRESS waterTlas = 0;
     D3D12_GPU_VIRTUAL_ADDRESS waterDensity = 0;
+    D3D12_GPU_VIRTUAL_ADDRESS waterVertices = 0;
     bool waterEnabled = false;
     float rayTMin = 0.001f;
     float rayTMax = 10000.0f;

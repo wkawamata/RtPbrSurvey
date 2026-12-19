@@ -32,13 +32,12 @@ struct PathTracingShaderConstants
     UINT russianRouletteMode;
     UINT skyboxEnabled;
     UINT environmentSamplingMode;
-    std::array<UINT, 3> padding;
-    std::array<float, 4> backgroundColor;
+    std::array<float, 3> backgroundColor;
     UINT emissiveTriangleCount;
     UINT emissiveSamplingMode;
 };
 
-static_assert(sizeof(PathTracingShaderConstants) == 30 * sizeof(UINT));
+static_assert(sizeof(PathTracingShaderConstants) == 26 * sizeof(UINT));
 
 } // namespace
 
@@ -126,14 +125,14 @@ void RecordPathTracingPass(ID3D12GraphicsCommandList* commandList, const PathTra
         desc.russianRouletteMode,
         desc.skyboxEnabled,
         desc.environmentSamplingMode,
-        {},
-        desc.backgroundColor,
+        {desc.backgroundColor[0], desc.backgroundColor[1], desc.backgroundColor[2]},
         desc.emissiveTriangleCount,
         desc.emissiveSamplingMode,
     };
-    commandList->SetComputeRoot32BitConstants(17, 30, &constants, 0);
+    commandList->SetComputeRoot32BitConstants(17, 26, &constants, 0);
     commandList->SetComputeRootShaderResourceView(26, desc.waterTlas);
     commandList->SetComputeRootShaderResourceView(27, desc.waterDensity);
+    commandList->SetComputeRootShaderResourceView(28, desc.waterVertices);
 
     constexpr UINT kThreadGroupSize = 8;
     const UINT dispatchX = (desc.width + kThreadGroupSize - 1) / kThreadGroupSize;
