@@ -96,27 +96,69 @@ float4 FullscreenVS(uint id : SV_VertexID) : SV_POSITION
     return float4(uv * float2(2, -2) + float2(-1, 1), 0, 1);
 }
 
+float PixelRadius(float2 pixel, float depth)
+{
+    float3 world = cameraPosition + Ray(pixel) * depth;
+    float4 clip = mul(float4(world + cameraRight * radius, 1), viewProjection);
+    float2 projected = (clip.xy / max(clip.w, 1e-5) * float2(0.5, -0.5) + 0.5) * float2(width, height);
+    return max(length(projected - pixel), 1.0);
+}
+
 float FilterPS(float4 position : SV_POSITION) : SV_Target
 {
-    int2 p = int2(position.xy);
+    const int2 p = int2(position.xy);
+    const int2 limit = int2(width, height) - 1;
+    const int2 direction = filterAxis == 0 ? int2(1, 0) : int2(0, 1);
     float center = surfaceDepth.Load(int3(p, 0));
+    const float opaque = SceneDistance(p);
     if (center >= InvalidDepth)
-        return InvalidDepth;
+    {
+        // Bridge single-pixel holes only if both sides belong to the same sheet.
+        const float a = surfaceDepth.Load(int3(clamp(p - direction, 0, limit), 0));
+        const float b = surfaceDepth.Load(int3(clamp(p + direction, 0, limit), 0));
+        if (a >= InvalidDepth || b >= InvalidDepth || abs(a - b) > radius || max(a,b) >= opaque)
+            return InvalidDepth;
+        center = 0.5 * (a + b);
+    }
+    const int stride = int(clamp(round(PixelRadius(position.xy, center) / 4.0), 1, 4));
     float total = 0;
     float weightSum = 0;
-    int2 direction = filterAxis == 0 ? int2(1, 0) : int2(0, 1);
-    [unroll] for (int i = -4; i <= 4; ++i)
+    [unroll] for (int i = -6; i <= 6; ++i)
     {
-        int2 q = clamp(p + 2 * i * direction, int2(0, 0), int2(width, height) - 1);
-        float sampleDepth = surfaceDepth.Load(int3(q, 0));
-        float edge = (sampleDepth - center) / (radius * 1.5);
-        float weight = sampleDepth < InvalidDepth ? exp(-0.10 * i * i - edge * edge) : 0;
+        const int2 q = clamp(p + stride * i * direction, 0, limit);
+        const float sampleDepth = surfaceDepth.Load(int3(q, 0));
+        const float edge = (sampleDepth - center) / (radius * 1.15);
+        const float weight = sampleDepth < InvalidDepth && sampleDepth < opaque ?
+            exp(-0.055 * i * i - edge * edge) : 0;
         total += sampleDepth * weight;
         weightSum += weight;
     }
-    return total / max(weightSum, 0.00001);
+    return weightSum > 0.00001 ? total / weightSum : center;
 }
 
+float FilteredThickness(int2 p, float depth, out float coverage)
+{
+    const int2 limit = int2(width, height) - 1;
+    const float raw = thickness.Load(int3(p, 0));
+    float total = 0;
+    float weightSum = 0;
+    [unroll] for (int y = -1; y <= 1; ++y)
+    {
+        [unroll] for (int x = -1; x <= 1; ++x)
+        {
+            const int2 q = clamp(p + int2(x, y) * 2, 0, limit);
+            const float d = surfaceDepth.Load(int3(q, 0));
+            const float edge = (d - depth) / max(radius, 1e-5);
+            const float weight = d < InvalidDepth ? exp(-0.6 * (x*x+y*y) - edge*edge) : 0;
+            total += thickness.Load(int3(q, 0)) * weight;
+            weightSum += weight;
+        }
+    }
+    const float smoothed = weightSum > 0.001 ? total / weightSum : raw;
+    // Preserve the optical depth of thin sheets while softening subpixel edges.
+    coverage = raw > 0 ? max(0.3, saturate(raw / 0.012)) : 0.35 * saturate(smoothed / 0.012);
+    return lerp(raw, smoothed, 0.55) * 0.22;
+}
 float3 SurfacePoint(int2 p, float center)
 {
     p = clamp(p, int2(0, 0), int2(width, height) - 1);
@@ -133,8 +175,9 @@ float4 CompositePS(float4 position : SV_POSITION) : SV_Target
     if (depth >= InvalidDepth || depth >= SceneDistance(p))
         discard;
     float3 ray = Ray(position.xy);
-    float3 dx = SurfacePoint(p + int2(1, 0), depth) - SurfacePoint(p - int2(1, 0), depth);
-    float3 dy = SurfacePoint(p + int2(0, 1), depth) - SurfacePoint(p - int2(0, 1), depth);
+    const int normalStep = int(clamp(round(PixelRadius(position.xy, depth) / 3.0), 1, 4));
+    float3 dx = SurfacePoint(p + int2(normalStep, 0), depth) - SurfacePoint(p - int2(normalStep, 0), depth);
+    float3 dy = SurfacePoint(p + int2(0, normalStep), depth) - SurfacePoint(p - int2(0, normalStep), depth);
     float3 normal = cross(dx, dy);
     normal = dot(normal, normal) > 1e-12 ? normalize(normal) : -ray;
     if (dot(normal, ray) > 0)
@@ -142,14 +185,16 @@ float4 CompositePS(float4 position : SV_POSITION) : SV_Target
     float fresnel = 0.0204 + (1 - 0.0204) * pow(1 - saturate(dot(-ray, normal)), 5);
     float3 transmitted = refract(ray, normal, 1.0 / 1.333);
     float3 world = cameraPosition + ray * depth;
-    float4 refractedClip = mul(float4(world + transmitted * 0.18, 1), viewProjection);
+    float coverage;
+    const float path = FilteredThickness(p, depth, coverage);
+    const float refractionDistance = min(path, 0.18);
+    float4 refractedClip = mul(float4(world + transmitted * refractionDistance, 1), viewProjection);
     float2 refractedUV = refractedClip.xy / max(refractedClip.w, 1e-5) * float2(0.5, -0.5) + 0.5;
     float2 originalUV = position.xy / float2(width, height);
     if (any(refractedUV < 0) || any(refractedUV > 1) ||
         SceneDistance(clamp(int2(refractedUV * float2(width, height)), int2(0, 0), int2(width, height) - 1)) < depth)
         refractedUV = originalUV;
     float3 background = opaqueColor.SampleLevel(linearClamp, refractedUV, 0).rgb;
-    float path = thickness.Load(int3(p, 0)) * 0.22;
     float3 transmission = exp(-float3(2.6, 0.85, 0.32) * path);
     float3 reflected = reflect(ray, normal);
     float sky = saturate(reflected.y * 0.5 + 0.5);
@@ -157,5 +202,6 @@ float4 CompositePS(float4 position : SV_POSITION) : SV_Target
     float highlight = pow(saturate(dot(reflected, normalize(float3(-0.5, 0.8, 0.4)))), 48);
     environment += 3 * highlight;
     float3 scatter = float3(0.025, 0.12, 0.17) * (1 - transmission);
-    return float4(lerp(background * transmission + scatter, environment, fresnel), 1);
+    const float3 water = lerp(background * transmission + scatter, environment, fresnel);
+    return float4(lerp(opaqueColor.Load(int3(p, 0)).rgb, water, coverage), 1);
 }
