@@ -15,7 +15,7 @@ namespace Engine
 
 namespace
 {
-constexpr UINT kGridConstantCount = 32;
+constexpr UINT kGridConstantCount = 36;
 constexpr UINT kVerticesPerGridLine = 6;
 } // namespace
 
@@ -80,8 +80,18 @@ void ProceduralGridPass::RecordDraw(
     }
 
     const UINT halfExtent = (std::min)(desc.halfExtent, 18918u);
-    const UINT64 side = static_cast<UINT64>(halfExtent) * 2u + 1u;
-    const UINT64 totalLineCount = 3ull * side * side;
+    const bool rectangular = desc.cells[0] && desc.cells[1] && desc.cells[2];
+    std::array<UINT, 3> cells{};
+    std::array<float, 3> minimum{};
+    for (UINT axis = 0; axis < 3; ++axis)
+    {
+        cells[axis] = rectangular ? (std::min)(desc.cells[axis], 37836u) : 2u * halfExtent;
+        minimum[axis] = desc.origin[axis] - (rectangular ? 0.0f : halfExtent * desc.spacing);
+    }
+    const UINT64 nx = UINT64(cells[0]) + 1;
+    const UINT64 ny = UINT64(cells[1]) + 1;
+    const UINT64 nz = UINT64(cells[2]) + 1;
+    const UINT64 totalLineCount = ny * nz + nx * nz + nx * ny;
     const UINT64 requestedLineCount = (std::min)(
         static_cast<UINT64>(desc.maxLineCount), static_cast<UINT64>(UINT_MAX / kVerticesPerGridLine));
     const UINT lineCount = static_cast<UINT>((std::min)(totalLineCount, requestedLineCount));
@@ -92,15 +102,18 @@ void ProceduralGridPass::RecordDraw(
 
     std::array<UINT, kGridConstantCount> constants = {};
     std::memcpy(constants.data(), &viewProjection, sizeof(viewProjection));
-    std::memcpy(&constants[16], desc.origin, sizeof(desc.origin));
+    std::memcpy(&constants[16], minimum.data(), sizeof(minimum));
     constants[19] = std::bit_cast<UINT>(desc.spacing);
     std::memcpy(&constants[20], desc.color, sizeof(desc.color));
-    constants[24] = std::bit_cast<UINT>(static_cast<float>(halfExtent));
+    constants[24] = 0;
     constants[25] = std::bit_cast<UINT>(desc.lineWidthPixels);
     constants[26] = std::bit_cast<UINT>(static_cast<float>(viewportWidth));
     constants[27] = std::bit_cast<UINT>(static_cast<float>(viewportHeight));
     constants[28] = lineCount;
     constants[29] = static_cast<UINT>(totalLineCount);
+    constants[30] = static_cast<UINT>(ny * nz);
+    constants[31] = static_cast<UINT>(nx * nz);
+    std::copy(cells.begin(), cells.end(), constants.begin() + 32);
 
     commandList->SetGraphicsRootSignature(m_rootSignature.Get());
     commandList->SetPipelineState(m_pipelineState.Get());

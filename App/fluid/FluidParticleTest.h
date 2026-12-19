@@ -16,9 +16,6 @@ namespace App
 class FluidParticleTest
 {
 public:
-    static constexpr int GridHalfExtent = 2;
-    static constexpr float GridSpacing = 0.5f;
-
     static void BuildScene(Engine::SceneBuilder& builder);
     void DrawControls(bool rasterRendering);
     void SetDisplay(int display) { m_display = display; }

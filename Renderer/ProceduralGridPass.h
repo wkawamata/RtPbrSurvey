@@ -13,6 +13,8 @@ struct ProceduralGridDesc
     float origin[3] = {0.0f, 0.0f, 0.0f};
     float spacing = 1.0f;
     unsigned int halfExtent = 10;
+    // Nonzero XYZ counts select a rectangular grid whose origin is its minimum corner.
+    unsigned int cells[3] = {};
     float lineWidthPixels = 1.5f;
     float color[4] = {0.35f, 0.4f, 0.48f, 0.8f};
     unsigned int maxLineCount = 10000;

@@ -439,6 +439,11 @@ _Use_decl_annotations_ CommandLineOptions ParseCommandLineOptions(WCHAR* argv[],
             options.autoSelectParticleTest = true;
             options.checkFluidSimulationControls = true;
         }
+        else if (IsCommandLineArg(argv[i], L"-ShowFluidGrid"))
+        {
+            options.showFluidGrid = true;
+            options.autoSelectParticleTest = true;
+        }
         else if (IsCommandLineArg(argv[i], L"-FluidField"))
         {
             if (i + 1 >= argc)

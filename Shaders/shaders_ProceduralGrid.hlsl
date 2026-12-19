@@ -4,8 +4,9 @@ cbuffer GridConstants : register(b0)
     column_major float4x4 viewProjection;
     float4 originSpacing;
     float4 color;
-    float4 parameters; // half extent, pixel width, viewport width, viewport height
-    uint4 counts; // drawn lines, available lines
+    float4 parameters; // unused, pixel width, viewport width, viewport height
+    uint4 counts; // drawn lines, available lines, X lines, Y lines
+    uint4 gridCells; // XYZ cell counts
 };
 
 struct VSOutput
@@ -13,24 +14,6 @@ struct VSOutput
     float4 position : SV_POSITION;
     float4 color : COLOR0;
 };
-
-float3 GridPoint(uint axis, uint a, uint b)
-{
-    const int side = int(parameters.x * 2.0f + 1.0f);
-    const float extent = parameters.x * originSpacing.w;
-    const float coordA = (float(a) - parameters.x) * originSpacing.w;
-    const float coordB = (float(b) - parameters.x) * originSpacing.w;
-
-    if (axis == 0)
-    {
-        return originSpacing.xyz + float3(-extent, coordA, coordB);
-    }
-    if (axis == 1)
-    {
-        return originSpacing.xyz + float3(coordA, -extent, coordB);
-    }
-    return originSpacing.xyz + float3(coordA, coordB, -extent);
-}
 
 void ClipAgainstPositiveW(inout float4 a, inout float4 b, out bool valid)
 {
@@ -73,34 +56,28 @@ VSOutput VSMain(uint vertexId : SV_VertexID)
 {
     const uint drawLineId = vertexId / 6;
     const uint cornerId = vertexId % 6;
-    const uint side = uint(parameters.x * 2.0f + 1.0f);
-    const uint linesPerAxis = side * side;
-    const uint lineId = min(
+    const uint lineId = counts.x == counts.y ? drawLineId : min(
         uint((float(drawLineId) * float(counts.y)) / float(max(counts.x, 1))), counts.y - 1);
-    const uint axis = lineId / linesPerAxis;
-    const uint localLineId = lineId % linesPerAxis;
-    const uint aIndex = localLineId / side;
-    const uint bIndex = localLineId % side;
-
-    float3 start = GridPoint(axis, aIndex, bIndex);
-    float3 end = start;
-    const float extent = parameters.x * originSpacing.w;
-    if (axis == 0)
+    const uint3 nodes = gridCells.xyz + 1;
+    float3 start = originSpacing.xyz;
+    float3 end;
+    if (lineId < counts.z)
     {
-        start.x = originSpacing.x - extent;
-        end.x = originSpacing.x + extent;
+        start.yz += float2(lineId / nodes.z, lineId % nodes.z) * originSpacing.w;
+        end = start + float3(gridCells.x * originSpacing.w, 0, 0);
     }
-    else if (axis == 1)
+    else if (lineId - counts.z < counts.w)
     {
-        start.y = originSpacing.y - extent;
-        end.y = originSpacing.y + extent;
+        const uint localId = lineId - counts.z;
+        start.xz += float2(localId / nodes.z, localId % nodes.z) * originSpacing.w;
+        end = start + float3(0, gridCells.y * originSpacing.w, 0);
     }
     else
     {
-        start.z = originSpacing.z - extent;
-        end.z = originSpacing.z + extent;
+        const uint localId = lineId - counts.z - counts.w;
+        start.xy += float2(localId / nodes.y, localId % nodes.y) * originSpacing.w;
+        end = start + float3(0, 0, gridCells.z * originSpacing.w);
     }
-
     float4 clipA = mul(float4(start, 1.0f), viewProjection);
     float4 clipB = mul(float4(end, 1.0f), viewProjection);
     bool validW;

@@ -265,6 +265,8 @@ private:
     float m_particleTestGridSpacing = 1.0f;
     float m_particleTestGridLineWidth = 1.5f;
     float m_particleTestGridColor[4] = {0.35f, 0.4f, 0.48f, 0.8f};
+    float m_fluidGridLineWidth = 1.0f;
+    float m_fluidGridColor[4] = {0.35f, 0.4f, 0.48f, 0.09f};
     int m_particleTestGridHalfExtent = 10;
     int m_particleTestGridMaxLines = 10000;
 

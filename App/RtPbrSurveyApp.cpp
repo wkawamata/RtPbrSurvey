@@ -1966,27 +1966,49 @@ bool RtPbrSurveyApp::DrawParticleTestUi()
         }
         ImGui::BeginDisabled(pathTracing);
         ImGui::Checkbox("Show grid", &m_particleTestGridEnabled);
-        ImGui::DragFloat("Cell spacing", &m_particleTestGridSpacing, 0.01f, 0.01f, 1000.0f,
-                         "%.2f", ImGuiSliderFlags_AlwaysClamp);
-        ImGui::InputInt("Half extent", &m_particleTestGridHalfExtent);
-        m_particleTestGridHalfExtent = (std::clamp)(m_particleTestGridHalfExtent, 1, 18918);
-        ImGui::DragFloat("Line width (pixels)", &m_particleTestGridLineWidth, 0.1f, 0.5f, 128.0f,
-                         "%.1f", ImGuiSliderFlags_AlwaysClamp);
-        ImGui::ColorEdit4("Grid RGBA", m_particleTestGridColor);
-        ImGui::InputInt("Grid max lines", &m_particleTestGridMaxLines);
-        m_particleTestGridMaxLines = (std::clamp)(m_particleTestGridMaxLines, 1, 715827882);
-        ImGui::EndDisabled();
-        const unsigned long long side = static_cast<unsigned long long>(m_particleTestGridHalfExtent) * 2ull + 1ull;
-        const unsigned long long requestedLines = 3ull * side * side;
-        if (requestedLines > static_cast<unsigned long long>(m_particleTestGridMaxLines))
+#ifdef RTPBRSURVEY_WITH_RTFLUID
+        const bool picGrid = m_loadedScene == m_fluidParticleTestScene;
+        if (picGrid)
         {
-            ImGui::Text("Showing %d of %llu grid lines. Increase the limit for a denser grid.",
-                        m_particleTestGridMaxLines, requestedLines);
+            const auto& cells = RtFluid::PicGridConfig::Cells;
+            ImGui::Text("MAC grid: %u x %u x %u cells", cells[0], cells[1], cells[2]);
+            ImGui::Text("Cell spacing: %.3f m", RtFluid::PicGridConfig::Spacing);
+            ImGui::Text("Grid lines: %u", RtFluid::PicGridConfig::LineCount);
         }
         else
+#endif
         {
-            ImGui::Text("Showing all %llu grid lines.", requestedLines);
+            ImGui::DragFloat("Cell spacing", &m_particleTestGridSpacing, 0.01f, 0.01f, 1000.0f,
+                             "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::InputInt("Half extent", &m_particleTestGridHalfExtent);
+            m_particleTestGridHalfExtent = (std::clamp)(m_particleTestGridHalfExtent, 1, 18918);
+            ImGui::InputInt("Grid max lines", &m_particleTestGridMaxLines);
+            m_particleTestGridMaxLines = (std::clamp)(m_particleTestGridMaxLines, 1, 715827882);
+            const unsigned long long side = static_cast<unsigned long long>(m_particleTestGridHalfExtent) * 2ull + 1ull;
+            const unsigned long long requestedLines = 3ull * side * side;
+            if (requestedLines > static_cast<unsigned long long>(m_particleTestGridMaxLines))
+            {
+                ImGui::Text("Showing %d of %llu grid lines. Increase the limit for a denser grid.",
+                            m_particleTestGridMaxLines, requestedLines);
+            }
+            else
+            {
+                ImGui::Text("Showing all %llu grid lines.", requestedLines);
+            }
         }
+        float* gridWidth = &m_particleTestGridLineWidth;
+        float* gridColor = m_particleTestGridColor;
+#ifdef RTPBRSURVEY_WITH_RTFLUID
+        if (picGrid)
+        {
+            gridWidth = &m_fluidGridLineWidth;
+            gridColor = m_fluidGridColor;
+        }
+#endif
+        ImGui::DragFloat("Line width (pixels)", gridWidth, 0.1f, 0.5f, 128.0f,
+                         "%.1f", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::ColorEdit4("Grid RGBA", gridColor);
+        ImGui::EndDisabled();
         if (pathTracing)
         {
             ImGui::TextUnformatted("Path tracing markers require full-size rendering and Native reconstruction.");
@@ -4998,12 +5020,8 @@ void RtPbrSurveyApp::UpdateUiFrame()
     }
     const bool scriptedCapture = m_commandLineOptions.autoSelectParticleTest &&
                                  !m_commandLineOptions.capturePath.empty();
-    if (m_fluidParticleTest.Update(m_sceneRenderer.EngineForDebugTools(), m_graphicsDevice.Device(),
-                                   useGpuBox, !m_framePaused, ImGui::GetIO().DeltaTime, scriptedCapture))
-    {
-        m_particleTestGridHalfExtent = App::FluidParticleTest::GridHalfExtent;
-        m_particleTestGridSpacing = App::FluidParticleTest::GridSpacing;
-    }
+    m_fluidParticleTest.Update(m_sceneRenderer.EngineForDebugTools(), m_graphicsDevice.Device(),
+                               useGpuBox, !m_framePaused, ImGui::GetIO().DeltaTime, scriptedCapture);
     if (m_commandLineOptions.checkFluidSimulationControls &&
         !m_fluidParticleTest.CheckControls(m_automationFrameCounter, m_commandLineOptions.fluidField == 6))
     {
@@ -5025,6 +5043,20 @@ void RtPbrSurveyApp::UpdateUiFrame()
     gridSettings.lineWidthPixels = m_particleTestGridLineWidth;
     std::copy_n(m_particleTestGridColor, 4, gridSettings.color);
     gridSettings.maxLineCount = static_cast<unsigned int>(m_particleTestGridMaxLines);
+#ifdef RTPBRSURVEY_WITH_RTFLUID
+    if (fluidParticleTestActive)
+    {
+        using Grid = RtFluid::PicGridConfig;
+        gridSettings.enabled = (scriptedCapture ? m_commandLineOptions.showFluidGrid : m_particleTestGridEnabled) &&
+            m_renderingPath != RtPbrSurveyEngine::RenderingPath::PathTracing;
+        gridSettings.spacing = Grid::Spacing;
+        std::copy(Grid::Cells.begin(), Grid::Cells.end(), gridSettings.cells);
+        std::copy(Grid::RenderOrigin.begin(), Grid::RenderOrigin.end(), gridSettings.origin);
+        gridSettings.maxLineCount = Grid::LineCount;
+        gridSettings.lineWidthPixels = m_fluidGridLineWidth;
+        std::copy_n(m_fluidGridColor, 4, gridSettings.color);
+    }
+#endif
     m_sceneRenderer.SetProceduralGridSettings(gridSettings);
     const bool useBillboards = particleTestActive && m_useParticleTestBillboards &&
                               m_renderingPath != RtPbrSurveyEngine::RenderingPath::PathTracing;

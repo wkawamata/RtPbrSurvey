@@ -63,7 +63,7 @@ void FluidParticleTest::DrawControls(bool /*rasterRendering*/)
     ImGui::Combo("Fluid field", &m_display, displays, IM_ARRAYSIZE(displays));
     if (m_display > 0 && m_display < 5)
     {
-        ImGui::SliderInt("Z slice", &m_slice, 0, 19);
+        ImGui::SliderInt("Z slice", &m_slice, 0, int(RtFluid::PicGridConfig::Cells[2]) - 1);
         if (m_display == 1)
             ImGui::TextUnformatted("Blue -> amber: 0 - 1.5 m/s");
         else if (m_display == 2)
