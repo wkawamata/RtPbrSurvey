@@ -11,6 +11,7 @@
 #endif
 
 #include "Material.hlsli"
+#include "fluid/WaterMeshConfig.h"
 
 RWTexture2D<float4> g_sceneColor : register(u0);
 RWTexture2D<float4> g_accumulation : register(u1);
@@ -696,14 +697,14 @@ void TracePathCandidates(inout RayQuery<RAY_FLAG_NONE> query, RayDesc ray, uint 
 
 float WaterNode(int3 p)
 {
-    const int3 dimensions = int3(35, 27, 23);
+    const int3 dimensions = int3(WATER_RECONSTRUCTION_NX, WATER_RECONSTRUCTION_NY, WATER_RECONSTRUCTION_NZ);
     if (any(p < 0) || any(p >= dimensions))
         return 0;
     return g_waterDensity[p.x + dimensions.x * (p.y + dimensions.y * p.z)] / 1024.0;
 }
 float WaterField(float3 world)
 {
-    float3 p = (world + float3(0.85, 0.05, 0.55)) / 0.05;
+    float3 p = (world + float3(0.8, 0, 0.5)) / WATER_RECONSTRUCTION_SPACING + 1;
     int3 base = int3(floor(p));
     float3 f = frac(p);
     float value = 0;
@@ -717,7 +718,7 @@ float WaterField(float3 world)
 }
 float3 WaterNormal(float3 p)
 {
-    const float e = 0.01;
+    const float e = WATER_RECONSTRUCTION_SPACING * 0.5;
     float3 gradient = float3(WaterField(p + float3(e, 0, 0)) - WaterField(p - float3(e, 0, 0)),
                              WaterField(p + float3(0, e, 0)) - WaterField(p - float3(0, e, 0)),
                              WaterField(p + float3(0, 0, e)) - WaterField(p - float3(0, 0,e)));

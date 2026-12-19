@@ -290,6 +290,9 @@ function(rtpbrsurvey_add_shader output_var shader_file stage entry_point)
         list(APPEND shader_include_args "-D${definition}")
     endforeach()
     get_filename_component(shader_name "${shader_file}" NAME_WE)
+    if(shader_name STREQUAL "shaders_PathTracing" OR shader_name STREQUAL "shaders_WaterMesh")
+        list(APPEND SHADER_DEPENDS "${RTPBRSURVEY_ROOT}/Shaders/fluid/WaterMeshConfig.h")
+    endif()
     set(output_file "${RTPBRSURVEY_SHADER_OUTPUT_DIR}/${shader_name}${SHADER_OUTPUT_SUFFIX}_${entry_point}.cso")
     add_custom_command(
         OUTPUT "${output_file}"

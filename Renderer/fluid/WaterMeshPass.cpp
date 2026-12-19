@@ -1,6 +1,7 @@
 
 #include "stdafx.h"
 #include "Renderer/fluid/WaterMeshPass.h"
+#include "Shaders/fluid/WaterMeshConfig.h"
 #include "MyDx12Utils.h"
 #include <d3dx12_core.h>
 #include <d3dx12_root_signature.h>
@@ -10,8 +11,8 @@ namespace Engine
 {
 namespace
 {
-constexpr UINT NodeCount = 35 * 27 * 23;
-constexpr UINT CellCount = 34 * 26 * 22;
+constexpr UINT NodeCount = WATER_RECONSTRUCTION_NX * WATER_RECONSTRUCTION_NY * WATER_RECONSTRUCTION_NZ;
+constexpr UINT CellCount = (WATER_RECONSTRUCTION_NX - 1) * (WATER_RECONSTRUCTION_NY - 1) * (WATER_RECONSTRUCTION_NZ - 1);
 constexpr UINT VertexCount = CellCount * 10 * 3;
 
 D3D12_RAYTRACING_GEOMETRY_DESC Geometry(ID3D12Resource* vertices)
@@ -60,12 +61,13 @@ void WaterMeshPass::Create(ID3D12Device* device, D3D12_SHADER_BYTECODE clear, D3
                            D3D12_SHADER_BYTECODE clearVertices, D3D12_SHADER_BYTECODE marchingCubes)
 {
     device_ = device;
-    CD3DX12_ROOT_PARAMETER parameters[4];
+    CD3DX12_ROOT_PARAMETER parameters[5];
     parameters[0].InitAsShaderResourceView(0);
     for (UINT i = 1; i < 4; ++i)
         parameters[i].InitAsUnorderedAccessView(i);
     CD3DX12_ROOT_SIGNATURE_DESC desc;
-    desc.Init(4, parameters);
+    parameters[4].InitAsConstants(1, 0);
+    desc.Init(5, parameters);
     ComPtr<ID3DBlob> blob;
     ThrowIfFailed(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, nullptr));
     ThrowIfFailed(device->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&root_)));
@@ -97,7 +99,7 @@ void WaterMeshPass::Allocate()
 {
     density_ = Buffer(NodeCount * 4, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     vertices_ = Buffer(UINT64(VertexCount) * 12, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    counter_ = Buffer(4, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    counter_ = Buffer(4 + NodeCount * 4, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     ComPtr<ID3D12Device5> device;
     ThrowIfFailed(device_->QueryInterface(IID_PPV_ARGS(&device)));
     const auto geometry = Geometry(vertices_.Get());
@@ -153,6 +155,16 @@ void WaterMeshPass::Record(ID3D12GraphicsCommandList* commands, ID3D12Resource* 
     dispatch(clear_.Get(), NodeCount);
     dispatch(deposit_.Get(), 6144);
     checkpoint("Water 3D density");
+    // Scratch density follows the triangle count in the raw counter buffer.
+    for (UINT iteration = 0; iteration < 2; ++iteration)
+    {
+        commands->SetComputeRoot32BitConstant(4, 1, 0);
+        dispatch(clearVertices_.Get(), NodeCount);
+        commands->SetComputeRoot32BitConstant(4, 2, 0);
+        dispatch(clearVertices_.Get(), NodeCount);
+    }
+    checkpoint("Water density smoothing");
+    commands->SetComputeRoot32BitConstant(4, 0, 0);
     dispatch(clearVertices_.Get(), VertexCount);
     dispatch(marching_.Get(), CellCount);
     Transition(commands, density_.Get(), Write, Read);

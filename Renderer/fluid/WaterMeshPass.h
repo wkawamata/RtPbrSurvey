@@ -16,6 +16,7 @@ public:
     bool Ready() const { return ready_; }
     D3D12_GPU_VIRTUAL_ADDRESS Tlas() const { return tlas_->GetGPUVirtualAddress(); }
     D3D12_GPU_VIRTUAL_ADDRESS Density() const { return density_->GetGPUVirtualAddress(); }
+    D3D12_GPU_VIRTUAL_ADDRESS Vertices() const { return vertices_->GetGPUVirtualAddress(); }
 
 private:
     void Allocate();
