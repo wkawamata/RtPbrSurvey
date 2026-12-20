@@ -9428,6 +9428,11 @@ void RtPbrSurveyEngine::ExecuteParticlePass(const RenderPass& pass)
     drawDesc.cameraUp = {view.m[0][1], view.m[1][1], view.m[2][1]};
     drawDesc.cameraPosition = m_constantBufferData.cameraPosition;
     drawDesc.blendMode = m_particleSettings.blendMode;
+    drawDesc.arrows = m_particleArrows;
+    drawDesc.depthTest = m_particleArrowDepthTest;
+    drawDesc.arrowWidth = m_particleArrowWidth;
+    const auto viewport = ResolvedSceneViewport();
+    drawDesc.viewportSize = {static_cast<float>(viewport.width), static_cast<float>(viewport.height)};
     if (m_particleGpuProducer)
     {
         m_particlePass.PrepareForExternalWrite(m_commandList.Get());

@@ -65,7 +65,11 @@ void FluidParticleTest::DrawControls(bool /*rasterRendering*/)
     {
         ImGui::SliderInt("Z slice", &m_slice, 0, int(RtFluid::PicGridConfig::Cells[2]) - 1);
         if (m_display == 1)
+        {
             ImGui::TextUnformatted("Blue -> amber: 0 - 1.5 m/s");
+            ImGui::SliderFloat("Arrow width (pixels)", &m_arrowWidth, 1.0f, 8.0f);
+            ImGui::Checkbox("Arrow depth test", &m_arrowDepthTest);
+        }
         else if (m_display == 2)
             ImGui::TextUnformatted("Blue - gray - red: -2500 / 0 / +2500 Pa");
         else if (m_display == 3)
@@ -191,6 +195,7 @@ bool FluidParticleTest::Update(RtPbrSurveyEngine& renderer, ID3D12Device* device
     m_active = active;
     m_renderDisplay = m_display;
     renderer.SetWaterSurfaceEnabled(active && m_renderDisplay == 5);
+    renderer.SetParticleArrows(active && m_renderDisplay == 1, m_arrowWidth, m_arrowDepthTest);
 
     if (active && advance && !m_paused)
     {

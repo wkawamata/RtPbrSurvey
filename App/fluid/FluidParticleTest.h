@@ -37,6 +37,8 @@ private:
     int m_display = 5;
     int m_renderDisplay = 5;
     int m_slice = 10;
+    float m_arrowWidth = 2.0f;
+    bool m_arrowDepthTest = true;
     bool m_active = false;
     bool m_paused = false;
     bool m_stepRequested = false;

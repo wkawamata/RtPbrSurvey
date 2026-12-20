@@ -23,6 +23,10 @@ struct ParticleDrawDesc
     DirectX::XMFLOAT3 cameraPosition = {0.0f, 0.0f, 0.0f};
     RtPbrSurvey::ParticleBlendMode blendMode = RtPbrSurvey::ParticleBlendMode::Alpha;
     bool useTexture = false;
+    bool arrows = false;
+    bool depthTest = true;
+    float arrowWidth = 2.0f;
+    DirectX::XMFLOAT2 viewportSize = {1.0f, 1.0f};
 };
 
 // Renders camera-facing billboard particles from a structured buffer.
@@ -96,8 +100,11 @@ private:
         float padding1 = 0.0f;
         DirectX::XMFLOAT3 cameraPosition = {0.0f, 0.0f, 0.0f};
         UINT useTexture = 0;
+        DirectX::XMFLOAT2 viewportSize = {1.0f, 1.0f};
+        float arrowWidth = 2.0f;
+        UINT arrows = 0;
     };
-    static_assert(sizeof(ParticleConstants) == 112);
+    static_assert(sizeof(ParticleConstants) == 128);
 
     void CreateRootSignature(ID3D12Device* device);
     void CreatePipelineStates(ID3D12Device* device, D3D12_SHADER_BYTECODE vs, D3D12_SHADER_BYTECODE ps);
@@ -108,6 +115,7 @@ private:
     Microsoft::WRL::ComPtr<ID3D12RootSignature> m_rootSignature;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_alphaPipelineState;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_additivePipelineState;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> m_noDepthPipelineState;
     Microsoft::WRL::ComPtr<ID3D12CommandSignature> m_commandSignature;
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> m_descriptorHeap;
     Microsoft::WRL::ComPtr<ID3D12Resource> m_particleBuffer;

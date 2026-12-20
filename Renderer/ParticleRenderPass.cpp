@@ -117,6 +117,9 @@ void ParticleRenderPass::CreatePipelineStates(ID3D12Device* device, D3D12_SHADER
     blendDesc.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
     ThrowIfFailed(device->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&m_alphaPipelineState)));
 
+    psoDesc.DepthStencilState.DepthEnable = FALSE;
+    ThrowIfFailed(device->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&m_noDepthPipelineState)));
+    psoDesc.DepthStencilState.DepthEnable = TRUE;
     blendDesc.DestBlend = D3D12_BLEND_ONE;
     ThrowIfFailed(device->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&m_additivePipelineState)));
 }
@@ -315,6 +318,9 @@ void ParticleRenderPass::RecordDraw(
     constants.cameraUp = desc.cameraUp;
     constants.cameraPosition = desc.cameraPosition;
     constants.useTexture = desc.useTexture ? 1 : 0;
+    constants.viewportSize = desc.viewportSize;
+    constants.arrowWidth = desc.arrowWidth;
+    constants.arrows = desc.arrows ? 1 : 0;
     commandList->SetGraphicsRoot32BitConstants(0, sizeof(ParticleConstants) / sizeof(UINT), &constants, 0);
     const auto heapStart = m_descriptorHeap->GetGPUDescriptorHandleForHeapStart();
     const UINT descriptorSize = m_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
@@ -323,7 +329,17 @@ void ParticleRenderPass::RecordDraw(
     commandList->SetPipelineState(desc.blendMode == RtPbrSurvey::ParticleBlendMode::Additive ?
                                       m_additivePipelineState.Get() :
                                       m_alphaPipelineState.Get());
-    RecordIndirect(commandList);
+    if (desc.arrows)
+    {
+        if (!desc.depthTest)
+            commandList->SetPipelineState(m_noDepthPipelineState.Get());
+        commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        commandList->ExecuteIndirect(m_commandSignature.Get(), 1, m_argsBuffer.Get(), 0, nullptr, 0);
+    }
+    else
+    {
+        RecordIndirect(commandList);
+    }
 }
 
 void ParticleRenderPass::PrepareForIndirectDraw(ID3D12GraphicsCommandList* commandList) const

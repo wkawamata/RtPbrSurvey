@@ -23,6 +23,9 @@ cbuffer ParticleConstants : register(b0)
     float constantsPadding1;
     float3 cameraPosition;
     uint useTexture;
+    float2 viewportSize;
+    float arrowWidth;
+    uint arrows;
 };
 
 struct ParticleData
@@ -47,9 +50,61 @@ struct PSInput
     float2 localUv : TEXCOORD1;
 };
 
+// Arrow instances use uvRect.xyz as world-space displacement and color as RGBA.
+bool ClipSegment(inout float4 a, inout float4 b)
+{
+    if (a.w < 1e-5 && b.w < 1e-5)
+        return false;
+    if (a.w < 1e-5)
+        a = lerp(a, b, (1e-5 - a.w) / (b.w - a.w));
+    if (b.w < 1e-5)
+        b = lerp(b, a, (1e-5 - b.w) / (a.w - b.w));
+    if (a.z < 0 && b.z < 0)
+        return false;
+    if (a.z < 0)
+        a = lerp(a, b, -a.z / (b.z - a.z));
+    if (b.z < 0)
+        b = lerp(b, a, -b.z / (a.z - b.z));
+    return true;
+}
+
+PSInput ArrowVertex(ParticleData particle, uint vertexId)
+{
+    PSInput result = (PSInput)0;
+    result.color = particle.color;
+    result.position = float4(2, 2, 2, 1);
+    float3 vector = particle.uvRect.xyz;
+    float magnitude = length(vector);
+    if (magnitude < 1e-6)
+        return result;
+    float3 direction = vector / magnitude;
+    float3 side = normalize(cross(direction, abs(direction.z) < 0.9 ? float3(0,0,1) : float3(0,1,0)));
+    float3 tip = particle.position + vector;
+    uint segment = vertexId / 6;
+    float3 start = segment == 0 ? particle.position :
+        tip - 0.35 * vector + (segment == 1 ? 1 : -1) * 0.22 * magnitude * side;
+    float4 a = mul(float4(start, 1), viewProjection);
+    float4 b = mul(float4(tip, 1), viewProjection);
+    if (!ClipSegment(a, b))
+        return result;
+    float2 delta = (b.xy / b.w - a.xy / a.w) * viewportSize;
+    float pixelLength = length(delta);
+    if (pixelLength < 1e-4)
+        return result;
+    float2 offset = float2(-delta.y, delta.x) / pixelLength * arrowWidth / viewportSize;
+    uint corner = vertexId % 6;
+    bool end = corner == 1 || corner == 3 || corner == 4;
+    bool positive = corner == 0 || corner == 1 || corner == 3;
+    result.position = end ? b : a;
+    result.position.xy += offset * (positive ? 1 : -1) * result.position.w;
+    return result;
+}
+
 PSInput VSMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
 {
     ParticleData particle = Particles[instanceId];
+    if (arrows != 0)
+        return ArrowVertex(particle, vertexId);
 
     // Triangle-strip corners: (0,0), (1,0), (0,1), (1,1).
     float2 corner = float2(float(vertexId & 1), float((vertexId >> 1) & 1));
@@ -74,6 +129,8 @@ PSInput VSMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
 
 float4 PSMain(PSInput input) : SV_TARGET
 {
+    if (arrows != 0)
+        return input.color;
     float4 textureColor = float4(1.0f, 1.0f, 1.0f, 1.0f);
     if (useTexture != 0)
     {
