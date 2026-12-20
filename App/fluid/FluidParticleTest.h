@@ -44,6 +44,7 @@ private:
     float m_arrowLengthScale = 0.03f;
     float m_arrowMaxLength = 0.045f;
     bool m_arrowDepthTest = true;
+    std::array<float, 4> m_particleArrowColor = {1.0f, 0.65f, 0.05f, 0.85f};
     bool m_active = false;
     bool m_paused = false;
     bool m_stepRequested = false;

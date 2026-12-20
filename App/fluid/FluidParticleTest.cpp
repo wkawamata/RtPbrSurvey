@@ -81,9 +81,9 @@ void FluidParticleTest::DrawControls(bool /*rasterRendering*/)
     ImGui::Text("Steps: %llu  |  Time: %.6f s", static_cast<unsigned long long>(m_completedSteps),
                 static_cast<double>(m_completedSteps) * RtFluid::PicSimulation::FixedStepSeconds);
 
-    const char* displays[] = {"Particles", "Velocity vectors", "Pressure", "Divergence (after projection)", "Liquid cells", "Water surface (SSFR)", "Water surface (Path Tracing)"};
+    const char* displays[] = {"Particles", "Grid velocity vectors", "Pressure", "Divergence (after projection)", "Liquid cells", "Water surface (SSFR)", "Water surface (Path Tracing)", "Particle velocity vectors"};
     ImGui::Combo("Fluid field", &m_display, displays, IM_ARRAYSIZE(displays));
-    if (m_display > 0 && m_display < 5)
+    if ((m_display > 0 && m_display < 5) || m_display == 7)
     {
         ImGui::Checkbox("Slice (Z)", &m_sliceEnabled);
         ImGui::BeginDisabled(!m_sliceEnabled);
@@ -94,9 +94,12 @@ void FluidParticleTest::DrawControls(bool /*rasterRendering*/)
             m_firstSlice = (std::min)(m_firstSlice, m_lastSlice);
         ImGui::EndDisabled();
         ImGui::Text("Z layers: %d / %d", m_sliceEnabled ? m_lastSlice - m_firstSlice + 1 : maxSlice + 1, maxSlice + 1);
-        if (m_display == 1)
+        if (m_display == 1 || m_display == 7)
         {
-            ImGui::TextUnformatted("Blue -> amber: 0 - 1.5 m/s");
+            if (m_display == 1)
+                ImGui::TextUnformatted("Blue -> amber: 0 - 1.5 m/s");
+            else
+                ImGui::ColorEdit4("Arrow RGBA", m_particleArrowColor.data());
             ImGui::SliderFloat("Arrow width (pixels)", &m_arrowWidth, 1.0f, 8.0f);
             ImGui::SliderFloat("Arrow length scale (s)", &m_arrowLengthScale, 0.005f, 0.2f, "%.3f");
             ImGui::SliderFloat("Arrow max length (m)", &m_arrowMaxLength, 0.01f, 0.25f, "%.3f");
@@ -213,7 +216,7 @@ bool FluidParticleTest::Update(RtPbrSurveyEngine& renderer, ID3D12Device* device
     m_active = active;
     m_renderDisplay = m_display;
     renderer.SetWaterSurfaceEnabled(active && m_renderDisplay == 5);
-    renderer.SetParticleArrows(active && m_renderDisplay == 1, m_arrowWidth, m_arrowDepthTest,
+    renderer.SetParticleArrows(active && (m_renderDisplay == 1 || m_renderDisplay == 7), m_arrowWidth, m_arrowDepthTest,
                                m_arrowLengthScale, m_arrowMaxLength);
 
     if (active && advance && !m_paused)
@@ -255,10 +258,11 @@ void FluidParticleTest::RecordOutput(ID3D12GraphicsCommandList& commands, ID3D12
             ++m_completedSteps;
         }
     }
-    m_simulation.RecordRenderOutput(commands, particles, args, capacity,
-                                    static_cast<RtFluid::PicDisplay>(m_renderDisplay >= 5 ? 0 : m_renderDisplay),
+    const auto display = m_renderDisplay == 7 ? RtFluid::PicDisplay::ParticleVelocity :
+        static_cast<RtFluid::PicDisplay>(m_renderDisplay >= 5 ? 0 : m_renderDisplay);
+    m_simulation.RecordRenderOutput(commands, particles, args, capacity, display,
                                     m_sliceEnabled ? m_firstSlice : 0,
-                                    m_sliceEnabled ? m_lastSlice : RtFluid::PicGridConfig::Cells[2] - 1);
+                                    m_sliceEnabled ? m_lastSlice : RtFluid::PicGridConfig::Cells[2] - 1, m_particleArrowColor);
 }
 
 } // namespace App
