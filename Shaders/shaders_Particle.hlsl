@@ -26,6 +26,9 @@ cbuffer ParticleConstants : register(b0)
     float2 viewportSize;
     float arrowWidth;
     uint arrows;
+    float arrowLengthScale;
+    float arrowMaxLength;
+    float2 constantsPadding2;
 };
 
 struct ParticleData
@@ -73,7 +76,10 @@ PSInput ArrowVertex(ParticleData particle, uint vertexId)
     PSInput result = (PSInput)0;
     result.color = particle.color;
     result.position = float4(2, 2, 2, 1);
-    float3 vector = particle.uvRect.xyz;
+    float3 vector = particle.uvRect.xyz * arrowLengthScale;
+    float rawLength = length(vector);
+    if (arrowMaxLength > 0 && rawLength > arrowMaxLength)
+        vector *= arrowMaxLength / rawLength;
     float magnitude = length(vector);
     if (magnitude < 1e-6)
         return result;

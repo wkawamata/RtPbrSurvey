@@ -321,6 +321,8 @@ void ParticleRenderPass::RecordDraw(
     constants.viewportSize = desc.viewportSize;
     constants.arrowWidth = desc.arrowWidth;
     constants.arrows = desc.arrows ? 1 : 0;
+    constants.arrowLengthScale = desc.arrowLengthScale;
+    constants.arrowMaxLength = desc.arrowMaxLength;
     commandList->SetGraphicsRoot32BitConstants(0, sizeof(ParticleConstants) / sizeof(UINT), &constants, 0);
     const auto heapStart = m_descriptorHeap->GetGPUDescriptorHandleForHeapStart();
     const UINT descriptorSize = m_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);

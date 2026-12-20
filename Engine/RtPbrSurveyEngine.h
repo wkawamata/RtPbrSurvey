@@ -532,11 +532,14 @@ public:
     void SetParticleSystem(const RtPbrSurvey::ParticleSystemSettings& settings);
     using ParticleGpuProducer = std::function<void(ID3D12GraphicsCommandList&, ID3D12Resource&, ID3D12Resource&, UINT)>;
     void SetParticleGpuProducer(ParticleGpuProducer producer);
-    void SetParticleArrows(bool enabled, float width = 2.0f, bool depthTest = true)
+    void SetParticleArrows(bool enabled, float width = 2.0f, bool depthTest = true,
+                           float lengthScale = 1.0f, float maxLength = 0.0f)
     {
         m_particleArrows = enabled;
         m_particleArrowWidth = width;
         m_particleArrowDepthTest = depthTest;
+        m_particleArrowLengthScale = lengthScale;
+        m_particleArrowMaxLength = maxLength;
     }
 #ifdef RTPBRSURVEY_WATER_SURFACE
     void SetWaterSurfaceEnabled(bool enabled) { m_waterSurfaceEnabled = enabled; }
@@ -1537,6 +1540,8 @@ private:
     bool m_particleArrows = false;
     bool m_particleArrowDepthTest = true;
     float m_particleArrowWidth = 2.0f;
+    float m_particleArrowLengthScale = 1.0f;
+    float m_particleArrowMaxLength = 0.0f;
     Engine::ProceduralGridPass m_proceduralGridPass;
     Engine::ProceduralGridDesc m_proceduralGridSettings;
     Engine::SvgfDenoiserPass m_svgfDenoiser;

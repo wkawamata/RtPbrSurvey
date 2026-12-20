@@ -59,33 +59,6 @@ void FluidParticleTest::DrawControls(bool /*rasterRendering*/)
     ImGui::Text("GPU PIC: %u particles, %.0f steps/s", RtFluid::PicSimulation::ParticleCount,
                 1.0 / RtFluid::PicSimulation::FixedStepSeconds);
 
-    const char* displays[] = {"Particles", "Velocity vectors", "Pressure", "Divergence (after projection)", "Liquid cells", "Water surface (SSFR)", "Water surface (Path Tracing)"};
-    ImGui::Combo("Fluid field", &m_display, displays, IM_ARRAYSIZE(displays));
-    if (m_display > 0 && m_display < 5)
-    {
-        ImGui::Checkbox("Slice (Z)", &m_sliceEnabled);
-        ImGui::BeginDisabled(!m_sliceEnabled);
-        const int maxSlice = int(RtFluid::PicGridConfig::Cells[2]) - 1;
-        if (ImGui::SliderInt("Slice A", &m_firstSlice, 0, maxSlice))
-            m_lastSlice = (std::max)(m_firstSlice, m_lastSlice);
-        if (ImGui::SliderInt("Slice B", &m_lastSlice, 0, maxSlice))
-            m_firstSlice = (std::min)(m_firstSlice, m_lastSlice);
-        ImGui::EndDisabled();
-        ImGui::Text("Z layers: %d / %d", m_sliceEnabled ? m_lastSlice - m_firstSlice + 1 : maxSlice + 1, maxSlice + 1);
-        if (m_display == 1)
-        {
-            ImGui::TextUnformatted("Blue -> amber: 0 - 1.5 m/s");
-            ImGui::SliderFloat("Arrow width (pixels)", &m_arrowWidth, 1.0f, 8.0f);
-            ImGui::Checkbox("Arrow depth test", &m_arrowDepthTest);
-        }
-        else if (m_display == 2)
-            ImGui::TextUnformatted("Blue - gray - red: -2500 / 0 / +2500 Pa");
-        else if (m_display == 3)
-            ImGui::TextUnformatted("Blue - gray - red: -0.2 / 0 / +0.2 1/s");
-        else
-            ImGui::TextUnformatted("Green: liquid cell");
-    }
-
     bool paused = m_paused;
     if (ImGui::Checkbox("Pause simulation", &paused))
     {
@@ -107,6 +80,35 @@ void FluidParticleTest::DrawControls(bool /*rasterRendering*/)
 
     ImGui::Text("Steps: %llu  |  Time: %.6f s", static_cast<unsigned long long>(m_completedSteps),
                 static_cast<double>(m_completedSteps) * RtFluid::PicSimulation::FixedStepSeconds);
+
+    const char* displays[] = {"Particles", "Velocity vectors", "Pressure", "Divergence (after projection)", "Liquid cells", "Water surface (SSFR)", "Water surface (Path Tracing)"};
+    ImGui::Combo("Fluid field", &m_display, displays, IM_ARRAYSIZE(displays));
+    if (m_display > 0 && m_display < 5)
+    {
+        ImGui::Checkbox("Slice (Z)", &m_sliceEnabled);
+        ImGui::BeginDisabled(!m_sliceEnabled);
+        const int maxSlice = int(RtFluid::PicGridConfig::Cells[2]) - 1;
+        if (ImGui::SliderInt("Slice A", &m_firstSlice, 0, maxSlice))
+            m_lastSlice = (std::max)(m_firstSlice, m_lastSlice);
+        if (ImGui::SliderInt("Slice B", &m_lastSlice, 0, maxSlice))
+            m_firstSlice = (std::min)(m_firstSlice, m_lastSlice);
+        ImGui::EndDisabled();
+        ImGui::Text("Z layers: %d / %d", m_sliceEnabled ? m_lastSlice - m_firstSlice + 1 : maxSlice + 1, maxSlice + 1);
+        if (m_display == 1)
+        {
+            ImGui::TextUnformatted("Blue -> amber: 0 - 1.5 m/s");
+            ImGui::SliderFloat("Arrow width (pixels)", &m_arrowWidth, 1.0f, 8.0f);
+            ImGui::SliderFloat("Arrow length scale (s)", &m_arrowLengthScale, 0.005f, 0.2f, "%.3f");
+            ImGui::SliderFloat("Arrow max length (m)", &m_arrowMaxLength, 0.01f, 0.25f, "%.3f");
+            ImGui::Checkbox("Arrow depth test", &m_arrowDepthTest);
+        }
+        else if (m_display == 2)
+            ImGui::TextUnformatted("Blue - gray - red: -2500 / 0 / +2500 Pa");
+        else if (m_display == 3)
+            ImGui::TextUnformatted("Blue - gray - red: -0.2 / 0 / +0.2 1/s");
+        else
+            ImGui::TextUnformatted("Green: liquid cell");
+    }
 }
 
 void FluidParticleTest::SetSliceRange(int first, int last)
@@ -211,7 +213,8 @@ bool FluidParticleTest::Update(RtPbrSurveyEngine& renderer, ID3D12Device* device
     m_active = active;
     m_renderDisplay = m_display;
     renderer.SetWaterSurfaceEnabled(active && m_renderDisplay == 5);
-    renderer.SetParticleArrows(active && m_renderDisplay == 1, m_arrowWidth, m_arrowDepthTest);
+    renderer.SetParticleArrows(active && m_renderDisplay == 1, m_arrowWidth, m_arrowDepthTest,
+                               m_arrowLengthScale, m_arrowMaxLength);
 
     if (active && advance && !m_paused)
     {

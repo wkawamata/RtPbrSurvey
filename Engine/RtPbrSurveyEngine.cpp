@@ -9431,6 +9431,8 @@ void RtPbrSurveyEngine::ExecuteParticlePass(const RenderPass& pass)
     drawDesc.arrows = m_particleArrows;
     drawDesc.depthTest = m_particleArrowDepthTest;
     drawDesc.arrowWidth = m_particleArrowWidth;
+    drawDesc.arrowLengthScale = m_particleArrowLengthScale;
+    drawDesc.arrowMaxLength = m_particleArrowMaxLength;
     const auto viewport = ResolvedSceneViewport();
     drawDesc.viewportSize = {static_cast<float>(viewport.width), static_cast<float>(viewport.height)};
     if (m_particleGpuProducer)

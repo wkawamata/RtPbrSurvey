@@ -41,6 +41,8 @@ private:
     int m_firstSlice = 10;
     int m_lastSlice = 10;
     float m_arrowWidth = 2.0f;
+    float m_arrowLengthScale = 0.03f;
+    float m_arrowMaxLength = 0.045f;
     bool m_arrowDepthTest = true;
     bool m_active = false;
     bool m_paused = false;

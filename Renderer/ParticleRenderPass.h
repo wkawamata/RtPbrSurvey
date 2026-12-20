@@ -26,6 +26,8 @@ struct ParticleDrawDesc
     bool arrows = false;
     bool depthTest = true;
     float arrowWidth = 2.0f;
+    float arrowLengthScale = 1.0f;
+    float arrowMaxLength = 0.0f;
     DirectX::XMFLOAT2 viewportSize = {1.0f, 1.0f};
 };
 
@@ -103,8 +105,11 @@ private:
         DirectX::XMFLOAT2 viewportSize = {1.0f, 1.0f};
         float arrowWidth = 2.0f;
         UINT arrows = 0;
+        float arrowLengthScale = 1.0f;
+        float arrowMaxLength = 0.0f;
+        float padding2[2] = {};
     };
-    static_assert(sizeof(ParticleConstants) == 128);
+    static_assert(sizeof(ParticleConstants) == 144);
 
     void CreateRootSignature(ID3D12Device* device);
     void CreatePipelineStates(ID3D12Device* device, D3D12_SHADER_BYTECODE vs, D3D12_SHADER_BYTECODE ps);
