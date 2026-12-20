@@ -20,6 +20,7 @@ public:
     void DrawControls(bool rasterRendering);
     void SetDisplay(int display) { m_display = display; }
     int Display() const { return m_display; }
+    void SetSliceRange(int first, int last);
     bool Active() const { return m_active; }
     bool CheckControls(std::uint64_t frame, bool checkWaterModes);
     // Returns true when the GPU PIC scene was activated this frame.
@@ -36,7 +37,9 @@ private:
     RtFluid::PicSimulation m_simulation;
     int m_display = 5;
     int m_renderDisplay = 5;
-    int m_slice = 10;
+    bool m_sliceEnabled = false;
+    int m_firstSlice = 10;
+    int m_lastSlice = 10;
     float m_arrowWidth = 2.0f;
     bool m_arrowDepthTest = true;
     bool m_active = false;

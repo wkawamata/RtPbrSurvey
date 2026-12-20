@@ -63,7 +63,15 @@ void FluidParticleTest::DrawControls(bool /*rasterRendering*/)
     ImGui::Combo("Fluid field", &m_display, displays, IM_ARRAYSIZE(displays));
     if (m_display > 0 && m_display < 5)
     {
-        ImGui::SliderInt("Z slice", &m_slice, 0, int(RtFluid::PicGridConfig::Cells[2]) - 1);
+        ImGui::Checkbox("Slice (Z)", &m_sliceEnabled);
+        ImGui::BeginDisabled(!m_sliceEnabled);
+        const int maxSlice = int(RtFluid::PicGridConfig::Cells[2]) - 1;
+        if (ImGui::SliderInt("Slice A", &m_firstSlice, 0, maxSlice))
+            m_lastSlice = (std::max)(m_firstSlice, m_lastSlice);
+        if (ImGui::SliderInt("Slice B", &m_lastSlice, 0, maxSlice))
+            m_firstSlice = (std::min)(m_firstSlice, m_lastSlice);
+        ImGui::EndDisabled();
+        ImGui::Text("Z layers: %d / %d", m_sliceEnabled ? m_lastSlice - m_firstSlice + 1 : maxSlice + 1, maxSlice + 1);
         if (m_display == 1)
         {
             ImGui::TextUnformatted("Blue -> amber: 0 - 1.5 m/s");
@@ -99,6 +107,14 @@ void FluidParticleTest::DrawControls(bool /*rasterRendering*/)
 
     ImGui::Text("Steps: %llu  |  Time: %.6f s", static_cast<unsigned long long>(m_completedSteps),
                 static_cast<double>(m_completedSteps) * RtFluid::PicSimulation::FixedStepSeconds);
+}
+
+void FluidParticleTest::SetSliceRange(int first, int last)
+{
+    const int maxSlice = int(RtFluid::PicGridConfig::Cells[2]) - 1;
+    m_firstSlice = std::clamp((std::min)(first, last), 0, maxSlice);
+    m_lastSlice = std::clamp((std::max)(first, last), 0, maxSlice);
+    m_sliceEnabled = true;
 }
 
 void FluidParticleTest::SetPaused(bool paused)
@@ -237,7 +253,9 @@ void FluidParticleTest::RecordOutput(ID3D12GraphicsCommandList& commands, ID3D12
         }
     }
     m_simulation.RecordRenderOutput(commands, particles, args, capacity,
-                                    static_cast<RtFluid::PicDisplay>(m_renderDisplay >= 5 ? 0 : m_renderDisplay), m_slice);
+                                    static_cast<RtFluid::PicDisplay>(m_renderDisplay >= 5 ? 0 : m_renderDisplay),
+                                    m_sliceEnabled ? m_firstSlice : 0,
+                                    m_sliceEnabled ? m_lastSlice : RtFluid::PicGridConfig::Cells[2] - 1);
 }
 
 } // namespace App

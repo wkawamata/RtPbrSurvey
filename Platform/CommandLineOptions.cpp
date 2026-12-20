@@ -454,6 +454,22 @@ _Use_decl_annotations_ CommandLineOptions ParseCommandLineOptions(WCHAR* argv[],
             options.fluidField = field[0] - L'0';
             options.autoSelectParticleTest = true;
         }
+        else if (IsCommandLineArg(argv[i], L"-FluidSlice"))
+        {
+            if (i + 2 >= argc)
+                throw std::invalid_argument("-FluidSlice expects two Z layer indices.");
+            auto parseSlice = [](const std::wstring& value)
+            {
+                size_t end = 0;
+                const int slice = std::stoi(value, &end);
+                if (end != value.size() || slice < 0)
+                    throw std::invalid_argument("-FluidSlice expects nonnegative indices.");
+                return slice;
+            };
+            options.fluidSliceFirst = parseSlice(argv[++i]);
+            options.fluidSliceLast = parseSlice(argv[++i]);
+            options.autoSelectParticleTest = true;
+        }
         else if (IsCommandLineArg(argv[i], L"-AutoSelectParticleTest"))
         {
             options.autoSelectParticleTest = true;

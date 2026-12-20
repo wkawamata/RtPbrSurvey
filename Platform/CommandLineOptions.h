@@ -85,6 +85,8 @@ struct CommandLineOptions
     bool autoSelectHybridReflectionEstimatorTest = false;
     bool autoSelectParticleTest = false;
     int fluidField = -1;
+    int fluidSliceFirst = -1;
+    int fluidSliceLast = -1;
     bool showFluidGrid = false;
     bool checkFluidSimulationControls = false;
     std::wstring evaluationCaseName;
