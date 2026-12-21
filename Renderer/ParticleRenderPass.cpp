@@ -320,7 +320,7 @@ void ParticleRenderPass::RecordDraw(
     constants.useTexture = desc.useTexture ? 1 : 0;
     constants.viewportSize = desc.viewportSize;
     constants.arrowWidth = desc.arrowWidth;
-    constants.arrows = desc.arrows ? 1 : 0;
+    constants.glyphMode = desc.cells ? 2 : desc.arrows ? 1 : 0;
     constants.arrowLengthScale = desc.arrowLengthScale;
     constants.arrowMaxLength = desc.arrowMaxLength;
     commandList->SetGraphicsRoot32BitConstants(0, sizeof(ParticleConstants) / sizeof(UINT), &constants, 0);
@@ -331,7 +331,7 @@ void ParticleRenderPass::RecordDraw(
     commandList->SetPipelineState(desc.blendMode == RtPbrSurvey::ParticleBlendMode::Additive ?
                                       m_additivePipelineState.Get() :
                                       m_alphaPipelineState.Get());
-    if (desc.arrows)
+    if (desc.arrows || desc.cells)
     {
         if (!desc.depthTest)
             commandList->SetPipelineState(m_noDepthPipelineState.Get());

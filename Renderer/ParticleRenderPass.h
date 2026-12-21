@@ -24,6 +24,7 @@ struct ParticleDrawDesc
     RtPbrSurvey::ParticleBlendMode blendMode = RtPbrSurvey::ParticleBlendMode::Alpha;
     bool useTexture = false;
     bool arrows = false;
+    bool cells = false;
     bool depthTest = true;
     float arrowWidth = 2.0f;
     float arrowLengthScale = 1.0f;
@@ -104,7 +105,7 @@ private:
         UINT useTexture = 0;
         DirectX::XMFLOAT2 viewportSize = {1.0f, 1.0f};
         float arrowWidth = 2.0f;
-        UINT arrows = 0;
+        UINT glyphMode = 0;
         float arrowLengthScale = 1.0f;
         float arrowMaxLength = 0.0f;
         float padding2[2] = {};

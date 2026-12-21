@@ -45,6 +45,12 @@ private:
     float m_arrowMaxLength = 0.045f;
     bool m_arrowDepthTest = true;
     std::array<float, 4> m_particleArrowColor = {1.0f, 0.65f, 0.05f, 0.85f};
+    RtFluid::PicFieldStyle m_pressureStyle;
+    RtFluid::PicFieldStyle m_divergenceStyle = {
+        {0.05f, 0.45f, 1.0f, 0.85f}, {0.26f, 0.29f, 0.34f, 0.85f}, {1.0f, 0.22f, 0.05f, 0.85f},
+        -0.2f, 0.2f, 0.038f, 0};
+    RtFluid::PicFieldStyle m_liquidStyle = {
+        {}, {}, {0.08f, 0.85f, 0.48f, 0.35f}, 0.0f, 1.0f, RtFluid::PicGridConfig::Spacing, 0};
     bool m_active = false;
     bool m_paused = false;
     bool m_stepRequested = false;

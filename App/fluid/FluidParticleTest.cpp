@@ -81,7 +81,7 @@ void FluidParticleTest::DrawControls(bool /*rasterRendering*/)
     ImGui::Text("Steps: %llu  |  Time: %.6f s", static_cast<unsigned long long>(m_completedSteps),
                 static_cast<double>(m_completedSteps) * RtFluid::PicSimulation::FixedStepSeconds);
 
-    const char* displays[] = {"Particles", "Grid velocity vectors", "Pressure", "Divergence (after projection)", "Liquid cells", "Water surface (SSFR)", "Water surface (Path Tracing)", "Particle velocity vectors"};
+    const char* displays[] = {"Particles", "Grid velocity vectors", "Pressure", "Divergence", "Liquid cells", "Water surface (SSFR)", "Water surface (Path Tracing)", "Particle velocity vectors"};
     ImGui::Combo("Fluid field", &m_display, displays, IM_ARRAYSIZE(displays));
     if ((m_display > 0 && m_display < 5) || m_display == 7)
     {
@@ -105,12 +105,35 @@ void FluidParticleTest::DrawControls(bool /*rasterRendering*/)
             ImGui::SliderFloat("Arrow max length (m)", &m_arrowMaxLength, 0.01f, 0.25f, "%.3f");
             ImGui::Checkbox("Arrow depth test", &m_arrowDepthTest);
         }
-        else if (m_display == 2)
-            ImGui::TextUnformatted("Blue - gray - red: -2500 / 0 / +2500 Pa");
-        else if (m_display == 3)
-            ImGui::TextUnformatted("Blue - gray - red: -0.2 / 0 / +0.2 1/s");
+        else if (m_display == 2 || m_display == 3)
+        {
+            const bool pressure = m_display == 2;
+            auto& style = pressure ? m_pressureStyle : m_divergenceStyle;
+            const float step = pressure ? 10.0f : 0.001f;
+            const float limit = pressure ? 100000.0f : 100.0f;
+            ImGui::TextUnformatted(pressure ? "Pressure (Pa)" : "Divergence (1/s)");
+            ImGui::DragFloat("Range min", &style.minimum, step, -limit, -0.000001f, "%.6g", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::DragFloat("Range max", &style.maximum, step, 0.000001f, limit, "%.6g", ImGuiSliderFlags_AlwaysClamp);
+            bool filtered = (style.flags & 1) != 0;
+            if (ImGui::Checkbox("Hide outside range", &filtered))
+                style.flags = (style.flags & ~1u) | (filtered ? 1u : 0u);
+            if (!pressure)
+            {
+                bool before = (style.flags & 2) != 0;
+                if (ImGui::Checkbox("Before pressure projection", &before))
+                    style.flags = (style.flags & ~2u) | (before ? 2u : 0u);
+            }
+            ImGui::ColorEdit4("Negative RGBA", style.negative.data());
+            ImGui::ColorEdit4("Zero RGBA", style.neutral.data());
+            ImGui::ColorEdit4("Positive RGBA", style.positive.data());
+            ImGui::SliderFloat("Marker diameter (m)", &style.size, 0.005f, 0.08f, "%.3f");
+        }
         else
-            ImGui::TextUnformatted("Green: liquid cell");
+        {
+            ImGui::ColorEdit4("Liquid RGBA", m_liquidStyle.positive.data());
+            ImGui::SliderFloat("Cell size (m)", &m_liquidStyle.size, 0.005f,
+                               RtFluid::PicGridConfig::Spacing, "%.3f");
+        }
     }
 }
 
@@ -216,6 +239,7 @@ bool FluidParticleTest::Update(RtPbrSurveyEngine& renderer, ID3D12Device* device
     m_active = active;
     m_renderDisplay = m_display;
     renderer.SetWaterSurfaceEnabled(active && m_renderDisplay == 5);
+    renderer.SetParticleCells(active && m_renderDisplay == 4);
     renderer.SetParticleArrows(active && (m_renderDisplay == 1 || m_renderDisplay == 7), m_arrowWidth, m_arrowDepthTest,
                                m_arrowLengthScale, m_arrowMaxLength);
 
@@ -260,9 +284,11 @@ void FluidParticleTest::RecordOutput(ID3D12GraphicsCommandList& commands, ID3D12
     }
     const auto display = m_renderDisplay == 7 ? RtFluid::PicDisplay::ParticleVelocity :
         static_cast<RtFluid::PicDisplay>(m_renderDisplay >= 5 ? 0 : m_renderDisplay);
+    const auto& style = m_renderDisplay == 3 ? m_divergenceStyle :
+        m_renderDisplay == 4 ? m_liquidStyle : m_pressureStyle;
     m_simulation.RecordRenderOutput(commands, particles, args, capacity, display,
                                     m_sliceEnabled ? m_firstSlice : 0,
-                                    m_sliceEnabled ? m_lastSlice : RtFluid::PicGridConfig::Cells[2] - 1, m_particleArrowColor);
+                                    m_sliceEnabled ? m_lastSlice : RtFluid::PicGridConfig::Cells[2] - 1, m_particleArrowColor, style);
 }
 
 } // namespace App

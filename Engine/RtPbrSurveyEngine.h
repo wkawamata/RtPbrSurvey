@@ -532,6 +532,7 @@ public:
     void SetParticleSystem(const RtPbrSurvey::ParticleSystemSettings& settings);
     using ParticleGpuProducer = std::function<void(ID3D12GraphicsCommandList&, ID3D12Resource&, ID3D12Resource&, UINT)>;
     void SetParticleGpuProducer(ParticleGpuProducer producer);
+    void SetParticleCells(bool enabled) { m_particleCells = enabled; }
     void SetParticleArrows(bool enabled, float width = 2.0f, bool depthTest = true,
                            float lengthScale = 1.0f, float maxLength = 0.0f)
     {
@@ -1538,6 +1539,7 @@ private:
     RtPbrSurvey::ParticleSystemSettings m_particleSettings;
     bool m_particleSettingsDirty = false;
     bool m_particleArrows = false;
+    bool m_particleCells = false;
     bool m_particleArrowDepthTest = true;
     float m_particleArrowWidth = 2.0f;
     float m_particleArrowLengthScale = 1.0f;

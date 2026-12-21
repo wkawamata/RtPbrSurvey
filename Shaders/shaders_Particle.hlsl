@@ -25,7 +25,7 @@ cbuffer ParticleConstants : register(b0)
     uint useTexture;
     float2 viewportSize;
     float arrowWidth;
-    uint arrows;
+    uint glyphMode;
     float arrowLengthScale;
     float arrowMaxLength;
     float2 constantsPadding2;
@@ -106,11 +106,41 @@ PSInput ArrowVertex(ParticleData particle, uint vertexId)
     return result;
 }
 
+// A cell instance is a world-space cube with side length size.x.
+PSInput CellVertex(ParticleData particle, uint vertexId)
+{
+    PSInput result = (PSInput)0;
+    uint face = vertexId / 6;
+    uint axis = face / 2;
+    float side = (face & 1) == 0 ? -1.0 : 1.0;
+    float halfSize = particle.size.x * 0.5;
+    float3 view = cameraPosition - particle.position;
+    bool inside = all(abs(view) <= halfSize);
+    result.position = float4(2, 2, 2, 1);
+    if (!inside && view[axis] * side <= halfSize)
+        return result;
+
+    const uint corner = vertexId % 6;
+    const bool right = corner == 1 || corner == 3 || corner == 4;
+    const bool top = corner == 2 || corner == 4 || corner == 5;
+    float3 offset = 0;
+    offset[axis] = side;
+    offset[(axis + 1) % 3] = right ? 1.0 : -1.0;
+    offset[(axis + 2) % 3] = top ? 1.0 : -1.0;
+    result.position = mul(float4(particle.position + halfSize * offset, 1), viewProjection);
+    result.color = particle.color;
+    // Subtle face shading reveals the shape without changing the chosen alpha.
+    result.color.rgb *= axis == 1 ? 1.0 : axis == 0 ? 0.78 : 0.9;
+    return result;
+}
+
 PSInput VSMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
 {
     ParticleData particle = Particles[instanceId];
-    if (arrows != 0)
+    if (glyphMode == 1)
         return ArrowVertex(particle, vertexId);
+    if (glyphMode == 2)
+        return CellVertex(particle, vertexId);
 
     // Triangle-strip corners: (0,0), (1,0), (0,1), (1,1).
     float2 corner = float2(float(vertexId & 1), float((vertexId >> 1) & 1));
@@ -135,7 +165,7 @@ PSInput VSMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
 
 float4 PSMain(PSInput input) : SV_TARGET
 {
-    if (arrows != 0)
+    if (glyphMode != 0)
         return input.color;
     float4 textureColor = float4(1.0f, 1.0f, 1.0f, 1.0f);
     if (useTexture != 0)

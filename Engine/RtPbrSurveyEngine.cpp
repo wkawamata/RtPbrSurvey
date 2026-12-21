@@ -9429,7 +9429,8 @@ void RtPbrSurveyEngine::ExecuteParticlePass(const RenderPass& pass)
     drawDesc.cameraPosition = m_constantBufferData.cameraPosition;
     drawDesc.blendMode = m_particleSettings.blendMode;
     drawDesc.arrows = m_particleArrows;
-    drawDesc.depthTest = m_particleArrowDepthTest;
+    drawDesc.cells = m_particleCells;
+    drawDesc.depthTest = !m_particleArrows || m_particleArrowDepthTest;
     drawDesc.arrowWidth = m_particleArrowWidth;
     drawDesc.arrowLengthScale = m_particleArrowLengthScale;
     drawDesc.arrowMaxLength = m_particleArrowMaxLength;
