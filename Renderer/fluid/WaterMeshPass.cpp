@@ -6,6 +6,7 @@
 #include <d3dx12_core.h>
 #include <d3dx12_root_signature.h>
 #include <cstring>
+#include <algorithm>
 
 namespace Engine
 {
@@ -58,16 +59,20 @@ void Build(ID3D12GraphicsCommandList4* commands, D3D12_BUILD_RAYTRACING_ACCELERA
 }
 
 void WaterMeshPass::Create(ID3D12Device* device, D3D12_SHADER_BYTECODE clear, D3D12_SHADER_BYTECODE deposit,
-                           D3D12_SHADER_BYTECODE clearVertices, D3D12_SHADER_BYTECODE marchingCubes)
+                           D3D12_SHADER_BYTECODE clearVertices, D3D12_SHADER_BYTECODE marchingCubes,
+                           D3D12_SHADER_BYTECODE smoothDensity, D3D12_SHADER_BYTECODE debugNodes)
 {
     device_ = device;
-    CD3DX12_ROOT_PARAMETER parameters[5];
+    CD3DX12_ROOT_PARAMETER parameters[8];
     parameters[0].InitAsShaderResourceView(0);
     for (UINT i = 1; i < 4; ++i)
         parameters[i].InitAsUnorderedAccessView(i);
     CD3DX12_ROOT_SIGNATURE_DESC desc;
-    parameters[4].InitAsConstants(1, 0);
-    desc.Init(5, parameters);
+    parameters[4].InitAsConstants(16, 0);
+    parameters[5].InitAsShaderResourceView(1);
+    parameters[6].InitAsUnorderedAccessView(4);
+    parameters[7].InitAsUnorderedAccessView(5);
+    desc.Init(_countof(parameters), parameters);
     ComPtr<ID3DBlob> blob;
     ThrowIfFailed(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, nullptr));
     ThrowIfFailed(device->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&root_)));
@@ -82,6 +87,8 @@ void WaterMeshPass::Create(ID3D12Device* device, D3D12_SHADER_BYTECODE clear, D3
     pipeline(deposit, deposit_);
     pipeline(clearVertices, clearVertices_);
     pipeline(marchingCubes, marching_);
+    pipeline(smoothDensity, smoothDensity_);
+    pipeline(debugNodes, debugNodes_);
 }
 
 ComPtr<ID3D12Resource> WaterMeshPass::Buffer(UINT64 bytes, D3D12_HEAP_TYPE type, D3D12_RESOURCE_STATES state)
@@ -95,11 +102,9 @@ ComPtr<ID3D12Resource> WaterMeshPass::Buffer(UINT64 bytes, D3D12_HEAP_TYPE type,
     return result;
 }
 
-void WaterMeshPass::Allocate()
+void WaterMeshPass::AllocateGeometry()
 {
-    density_ = Buffer(NodeCount * 4, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     vertices_ = Buffer(UINT64(VertexCount) * 12, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    counter_ = Buffer(4 + NodeCount * 4, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     ComPtr<ID3D12Device5> device;
     ThrowIfFailed(device_->QueryInterface(IID_PPV_ARGS(&device)));
     const auto geometry = Geometry(vertices_.Get());
@@ -113,8 +118,8 @@ void WaterMeshPass::Allocate()
     instance_ = Buffer(sizeof(D3D12_RAYTRACING_INSTANCE_DESC), D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
     D3D12_RAYTRACING_INSTANCE_DESC instance{};
     instance.Transform[0][0] = instance.Transform[1][1] = instance.Transform[2][2] = 1;
-    instance.Transform[0][3] = -0.8f;
-    instance.Transform[2][3] = -0.5f;
+    instance.Transform[0][3] = -WATER_RECONSTRUCTION_OFFSET_X;
+    instance.Transform[2][3] = -WATER_RECONSTRUCTION_OFFSET_Z;
     instance.InstanceMask = 255;
     instance.AccelerationStructure = blas_->GetGPUVirtualAddress();
     void* mapped = nullptr;
@@ -128,23 +133,24 @@ void WaterMeshPass::Allocate()
     tlasScratch_ = Buffer(sizes.ScratchDataSizeInBytes, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 }
 
-void WaterMeshPass::Record(ID3D12GraphicsCommandList* commands, ID3D12Resource* particles,
-                           const std::function<void(const char*)>& checkpoint)
+void WaterMeshPass::RecordDensity(ID3D12GraphicsCommandList* commands, ID3D12Resource* particles,
+                                 const std::function<void(const char*)>& checkpoint)
 {
     constexpr auto Read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
     constexpr auto Write = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-    if (!ready_)
-        Allocate();
+    if (!density_)
+    {
+        density_ = Buffer(NodeCount * 4, D3D12_HEAP_TYPE_DEFAULT, Write);
+        counter_ = Buffer(4 + NodeCount * 4, D3D12_HEAP_TYPE_DEFAULT, Write);
+    }
     else
     {
         Transition(commands, density_.Get(), Read, Write);
-        Transition(commands, vertices_.Get(), Read, Write);
     }
 
     commands->SetComputeRootSignature(root_.Get());
     commands->SetComputeRootShaderResourceView(0, particles->GetGPUVirtualAddress());
     commands->SetComputeRootUnorderedAccessView(1, density_->GetGPUVirtualAddress());
-    commands->SetComputeRootUnorderedAccessView(2, vertices_->GetGPUVirtualAddress());
     commands->SetComputeRootUnorderedAccessView(3, counter_->GetGPUVirtualAddress());
     auto dispatch = [&](ID3D12PipelineState* pipeline, UINT count)
     {
@@ -159,11 +165,66 @@ void WaterMeshPass::Record(ID3D12GraphicsCommandList* commands, ID3D12Resource* 
     for (UINT iteration = 0; iteration < 2; ++iteration)
     {
         commands->SetComputeRoot32BitConstant(4, 1, 0);
-        dispatch(clearVertices_.Get(), NodeCount);
+        dispatch(smoothDensity_.Get(), NodeCount);
         commands->SetComputeRoot32BitConstant(4, 2, 0);
-        dispatch(clearVertices_.Get(), NodeCount);
+        dispatch(smoothDensity_.Get(), NodeCount);
     }
     checkpoint("Water density smoothing");
+    Transition(commands, density_.Get(), Write, Read);
+    densityReady_ = true;
+    ready_ = false;
+}
+
+void WaterMeshPass::RecordDebugNodes(ID3D12GraphicsCommandList* commands, ID3D12Resource* output,
+                                     ID3D12Resource* arguments, UINT capacity, const WaterDensityDebugDesc& desc)
+{
+    const UINT first = (std::min)(desc.firstLayer, UINT(WATER_RECONSTRUCTION_NZ - 1));
+    const UINT last = (std::max)(first, (std::min)(desc.lastLayer, UINT(WATER_RECONSTRUCTION_NZ - 1)));
+    const UINT count = (last - first + 1) * WATER_RECONSTRUCTION_NX * WATER_RECONSTRUCTION_NY;
+    struct Constants
+    {
+        UINT phase, firstLayer, layers, capacity;
+        float minimum, maximum, diameter;
+        UINT filter;
+        std::array<float, 4> lowColor, highColor;
+    } constants{0, first, 0, capacity, desc.minimum, desc.maximum, desc.diameter,
+                desc.filter ? 1u : 0u, desc.lowColor, desc.highColor};
+    static_assert(sizeof(Constants) == 64);
+    commands->SetComputeRootSignature(root_.Get());
+    commands->SetPipelineState(debugNodes_.Get());
+    commands->SetComputeRootShaderResourceView(5, density_->GetGPUVirtualAddress());
+    commands->SetComputeRootUnorderedAccessView(6, output->GetGPUVirtualAddress());
+    commands->SetComputeRootUnorderedAccessView(7, arguments->GetGPUVirtualAddress());
+    commands->SetComputeRoot32BitConstants(4, sizeof(Constants) / sizeof(UINT), &constants, 0);
+    commands->Dispatch(1, 1, 1);
+    Barrier(commands, arguments);
+    constants.layers = last - first + 1;
+    commands->SetComputeRoot32BitConstants(4, sizeof(Constants) / sizeof(UINT), &constants, 0);
+    commands->Dispatch((count + 63) / 64, 1, 1);
+    Barrier(commands);
+}
+
+void WaterMeshPass::Record(ID3D12GraphicsCommandList* commands, ID3D12Resource* particles,
+                           const std::function<void(const char*)>& checkpoint)
+{
+    constexpr auto Read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+    constexpr auto Write = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+    RecordDensity(commands, particles, checkpoint);
+    if (!vertices_)
+        AllocateGeometry();
+    else
+        Transition(commands, vertices_.Get(), Read, Write);
+    Transition(commands, density_.Get(), Read, Write);
+    commands->SetComputeRootSignature(root_.Get());
+    commands->SetComputeRootUnorderedAccessView(1, density_->GetGPUVirtualAddress());
+    commands->SetComputeRootUnorderedAccessView(2, vertices_->GetGPUVirtualAddress());
+    commands->SetComputeRootUnorderedAccessView(3, counter_->GetGPUVirtualAddress());
+    auto dispatch = [&](ID3D12PipelineState* pipeline, UINT count)
+    {
+        commands->SetPipelineState(pipeline);
+        commands->Dispatch((count + 63) / 64, 1, 1);
+        Barrier(commands);
+    };
     commands->SetComputeRoot32BitConstant(4, 0, 0);
     dispatch(clearVertices_.Get(), VertexCount);
     dispatch(marching_.Get(), CellCount);

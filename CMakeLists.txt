@@ -370,7 +370,7 @@ if(RTPBRSURVEY_BUILD_SHADERS)
         else()
             set(water_engine_dir "${RTPBRSURVEY_RTFLUID_ROOT}/RtFluidEngine")
         endif()
-        foreach(water_entry IN ITEMS Clear Deposit ClearVertices MarchingCubes)
+        foreach(water_entry IN ITEMS Clear Deposit ClearVertices MarchingCubes SmoothDensityPass DebugNodes)
             rtpbrsurvey_add_shader(RTPBRSURVEY_SHADER_OUTPUTS Shaders/fluid/shaders_WaterMesh.hlsl cs_6_0 ${water_entry}
                 INCLUDE_DIRS "${water_engine_dir}/Shaders"
                 DEPENDS "${water_engine_dir}/Shaders/WaterReconstruction.hlsli")

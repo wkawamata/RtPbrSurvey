@@ -80,7 +80,7 @@ void ProceduralGridPass::RecordDraw(
     }
 
     const UINT halfExtent = (std::min)(desc.halfExtent, 18918u);
-    const bool rectangular = desc.cells[0] && desc.cells[1] && desc.cells[2];
+    const bool rectangular = desc.explicitBounds || (desc.cells[0] && desc.cells[1] && desc.cells[2]);
     std::array<UINT, 3> cells{};
     std::array<float, 3> minimum{};
     for (UINT axis = 0; axis < 3; ++axis)
@@ -91,7 +91,10 @@ void ProceduralGridPass::RecordDraw(
     const UINT64 nx = UINT64(cells[0]) + 1;
     const UINT64 ny = UINT64(cells[1]) + 1;
     const UINT64 nz = UINT64(cells[2]) + 1;
-    const UINT64 totalLineCount = ny * nz + nx * nz + nx * ny;
+    const UINT64 xLines = cells[0] ? ny * nz : 0;
+    const UINT64 yLines = cells[1] ? nx * nz : 0;
+    const UINT64 zLines = cells[2] ? nx * ny : 0;
+    const UINT64 totalLineCount = xLines + yLines + zLines;
     const UINT64 requestedLineCount = (std::min)(
         static_cast<UINT64>(desc.maxLineCount), static_cast<UINT64>(UINT_MAX / kVerticesPerGridLine));
     const UINT lineCount = static_cast<UINT>((std::min)(totalLineCount, requestedLineCount));
@@ -111,8 +114,8 @@ void ProceduralGridPass::RecordDraw(
     constants[27] = std::bit_cast<UINT>(static_cast<float>(viewportHeight));
     constants[28] = lineCount;
     constants[29] = static_cast<UINT>(totalLineCount);
-    constants[30] = static_cast<UINT>(ny * nz);
-    constants[31] = static_cast<UINT>(nx * nz);
+    constants[30] = static_cast<UINT>(xLines);
+    constants[31] = static_cast<UINT>(yLines);
     std::copy(cells.begin(), cells.end(), constants.begin() + 32);
 
     commandList->SetGraphicsRootSignature(m_rootSignature.Get());

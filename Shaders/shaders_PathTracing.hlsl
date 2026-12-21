@@ -704,7 +704,7 @@ float WaterNode(int3 p)
 }
 float WaterField(float3 world)
 {
-    float3 p = (world + float3(0.8, 0, 0.5)) / WATER_RECONSTRUCTION_SPACING + 1;
+    float3 p = (world + float3(WATER_RECONSTRUCTION_OFFSET_X, 0, WATER_RECONSTRUCTION_OFFSET_Z)) / WATER_RECONSTRUCTION_SPACING + 1;
     int3 base = int3(floor(p));
     float3 f = frac(p);
     float value = 0;

@@ -543,6 +543,11 @@ public:
         m_particleArrowMaxLength = maxLength;
     }
 #ifdef RTPBRSURVEY_WATER_SURFACE
+    void SetWaterDensityDebug(const Engine::WaterDensityDebugDesc& desc, const Engine::ProceduralGridDesc& grid)
+    {
+        m_waterDensityDebug = desc;
+        m_waterDensityGrid = grid;
+    }
     void SetWaterSurfaceEnabled(bool enabled) { m_waterSurfaceEnabled = enabled; }
     void SetWaterPathTracingEnabled(bool enabled, bool dirty)
     {
@@ -1532,6 +1537,9 @@ private:
     Engine::WaterSurfacePass m_waterSurface;
     bool m_waterSurfaceEnabled = false;
     Engine::WaterMeshPass m_waterMesh;
+    Engine::ParticleRenderPass m_waterDensityPass;
+    Engine::WaterDensityDebugDesc m_waterDensityDebug;
+    Engine::ProceduralGridDesc m_waterDensityGrid;
     bool m_waterPathTracingEnabled = false;
     bool m_waterMeshDirty = true;
 #endif

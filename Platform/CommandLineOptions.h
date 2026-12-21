@@ -88,6 +88,7 @@ struct CommandLineOptions
     int fluidSliceFirst = -1;
     int fluidSliceLast = -1;
     bool showFluidGrid = false;
+    bool showWaterDensityGrid = false;
     bool checkFluidSimulationControls = false;
     std::wstring evaluationCaseName;
     std::filesystem::path sceneFilePath;

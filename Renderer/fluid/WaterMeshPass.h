@@ -3,28 +3,52 @@
 #include <d3d12.h>
 #include <wrl/client.h>
 #include <functional>
+#include <array>
+#include "Shaders/fluid/WaterMeshConfig.h"
 
 namespace Engine
 {
+struct WaterDensityDebugDesc
+{
+    bool enabled = false;
+    bool showNodes = true;
+    UINT firstLayer = 0;
+    UINT lastLayer = WATER_RECONSTRUCTION_NZ - 1;
+    float minimum = 0.1f;
+    float maximum = 7.0f;
+    float diameter = 0.018f;
+    bool filter = true;
+    std::array<float, 4> lowColor = {0.05f, 0.35f, 1.0f, 0.25f};
+    std::array<float, 4> highColor = {1.0f, 0.55f, 0.08f, 0.9f};
+};
+
 class WaterMeshPass
 {
 public:
     void Create(ID3D12Device* device, D3D12_SHADER_BYTECODE clear, D3D12_SHADER_BYTECODE deposit,
-                D3D12_SHADER_BYTECODE clearVertices, D3D12_SHADER_BYTECODE marchingCubes);
+                D3D12_SHADER_BYTECODE clearVertices, D3D12_SHADER_BYTECODE marchingCubes,
+                D3D12_SHADER_BYTECODE smoothDensity, D3D12_SHADER_BYTECODE debugNodes);
     void Record(ID3D12GraphicsCommandList* commands, ID3D12Resource* particles,
                 const std::function<void(const char*)>& checkpoint);
+    void RecordDensity(ID3D12GraphicsCommandList* commands, ID3D12Resource* particles,
+                       const std::function<void(const char*)>& checkpoint);
+    void RecordDebugNodes(ID3D12GraphicsCommandList* commands, ID3D12Resource* output,
+                          ID3D12Resource* arguments, UINT capacity, const WaterDensityDebugDesc& desc);
+    static constexpr UINT DensityNodeCount = WATER_RECONSTRUCTION_NX * WATER_RECONSTRUCTION_NY * WATER_RECONSTRUCTION_NZ;
+    bool DensityReady() const { return densityReady_; }
     bool Ready() const { return ready_; }
     D3D12_GPU_VIRTUAL_ADDRESS Tlas() const { return tlas_->GetGPUVirtualAddress(); }
     D3D12_GPU_VIRTUAL_ADDRESS Density() const { return density_->GetGPUVirtualAddress(); }
     D3D12_GPU_VIRTUAL_ADDRESS Vertices() const { return vertices_->GetGPUVirtualAddress(); }
 
 private:
-    void Allocate();
+    void AllocateGeometry();
     Microsoft::WRL::ComPtr<ID3D12Resource> Buffer(UINT64 bytes, D3D12_HEAP_TYPE heap, D3D12_RESOURCE_STATES state);
     ID3D12Device* device_ = nullptr;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> root_;
-    Microsoft::WRL::ComPtr<ID3D12PipelineState> clear_, deposit_, clearVertices_, marching_;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> clear_, deposit_, clearVertices_, marching_, smoothDensity_, debugNodes_;
     Microsoft::WRL::ComPtr<ID3D12Resource> density_, vertices_, counter_, blas_, tlas_, blasScratch_, tlasScratch_, instance_;
+    bool densityReady_ = false;
     bool ready_ = false;
 };
 }

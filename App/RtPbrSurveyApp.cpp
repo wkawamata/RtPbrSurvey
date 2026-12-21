@@ -4991,6 +4991,8 @@ void RtPbrSurveyApp::UpdateUiFrame()
                 m_fluidParticleTest.SetDisplay(m_commandLineOptions.fluidField);
             else if (m_commandLineOptions.enablePathTracing)
                 m_fluidParticleTest.SetDisplay(6);
+            if (m_commandLineOptions.showWaterDensityGrid)
+                m_fluidParticleTest.SetDensityGridVisible(true);
             if (m_commandLineOptions.fluidSliceFirst >= 0)
                 m_fluidParticleTest.SetSliceRange(m_commandLineOptions.fluidSliceFirst, m_commandLineOptions.fluidSliceLast);
         }

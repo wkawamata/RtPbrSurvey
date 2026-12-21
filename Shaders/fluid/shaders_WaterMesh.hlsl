@@ -11,13 +11,22 @@ StructuredBuffer<Particle> particles : register(t0);
 RWStructuredBuffer<uint> density : register(u1);
 RWStructuredBuffer<float3> vertices : register(u2);
 RWByteAddressBuffer counter : register(u3);
-#define WATER_PARTICLE_POSITION(i) (particles[i].position + float3(0.8, 0, 0.5))
+#define WATER_PARTICLE_POSITION(i) (particles[i].position + float3(WATER_RECONSTRUCTION_OFFSET_X, 0, WATER_RECONSTRUCTION_OFFSET_Z))
 #include "WaterMeshConfig.h"
 #include "WaterReconstruction.hlsli"
 
 cbuffer MeshPreparation : register(b0)
 {
     uint preparationPhase;
+    uint firstLayer;
+    uint layerCount;
+    uint renderCapacity;
+    float densityMinimum;
+    float densityMaximum;
+    float nodeDiameter;
+    uint filterRange;
+    float4 densityLowColor;
+    float4 densityHighColor;
 };
 
 void SmoothDensity(uint id)
@@ -62,22 +71,57 @@ void SmoothDensity(uint id)
 }
 
 [numthreads(64,1,1)]
+void SmoothDensityPass(uint3 tid : SV_DispatchThreadID)
+{
+    if (tid.x < nodes.x * nodes.y * nodes.z)
+    {
+        if (preparationPhase == 1)
+            SmoothDensity(tid.x);
+        else
+            density[tid.x] = counter.Load(4 + tid.x * 4);
+    }
+}
+
+[numthreads(64,1,1)]
 void ClearVertices(uint3 tid : SV_DispatchThreadID)
 {
-    if (preparationPhase != 0)
-    {
-        if (tid.x < nodes.x * nodes.y * nodes.z)
-        {
-            if (preparationPhase == 1)
-                SmoothDensity(tid.x);
-            else
-                density[tid.x] = counter.Load(4 + tid.x * 4);
-        }
-        return;
-    }
     if (tid.x < MaxTriangles * 3)
     {
         // DXR ignores a triangle with NaN in a vertex's X coordinate.
         vertices[tid.x] = float3(asfloat(0x7fc00000), 0, 0);
     }
+}
+
+StructuredBuffer<uint> debugDensity : register(t1);
+RWStructuredBuffer<Particle> debugParticles : register(u4);
+RWByteAddressBuffer debugArguments : register(u5);
+
+[numthreads(64,1,1)]
+void DebugNodes(uint3 tid : SV_DispatchThreadID)
+{
+    const uint id = tid.x;
+    if (layerCount == 0)
+    {
+        if (id == 0)
+            debugArguments.Store4(0, uint4(4, 0, 0, 0));
+        return;
+    }
+    if (id >= nodes.x * nodes.y * layerCount || id >= renderCapacity)
+        return;
+    const int3 node = Coord(id, nodes) + int3(0, 0, firstLayer);
+    const float value = debugDensity[Index(node, nodes)] / 1024.0;
+    if (filterRange != 0 && (value < densityMinimum || value > densityMaximum))
+        return;
+    const float fraction = saturate((value - densityMinimum) / max(densityMaximum - densityMinimum, 1e-6));
+    const float4 color = lerp(densityLowColor, densityHighColor, fraction);
+    if (color.a <= 0)
+        return;
+    uint outputIndex;
+    debugArguments.InterlockedAdd(4, 1, outputIndex);
+    Particle marker = (Particle)0;
+    marker.position = origin + float3(node) * h - float3(WATER_RECONSTRUCTION_OFFSET_X, 0, WATER_RECONSTRUCTION_OFFSET_Z);
+    marker.color = color;
+    marker.uv = float4(0, 0, 1, 1);
+    marker.size = nodeDiameter.xx;
+    debugParticles[outputIndex] = marker;
 }
