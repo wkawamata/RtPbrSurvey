@@ -101,11 +101,12 @@ void FluidParticleTest::DrawControls(bool /*rasterRendering*/)
     ImGui::Text("GPU PIC: %u particles, %.0f steps/s", RtFluid::PicSimulation::ParticleCount,
                 1.0 / RtFluid::PicSimulation::FixedStepSeconds);
 
-    bool paused = m_paused;
-    if (ImGui::Checkbox("Pause simulation", &paused))
+    const float playPauseWidth = ImGui::CalcTextSize("Pause").x + 2.0f * ImGui::GetStyle().FramePadding.x;
+    if (ImGui::Button(m_paused ? "Play###SimulationPlayback" : "Pause###SimulationPlayback", ImVec2(playPauseWidth, 0.0f)))
     {
-        SetPaused(paused);
+        SetPaused(!m_paused);
     }
+    ImGui::SameLine();
 
     ImGui::BeginDisabled(!m_paused);
     if (ImGui::Button("Step 1/120 s"))
