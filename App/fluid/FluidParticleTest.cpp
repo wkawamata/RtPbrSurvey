@@ -121,15 +121,11 @@ void FluidParticleTest::DrawControls(bool /*rasterRendering*/)
         RequestReset();
     }
 
-    ImGui::TextUnformatted("Playback speed");
-    const char* speedLabels[] = {"1", "1/2", "1/3", "1/4", "1/5", "1/6", "1/7", "1/8",
-                                 "1/9", "1/10", "1/11", "1/12", "1/13", "1/14", "1/15", "1/16"};
-    for (int divisor = 1; divisor <= IM_ARRAYSIZE(speedLabels); ++divisor)
+    int playbackDivisor = m_playbackDivisor;
+    if (ImGui::SliderInt("Playback speed", &playbackDivisor, 1, 16,
+                         "1/%d", ImGuiSliderFlags_AlwaysClamp))
     {
-        if (ImGui::RadioButton(speedLabels[divisor - 1], m_playbackDivisor == divisor))
-            SetPlaybackDivisor(divisor);
-        if (divisor % 4 != 0)
-            ImGui::SameLine();
+        SetPlaybackDivisor(playbackDivisor);
     }
 
     ImGui::Text("Steps: %llu  |  Time: %.6f s", static_cast<unsigned long long>(m_completedSteps),
