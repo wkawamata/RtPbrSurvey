@@ -12,8 +12,9 @@ struct WaterDensityDebugDesc
 {
     bool enabled = false;
     bool showNodes = true;
-    UINT firstLayer = 0;
-    UINT lastLayer = WATER_RECONSTRUCTION_NZ - 1;
+    std::array<UINT, 3> first = {};
+    std::array<UINT, 3> last = {WATER_RECONSTRUCTION_NX - 1, WATER_RECONSTRUCTION_NY - 1, WATER_RECONSTRUCTION_NZ - 1};
+    UINT stride = 1;
     float minimum = 0.1f;
     float maximum = 7.0f;
     float diameter = 0.018f;

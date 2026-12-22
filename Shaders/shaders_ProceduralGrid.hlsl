@@ -6,7 +6,7 @@ cbuffer GridConstants : register(b0)
     float4 color;
     float4 parameters; // unused, pixel width, viewport width, viewport height
     uint4 counts; // drawn lines, available lines, X lines, Y lines
-    uint4 gridCells; // XYZ cell counts
+    uint4 gridCells; // XYZ cell counts, line stride
 };
 
 struct VSOutput
@@ -58,24 +58,25 @@ VSOutput VSMain(uint vertexId : SV_VertexID)
     const uint cornerId = vertexId % 6;
     const uint lineId = counts.x == counts.y ? drawLineId : min(
         uint((float(drawLineId) * float(counts.y)) / float(max(counts.x, 1))), counts.y - 1);
-    const uint3 nodes = gridCells.xyz + 1;
+    const uint stride = max(gridCells.w, 1);
+    const uint3 nodes = (gridCells.xyz + stride - 1) / stride + 1;
     float3 start = originSpacing.xyz;
     float3 end;
     if (lineId < counts.z)
     {
-        start.yz += float2(lineId / nodes.z, lineId % nodes.z) * originSpacing.w;
+        start.yz += float2(min(uint2(lineId / nodes.z, lineId % nodes.z) * stride, gridCells.yz)) * originSpacing.w;
         end = start + float3(gridCells.x * originSpacing.w, 0, 0);
     }
     else if (lineId - counts.z < counts.w)
     {
         const uint localId = lineId - counts.z;
-        start.xz += float2(localId / nodes.z, localId % nodes.z) * originSpacing.w;
+        start.xz += float2(min(uint2(localId / nodes.z, localId % nodes.z) * stride, gridCells.xz)) * originSpacing.w;
         end = start + float3(0, gridCells.y * originSpacing.w, 0);
     }
     else
     {
         const uint localId = lineId - counts.z - counts.w;
-        start.xy += float2(localId / nodes.y, localId % nodes.y) * originSpacing.w;
+        start.xy += float2(min(uint2(localId / nodes.y, localId % nodes.y) * stride, gridCells.xy)) * originSpacing.w;
         end = start + float3(0, 0, gridCells.z * originSpacing.w);
     }
     float4 clipA = mul(float4(start, 1.0f), viewProjection);

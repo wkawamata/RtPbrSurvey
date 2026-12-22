@@ -4993,8 +4993,14 @@ void RtPbrSurveyApp::UpdateUiFrame()
                 m_fluidParticleTest.SetDisplay(6);
             if (m_commandLineOptions.showWaterDensityGrid)
                 m_fluidParticleTest.SetDensityGridVisible(true);
-            if (m_commandLineOptions.fluidSliceFirst >= 0)
-                m_fluidParticleTest.SetSliceRange(m_commandLineOptions.fluidSliceFirst, m_commandLineOptions.fluidSliceLast);
+            for (unsigned int axis = 0; axis < 3; ++axis)
+            {
+                if (m_commandLineOptions.fluidSliceFirst[axis] >= 0)
+                    m_fluidParticleTest.SetSliceRange(axis, m_commandLineOptions.fluidSliceFirst[axis],
+                                                      m_commandLineOptions.fluidSliceLast[axis]);
+            }
+            if (m_commandLineOptions.fluidStride > 0)
+                m_fluidParticleTest.SetDisplayStride(m_commandLineOptions.fluidStride);
         }
         const bool waterPathTracing = m_fluidParticleTest.Display() == 6;
         const auto requested = waterPathTracing ? RtPbrSurveyEngine::RenderingPath::PathTracing :
@@ -5053,9 +5059,7 @@ void RtPbrSurveyApp::UpdateUiFrame()
         using Grid = RtFluid::PicGridConfig;
         gridSettings.enabled = (scriptedCapture ? m_commandLineOptions.showFluidGrid : m_particleTestGridEnabled) &&
             m_renderingPath != RtPbrSurveyEngine::RenderingPath::PathTracing;
-        gridSettings.spacing = Grid::Spacing;
-        std::copy(Grid::Cells.begin(), Grid::Cells.end(), gridSettings.cells);
-        std::copy(Grid::RenderOrigin.begin(), Grid::RenderOrigin.end(), gridSettings.origin);
+        m_fluidParticleTest.ConfigurePicGrid(gridSettings);
         gridSettings.maxLineCount = Grid::LineCount;
         gridSettings.lineWidthPixels = m_fluidGridLineWidth;
         std::copy_n(m_fluidGridColor, 4, gridSettings.color);

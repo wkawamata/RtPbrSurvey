@@ -459,10 +459,13 @@ _Use_decl_annotations_ CommandLineOptions ParseCommandLineOptions(WCHAR* argv[],
             options.showWaterDensityGrid = true;
             options.autoSelectParticleTest = true;
         }
-        else if (IsCommandLineArg(argv[i], L"-FluidSlice"))
+        else if (IsCommandLineArg(argv[i], L"-FluidSlice") || IsCommandLineArg(argv[i], L"-FluidSliceX") ||
+                 IsCommandLineArg(argv[i], L"-FluidSliceY") || IsCommandLineArg(argv[i], L"-FluidSliceZ"))
         {
+            const unsigned int axis = IsCommandLineArg(argv[i], L"-FluidSliceX") ? 0 :
+                IsCommandLineArg(argv[i], L"-FluidSliceY") ? 1 : 2;
             if (i + 2 >= argc)
-                throw std::invalid_argument("-FluidSlice expects two Z layer indices.");
+                throw std::invalid_argument("-FluidSlice expects two layer indices.");
             auto parseSlice = [](const std::wstring& value)
             {
                 size_t end = 0;
@@ -471,8 +474,18 @@ _Use_decl_annotations_ CommandLineOptions ParseCommandLineOptions(WCHAR* argv[],
                     throw std::invalid_argument("-FluidSlice expects nonnegative indices.");
                 return slice;
             };
-            options.fluidSliceFirst = parseSlice(argv[++i]);
-            options.fluidSliceLast = parseSlice(argv[++i]);
+            options.fluidSliceFirst[axis] = parseSlice(argv[++i]);
+            options.fluidSliceLast[axis] = parseSlice(argv[++i]);
+            options.autoSelectParticleTest = true;
+        }
+        else if (IsCommandLineArg(argv[i], L"-FluidStride"))
+        {
+            if (i + 1 >= argc)
+                throw std::invalid_argument("-FluidStride expects 1..8.");
+            const std::wstring value = argv[++i];
+            if (value.size() != 1 || value[0] < L'1' || value[0] > L'8')
+                throw std::invalid_argument("-FluidStride expects 1..8.");
+            options.fluidStride = value[0] - L'0';
             options.autoSelectParticleTest = true;
         }
         else if (IsCommandLineArg(argv[i], L"-AutoSelectParticleTest"))

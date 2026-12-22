@@ -19,6 +19,7 @@ struct ProceduralGridDesc
     float lineWidthPixels = 1.5f;
     float color[4] = {0.35f, 0.4f, 0.48f, 0.8f};
     unsigned int maxLineCount = 10000;
+    unsigned int lineStride = 1;
 };
 
 class ProceduralGridPass

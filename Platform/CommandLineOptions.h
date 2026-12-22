@@ -3,6 +3,7 @@
 #include <Windows.h>
 
 #include <filesystem>
+#include <array>
 #include <optional>
 #include <string>
 #include <vector>
@@ -85,8 +86,9 @@ struct CommandLineOptions
     bool autoSelectHybridReflectionEstimatorTest = false;
     bool autoSelectParticleTest = false;
     int fluidField = -1;
-    int fluidSliceFirst = -1;
-    int fluidSliceLast = -1;
+    std::array<int, 3> fluidSliceFirst = {-1, -1, -1};
+    std::array<int, 3> fluidSliceLast = {-1, -1, -1};
+    int fluidStride = 0;
     bool showFluidGrid = false;
     bool showWaterDensityGrid = false;
     bool checkFluidSimulationControls = false;

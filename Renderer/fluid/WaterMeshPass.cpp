@@ -68,7 +68,7 @@ void WaterMeshPass::Create(ID3D12Device* device, D3D12_SHADER_BYTECODE clear, D3
     for (UINT i = 1; i < 4; ++i)
         parameters[i].InitAsUnorderedAccessView(i);
     CD3DX12_ROOT_SIGNATURE_DESC desc;
-    parameters[4].InitAsConstants(16, 0);
+    parameters[4].InitAsConstants(24, 0);
     parameters[5].InitAsShaderResourceView(1);
     parameters[6].InitAsUnorderedAccessView(4);
     parameters[7].InitAsUnorderedAccessView(5);
@@ -178,18 +178,30 @@ void WaterMeshPass::RecordDensity(ID3D12GraphicsCommandList* commands, ID3D12Res
 void WaterMeshPass::RecordDebugNodes(ID3D12GraphicsCommandList* commands, ID3D12Resource* output,
                                      ID3D12Resource* arguments, UINT capacity, const WaterDensityDebugDesc& desc)
 {
-    const UINT first = (std::min)(desc.firstLayer, UINT(WATER_RECONSTRUCTION_NZ - 1));
-    const UINT last = (std::max)(first, (std::min)(desc.lastLayer, UINT(WATER_RECONSTRUCTION_NZ - 1)));
-    const UINT count = (last - first + 1) * WATER_RECONSTRUCTION_NX * WATER_RECONSTRUCTION_NY;
+    const UINT stride = std::clamp(desc.stride, 1u, 64u);
+    const UINT dimensions[] = {WATER_RECONSTRUCTION_NX, WATER_RECONSTRUCTION_NY, WATER_RECONSTRUCTION_NZ};
     struct Constants
     {
-        UINT phase, firstLayer, layers, capacity;
+        UINT phase, count, stride, padding;
+        std::array<UINT, 3> first;
+        UINT padding2;
         float minimum, maximum, diameter;
         UINT filter;
         std::array<float, 4> lowColor, highColor;
-    } constants{0, first, 0, capacity, desc.minimum, desc.maximum, desc.diameter,
-                desc.filter ? 1u : 0u, desc.lowColor, desc.highColor};
-    static_assert(sizeof(Constants) == 64);
+        std::array<UINT, 3> sampledDimensions;
+        UINT padding3;
+    } constants{0, 0, stride, 0, {}, 0, desc.minimum, desc.maximum, desc.diameter,
+                desc.filter ? 1u : 0u, desc.lowColor, desc.highColor, {}, 0};
+    static_assert(sizeof(Constants) == 96);
+    UINT count = 1;
+    for (UINT axis = 0; axis < 3; ++axis)
+    {
+        constants.first[axis] = (std::min)((std::min)(desc.first[axis], desc.last[axis]), dimensions[axis] - 1);
+        const UINT last = (std::min)((std::max)(desc.first[axis], desc.last[axis]), dimensions[axis] - 1);
+        constants.sampledDimensions[axis] = (last - constants.first[axis]) / stride + 1;
+        count *= constants.sampledDimensions[axis];
+    }
+    count = (std::min)(capacity, count);
     commands->SetComputeRootSignature(root_.Get());
     commands->SetPipelineState(debugNodes_.Get());
     commands->SetComputeRootShaderResourceView(5, density_->GetGPUVirtualAddress());
@@ -198,9 +210,9 @@ void WaterMeshPass::RecordDebugNodes(ID3D12GraphicsCommandList* commands, ID3D12
     commands->SetComputeRoot32BitConstants(4, sizeof(Constants) / sizeof(UINT), &constants, 0);
     commands->Dispatch(1, 1, 1);
     Barrier(commands, arguments);
-    constants.layers = last - first + 1;
+    constants.count = count;
     commands->SetComputeRoot32BitConstants(4, sizeof(Constants) / sizeof(UINT), &constants, 0);
-    commands->Dispatch((count + 63) / 64, 1, 1);
+    commands->Dispatch((std::max)(1u, (count + 63) / 64), 1, 1);
     Barrier(commands);
 }
 

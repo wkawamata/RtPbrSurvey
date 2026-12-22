@@ -11,6 +11,48 @@
 
 namespace App
 {
+namespace
+{
+constexpr std::array<std::uint32_t, 3> DensityDimensions = {
+    WATER_RECONSTRUCTION_NX, WATER_RECONSTRUCTION_NY, WATER_RECONSTRUCTION_NZ};
+}
+
+void FluidParticleTest::RegionControls::Draw(const std::array<std::uint32_t, 3>& dimensions)
+{
+    ImGui::Checkbox("Slice", &enabled);
+    ImGui::BeginDisabled(!enabled);
+    const char* axes[] = {"X range (A-B)", "Y range (A-B)", "Z range (A-B)"};
+    for (unsigned int axis = 0; axis < 3; ++axis)
+    {
+        ImGui::DragIntRange2(axes[axis], &first[axis], &last[axis], 1.0f, 0, int(dimensions[axis]) - 1,
+                             "%d", "%d", ImGuiSliderFlags_AlwaysClamp);
+    }
+    ImGui::EndDisabled();
+    ImGui::SliderInt("Display stride", &stride, 1, 8, "%d", ImGuiSliderFlags_AlwaysClamp);
+}
+
+void FluidParticleTest::RegionControls::SetRange(unsigned int axis, int a, int b,
+                                                 const std::array<std::uint32_t, 3>& dimensions)
+{
+    if (axis >= dimensions.size())
+        return;
+    first[axis] = std::clamp((std::min)(a, b), 0, int(dimensions[axis]) - 1);
+    last[axis] = std::clamp((std::max)(a, b), 0, int(dimensions[axis]) - 1);
+    enabled = true;
+}
+
+RtFluid::PicDebugRegion FluidParticleTest::RegionControls::Resolve(const std::array<std::uint32_t, 3>& dimensions) const
+{
+    RtFluid::PicDebugRegion region;
+    for (unsigned int axis = 0; axis < 3; ++axis)
+    {
+        const int maximum = int(dimensions[axis]) - 1;
+        region.first[axis] = enabled ? std::clamp((std::min)(first[axis], last[axis]), 0, maximum) : 0;
+        region.last[axis] = enabled ? std::clamp((std::max)(first[axis], last[axis]), 0, maximum) : maximum;
+    }
+    region.stride = std::clamp(stride, 1, 8);
+    return region;
+}
 
 void FluidParticleTest::BuildScene(Engine::SceneBuilder& builder)
 {
@@ -84,6 +126,14 @@ void FluidParticleTest::DrawControls(bool /*rasterRendering*/)
     const char* displays[] = {"Particles", "Grid velocity vectors", "Pressure", "Divergence", "Liquid cells", "Water surface (SSFR)", "Water surface (Path Tracing)", "Particle velocity vectors", "Water density"};
     ImGui::Combo("Fluid field", &m_display, displays, IM_ARRAYSIZE(displays));
     if (m_display == 8)
+        m_densityRegion.Draw(DensityDimensions);
+    else
+    {
+        if (m_display == 5 || m_display == 6)
+            ImGui::TextUnformatted("PIC debug grid region");
+        m_picRegion.Draw(RtFluid::PicGridConfig::Cells);
+    }
+    if (m_display == 8)
     {
         ImGui::Text("Reconstruction: %d x %d x %d nodes, spacing %.4f m",
                     WATER_RECONSTRUCTION_NX, WATER_RECONSTRUCTION_NY, WATER_RECONSTRUCTION_NZ,
@@ -91,13 +141,6 @@ void FluidParticleTest::DrawControls(bool /*rasterRendering*/)
         ImGui::Text("Smoothed kernel density; iso %.2f", WATER_RECONSTRUCTION_ISO);
         ImGui::Checkbox("Density nodes", &m_densityDebug.showNodes);
         ImGui::Checkbox("Density grid", &m_densityGridVisible);
-        ImGui::Checkbox("Slice (Z nodes)", &m_densitySliceEnabled);
-        ImGui::BeginDisabled(!m_densitySliceEnabled);
-        if (ImGui::SliderInt("Slice A", &m_densityFirst, 0, WATER_RECONSTRUCTION_NZ - 1))
-            m_densityLast = (std::max)(m_densityFirst, m_densityLast);
-        if (ImGui::SliderInt("Slice B", &m_densityLast, 0, WATER_RECONSTRUCTION_NZ - 1))
-            m_densityFirst = (std::min)(m_densityFirst, m_densityLast);
-        ImGui::EndDisabled();
         ImGui::BeginDisabled(!m_densityDebug.showNodes);
         if (ImGui::DragFloat("Density min", &m_densityDebug.minimum, 0.01f, 0.0f, 100.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp))
             m_densityDebug.maximum = (std::max)(m_densityDebug.minimum, m_densityDebug.maximum);
@@ -115,15 +158,6 @@ void FluidParticleTest::DrawControls(bool /*rasterRendering*/)
     }
     else if ((m_display > 0 && m_display < 5) || m_display == 7)
     {
-        ImGui::Checkbox("Slice (Z)", &m_sliceEnabled);
-        ImGui::BeginDisabled(!m_sliceEnabled);
-        const int maxSlice = int(RtFluid::PicGridConfig::Cells[2]) - 1;
-        if (ImGui::SliderInt("Slice A", &m_firstSlice, 0, maxSlice))
-            m_lastSlice = (std::max)(m_firstSlice, m_lastSlice);
-        if (ImGui::SliderInt("Slice B", &m_lastSlice, 0, maxSlice))
-            m_firstSlice = (std::min)(m_firstSlice, m_lastSlice);
-        ImGui::EndDisabled();
-        ImGui::Text("Z layers: %d / %d", m_sliceEnabled ? m_lastSlice - m_firstSlice + 1 : maxSlice + 1, maxSlice + 1);
         if (m_display == 1 || m_display == 7)
         {
             if (m_display == 1)
@@ -167,19 +201,30 @@ void FluidParticleTest::DrawControls(bool /*rasterRendering*/)
     }
 }
 
-void FluidParticleTest::SetSliceRange(int first, int last)
+void FluidParticleTest::SetSliceRange(unsigned int axis, int first, int last)
 {
     if (m_display == 8)
+        m_densityRegion.SetRange(axis, first, last, DensityDimensions);
+    else
+        m_picRegion.SetRange(axis, first, last, RtFluid::PicGridConfig::Cells);
+}
+
+void FluidParticleTest::SetDisplayStride(int stride)
+{
+    (m_display == 8 ? m_densityRegion : m_picRegion).stride = std::clamp(stride, 1, 8);
+}
+
+void FluidParticleTest::ConfigurePicGrid(Engine::ProceduralGridDesc& grid) const
+{
+    const auto region = m_picRegion.Resolve(RtFluid::PicGridConfig::Cells);
+    grid.explicitBounds = true;
+    grid.spacing = RtFluid::PicGridConfig::Spacing;
+    grid.lineStride = region.stride;
+    for (unsigned int axis = 0; axis < 3; ++axis)
     {
-        m_densityFirst = std::clamp((std::min)(first, last), 0, WATER_RECONSTRUCTION_NZ - 1);
-        m_densityLast = std::clamp((std::max)(first, last), 0, WATER_RECONSTRUCTION_NZ - 1);
-        m_densitySliceEnabled = true;
-        return;
+        grid.origin[axis] = RtFluid::PicGridConfig::RenderOrigin[axis] + float(region.first[axis]) * grid.spacing;
+        grid.cells[axis] = region.last[axis] - region.first[axis] + 1;
     }
-    const int maxSlice = int(RtFluid::PicGridConfig::Cells[2]) - 1;
-    m_firstSlice = std::clamp((std::min)(first, last), 0, maxSlice);
-    m_lastSlice = std::clamp((std::max)(first, last), 0, maxSlice);
-    m_sliceEnabled = true;
 }
 
 void FluidParticleTest::SetPaused(bool paused)
@@ -277,19 +322,21 @@ bool FluidParticleTest::Update(RtPbrSurveyEngine& renderer, ID3D12Device* device
     m_renderDisplay = m_display;
     renderer.SetWaterSurfaceEnabled(active && m_renderDisplay == 5);
     m_densityDebug.enabled = active && m_renderDisplay == 8;
-    m_densityDebug.firstLayer = m_densitySliceEnabled ? m_densityFirst : 0;
-    m_densityDebug.lastLayer = m_densitySliceEnabled ? m_densityLast : WATER_RECONSTRUCTION_NZ - 1;
+    const auto densityRegion = m_densityRegion.Resolve(DensityDimensions);
+    m_densityDebug.first = densityRegion.first;
+    m_densityDebug.last = densityRegion.last;
+    m_densityDebug.stride = densityRegion.stride;
     Engine::ProceduralGridDesc densityGrid;
     densityGrid.enabled = m_densityDebug.enabled && m_densityGridVisible;
     densityGrid.explicitBounds = true;
     densityGrid.spacing = WATER_RECONSTRUCTION_SPACING;
-    densityGrid.origin[0] = -WATER_RECONSTRUCTION_OFFSET_X - densityGrid.spacing;
-    densityGrid.origin[1] = -densityGrid.spacing;
-    densityGrid.origin[2] = -WATER_RECONSTRUCTION_OFFSET_Z +
-        (float(m_densityDebug.firstLayer) - 1.0f) * densityGrid.spacing;
-    densityGrid.cells[0] = WATER_RECONSTRUCTION_NX - 1;
-    densityGrid.cells[1] = WATER_RECONSTRUCTION_NY - 1;
-    densityGrid.cells[2] = m_densityDebug.lastLayer - m_densityDebug.firstLayer;
+    const float offsets[] = {WATER_RECONSTRUCTION_OFFSET_X, 0, WATER_RECONSTRUCTION_OFFSET_Z};
+    for (unsigned int axis = 0; axis < 3; ++axis)
+    {
+        densityGrid.origin[axis] = -offsets[axis] + (float(densityRegion.first[axis]) - 1.0f) * densityGrid.spacing;
+        densityGrid.cells[axis] = densityRegion.last[axis] - densityRegion.first[axis];
+    }
+    densityGrid.lineStride = densityRegion.stride;
     densityGrid.lineWidthPixels = m_densityGridWidth;
     std::copy_n(m_densityGridColor, 4, densityGrid.color);
     renderer.SetWaterDensityDebug(m_densityDebug, densityGrid);
@@ -336,13 +383,15 @@ void FluidParticleTest::RecordOutput(ID3D12GraphicsCommandList& commands, ID3D12
             ++m_completedSteps;
         }
     }
-    const auto display = m_renderDisplay == 7 ? RtFluid::PicDisplay::ParticleVelocity :
-        static_cast<RtFluid::PicDisplay>(m_renderDisplay >= 5 ? 0 : m_renderDisplay);
+    auto display = static_cast<RtFluid::PicDisplay>(m_renderDisplay >= 5 ? 0 : m_renderDisplay);
+    if (m_renderDisplay == 7)
+        display = RtFluid::PicDisplay::ParticleVelocity;
+    else if (m_renderDisplay == 0)
+        display = RtFluid::PicDisplay::ParticleMarkers;
     const auto& style = m_renderDisplay == 3 ? m_divergenceStyle :
         m_renderDisplay == 4 ? m_liquidStyle : m_pressureStyle;
     m_simulation.RecordRenderOutput(commands, particles, args, capacity, display,
-                                    m_sliceEnabled ? m_firstSlice : 0,
-                                    m_sliceEnabled ? m_lastSlice : RtFluid::PicGridConfig::Cells[2] - 1, m_particleArrowColor, style);
+                                    m_picRegion.Resolve(RtFluid::PicGridConfig::Cells), m_particleArrowColor, style);
 }
 
 } // namespace App

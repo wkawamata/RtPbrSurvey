@@ -18,15 +18,19 @@ RWByteAddressBuffer counter : register(u3);
 cbuffer MeshPreparation : register(b0)
 {
     uint preparationPhase;
-    uint firstLayer;
-    uint layerCount;
-    uint renderCapacity;
+    uint debugCount;
+    uint debugStride;
+    uint debugPadding;
+    uint3 debugFirst;
+    uint debugPadding2;
     float densityMinimum;
     float densityMaximum;
     float nodeDiameter;
     uint filterRange;
     float4 densityLowColor;
     float4 densityHighColor;
+    uint3 debugDimensions;
+    uint debugPadding3;
 };
 
 void SmoothDensity(uint id)
@@ -100,15 +104,15 @@ RWByteAddressBuffer debugArguments : register(u5);
 void DebugNodes(uint3 tid : SV_DispatchThreadID)
 {
     const uint id = tid.x;
-    if (layerCount == 0)
+    if (debugCount == 0)
     {
         if (id == 0)
             debugArguments.Store4(0, uint4(4, 0, 0, 0));
         return;
     }
-    if (id >= nodes.x * nodes.y * layerCount || id >= renderCapacity)
+    if (id >= debugCount)
         return;
-    const int3 node = Coord(id, nodes) + int3(0, 0, firstLayer);
+    const int3 node = int3(debugFirst) + Coord(id, int3(debugDimensions)) * int(debugStride);
     const float value = debugDensity[Index(node, nodes)] / 1024.0;
     if (filterRange != 0 && (value < densityMinimum || value > densityMaximum))
         return;

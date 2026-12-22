@@ -9,6 +9,7 @@ class RtPbrSurveyEngine;
 namespace Engine
 {
 class SceneBuilder;
+struct ProceduralGridDesc;
 }
 
 namespace App
@@ -21,7 +22,9 @@ public:
     void DrawControls(bool rasterRendering);
     void SetDisplay(int display) { m_display = display; }
     int Display() const { return m_display; }
-    void SetSliceRange(int first, int last);
+    void SetSliceRange(unsigned int axis, int first, int last);
+    void SetDisplayStride(int stride);
+    void ConfigurePicGrid(Engine::ProceduralGridDesc& grid) const;
     void SetDensityGridVisible(bool visible) { m_densityGridVisible = visible; }
     bool Active() const { return m_active; }
     bool CheckControls(std::uint64_t frame, bool checkWaterModes);
@@ -36,12 +39,24 @@ private:
     void RecordOutput(ID3D12GraphicsCommandList& commands, ID3D12Resource& particles,
                       ID3D12Resource& args, UINT capacity);
 
+    struct RegionControls
+    {
+        bool enabled = false;
+        std::array<int, 3> first = {};
+        std::array<int, 3> last = {};
+        int stride = 1;
+
+        void Draw(const std::array<std::uint32_t, 3>& dimensions);
+        void SetRange(unsigned int axis, int a, int b, const std::array<std::uint32_t, 3>& dimensions);
+        RtFluid::PicDebugRegion Resolve(const std::array<std::uint32_t, 3>& dimensions) const;
+    };
+
     RtFluid::PicSimulation m_simulation;
     int m_display = 5;
     int m_renderDisplay = 5;
-    bool m_sliceEnabled = false;
-    int m_firstSlice = 10;
-    int m_lastSlice = 10;
+    RegionControls m_picRegion{false, {}, {
+        int(RtFluid::PicGridConfig::Cells[0]) - 1, int(RtFluid::PicGridConfig::Cells[1]) - 1,
+        int(RtFluid::PicGridConfig::Cells[2]) - 1}, 1};
     float m_arrowWidth = 2.0f;
     float m_arrowLengthScale = 0.03f;
     float m_arrowMaxLength = 0.045f;
@@ -54,9 +69,8 @@ private:
     RtFluid::PicFieldStyle m_liquidStyle = {
         {}, {}, {0.08f, 0.85f, 0.48f, 0.35f}, 0.0f, 1.0f, RtFluid::PicGridConfig::Spacing, 0};
     Engine::WaterDensityDebugDesc m_densityDebug;
-    bool m_densitySliceEnabled = false;
-    int m_densityFirst = (WATER_RECONSTRUCTION_NZ - 1) / 2;
-    int m_densityLast = (WATER_RECONSTRUCTION_NZ - 1) / 2;
+    RegionControls m_densityRegion{false, {},
+        {WATER_RECONSTRUCTION_NX - 1, WATER_RECONSTRUCTION_NY - 1, WATER_RECONSTRUCTION_NZ - 1}, 1};
     bool m_densityGridVisible = false;
     float m_densityGridWidth = 1.0f;
     float m_densityGridColor[4] = {0.45f, 0.55f, 0.7f, 0.35f};

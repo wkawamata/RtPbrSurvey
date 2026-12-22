@@ -88,9 +88,10 @@ void ProceduralGridPass::RecordDraw(
         cells[axis] = rectangular ? (std::min)(desc.cells[axis], 37836u) : 2u * halfExtent;
         minimum[axis] = desc.origin[axis] - (rectangular ? 0.0f : halfExtent * desc.spacing);
     }
-    const UINT64 nx = UINT64(cells[0]) + 1;
-    const UINT64 ny = UINT64(cells[1]) + 1;
-    const UINT64 nz = UINT64(cells[2]) + 1;
+    const UINT stride = std::clamp(desc.lineStride, 1u, 37836u);
+    const UINT64 nx = (UINT64(cells[0]) + stride - 1) / stride + 1;
+    const UINT64 ny = (UINT64(cells[1]) + stride - 1) / stride + 1;
+    const UINT64 nz = (UINT64(cells[2]) + stride - 1) / stride + 1;
     const UINT64 xLines = cells[0] ? ny * nz : 0;
     const UINT64 yLines = cells[1] ? nx * nz : 0;
     const UINT64 zLines = cells[2] ? nx * ny : 0;
@@ -117,6 +118,7 @@ void ProceduralGridPass::RecordDraw(
     constants[30] = static_cast<UINT>(xLines);
     constants[31] = static_cast<UINT>(yLines);
     std::copy(cells.begin(), cells.end(), constants.begin() + 32);
+    constants[35] = stride;
 
     commandList->SetGraphicsRootSignature(m_rootSignature.Get());
     commandList->SetPipelineState(m_pipelineState.Get());
