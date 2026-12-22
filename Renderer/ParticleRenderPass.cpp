@@ -33,11 +33,11 @@ constexpr UINT kArgsUavSlot = 3;
 void ParticleRenderPass::Create(
     ID3D12Device* device,
     D3D12_SHADER_BYTECODE vs,
-    D3D12_SHADER_BYTECODE ps)
+    D3D12_SHADER_BYTECODE ps, DXGI_FORMAT presentationFormat)
 {
     m_device = device;
     CreateRootSignature(device);
-    CreatePipelineStates(device, vs, ps);
+    CreatePipelineStates(device, vs, ps, presentationFormat);
     CreateDescriptorHeap(device);
 
     D3D12_INDIRECT_ARGUMENT_DESC argumentDesc = {};
@@ -79,7 +79,8 @@ void ParticleRenderPass::CreateRootSignature(ID3D12Device* device)
         0, signature->GetBufferPointer(), signature->GetBufferSize(), IID_PPV_ARGS(&m_rootSignature)));
 }
 
-void ParticleRenderPass::CreatePipelineStates(ID3D12Device* device, D3D12_SHADER_BYTECODE vs, D3D12_SHADER_BYTECODE ps)
+void ParticleRenderPass::CreatePipelineStates(ID3D12Device* device, D3D12_SHADER_BYTECODE vs, D3D12_SHADER_BYTECODE ps,
+                                              DXGI_FORMAT presentationFormat)
 {
     D3D12_GRAPHICS_PIPELINE_STATE_DESC psoDesc = {};
     psoDesc.pRootSignature = m_rootSignature.Get();
@@ -122,6 +123,15 @@ void ParticleRenderPass::CreatePipelineStates(ID3D12Device* device, D3D12_SHADER
     psoDesc.DepthStencilState.DepthEnable = TRUE;
     blendDesc.DestBlend = D3D12_BLEND_ONE;
     ThrowIfFailed(device->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&m_additivePipelineState)));
+    if (presentationFormat != DXGI_FORMAT_UNKNOWN)
+    {
+        psoDesc.RTVFormats[0] = presentationFormat;
+        blendDesc.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
+        blendDesc.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
+        ThrowIfFailed(device->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&m_presentationDepthPipelineState)));
+        psoDesc.DepthStencilState.DepthEnable = FALSE;
+        ThrowIfFailed(device->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&m_presentationOverlayPipelineState)));
+    }
 }
 
 void ParticleRenderPass::CreateDescriptorHeap(ID3D12Device* device)
@@ -323,6 +333,7 @@ void ParticleRenderPass::RecordDraw(
     constants.glyphMode = desc.cells ? 2 : desc.arrows ? 1 : 0;
     constants.arrowLengthScale = desc.arrowLengthScale;
     constants.arrowMaxLength = desc.arrowMaxLength;
+    constants.hdrWhiteScale = desc.hdrWhiteScale;
     commandList->SetGraphicsRoot32BitConstants(0, sizeof(ParticleConstants) / sizeof(UINT), &constants, 0);
     const auto heapStart = m_descriptorHeap->GetGPUDescriptorHandleForHeapStart();
     const UINT descriptorSize = m_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
@@ -331,10 +342,12 @@ void ParticleRenderPass::RecordDraw(
     commandList->SetPipelineState(desc.blendMode == RtPbrSurvey::ParticleBlendMode::Additive ?
                                       m_additivePipelineState.Get() :
                                       m_alphaPipelineState.Get());
+    if (desc.presentation)
+        commandList->SetPipelineState(desc.depthTest ? m_presentationDepthPipelineState.Get() : m_presentationOverlayPipelineState.Get());
+    else if (!desc.depthTest)
+        commandList->SetPipelineState(m_noDepthPipelineState.Get());
     if (desc.arrows || desc.cells)
     {
-        if (!desc.depthTest)
-            commandList->SetPipelineState(m_noDepthPipelineState.Get());
         commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         commandList->ExecuteIndirect(m_commandSignature.Get(), 1, m_argsBuffer.Get(), 0, nullptr, 0);
     }

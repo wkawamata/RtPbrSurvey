@@ -86,6 +86,8 @@ struct CommandLineOptions
     bool autoSelectHybridReflectionEstimatorTest = false;
     bool autoSelectParticleTest = false;
     int fluidField = -1;
+    int fluidWaterMode = -1;
+    int fluidDebugMask = -1;
     std::array<int, 3> fluidSliceFirst = {-1, -1, -1};
     std::array<int, 3> fluidSliceLast = {-1, -1, -1};
     int fluidStride = 0;

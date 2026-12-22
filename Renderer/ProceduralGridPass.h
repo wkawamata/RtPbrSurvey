@@ -25,17 +25,18 @@ struct ProceduralGridDesc
 class ProceduralGridPass
 {
 public:
-    void Create(ID3D12Device* device, D3D12_SHADER_BYTECODE vertexShader, D3D12_SHADER_BYTECODE pixelShader);
+    void Create(ID3D12Device* device, D3D12_SHADER_BYTECODE vertexShader, D3D12_SHADER_BYTECODE pixelShader, DXGI_FORMAT presentationFormat = DXGI_FORMAT_UNKNOWN);
     void RecordDraw(
         ID3D12GraphicsCommandList* commandList,
         const DirectX::XMFLOAT4X4& viewProjection,
         unsigned int viewportWidth,
         unsigned int viewportHeight,
-        const ProceduralGridDesc& desc) const;
+        const ProceduralGridDesc& desc, bool presentation = false, bool depthTest = true, float hdrWhiteScale = 0.0f) const;
 
 private:
     Microsoft::WRL::ComPtr<ID3D12RootSignature> m_rootSignature;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_pipelineState;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> m_presentationDepthPipelineState, m_presentationOverlayPipelineState;
 };
 
 } // namespace Engine

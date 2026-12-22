@@ -10,6 +10,7 @@ namespace Engine
 {
 struct WaterDensityDebugDesc
 {
+    bool operator==(const WaterDensityDebugDesc&) const = default;
     bool enabled = false;
     bool showNodes = true;
     std::array<UINT, 3> first = {};

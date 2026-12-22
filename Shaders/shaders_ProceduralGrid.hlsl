@@ -4,7 +4,7 @@ cbuffer GridConstants : register(b0)
     column_major float4x4 viewProjection;
     float4 originSpacing;
     float4 color;
-    float4 parameters; // unused, pixel width, viewport width, viewport height
+    float4 parameters; // HDR white scale, pixel width, viewport width, viewport height
     uint4 counts; // drawn lines, available lines, X lines, Y lines
     uint4 gridCells; // XYZ cell counts, line stride
 };
@@ -115,5 +115,15 @@ VSOutput VSMain(uint vertexId : SV_VertexID)
 
 float4 PSMain(VSOutput input) : SV_TARGET
 {
-    return input.color;
+    if (parameters.x <= 0)
+        return input.color;
+    const float3 rgb = saturate(input.color.rgb);
+    const float3 linear709 = lerp(pow((rgb + 0.055) / 1.055, 2.4), rgb / 12.92, rgb <= 0.04045);
+    const float3x3 rec709ToRec2020 = float3x3(
+        0.6274040, 0.3292820, 0.0433136,
+        0.0690970, 0.9195400, 0.0113612,
+        0.0163916, 0.0880132, 0.8955950);
+    const float3 l = pow(saturate(mul(rec709ToRec2020, linear709) * parameters.x), 2610.0 / 16384.0);
+    return float4(pow((3424.0 / 4096.0 + (2413.0 / 128.0) * l) /
+                      (1.0 + (2392.0 / 128.0) * l), 2523.0 / 32.0), input.color.a);
 }

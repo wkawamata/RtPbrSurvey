@@ -1926,6 +1926,8 @@ bool RtPbrSurveyApp::DrawParticleTestUi()
         if (m_loadedScene == m_fluidParticleTestScene)
         {
             m_fluidParticleTest.DrawControls(!pathTracing);
+            ImGui::End();
+            return changed;
         }
         else
 #endif
@@ -4991,6 +4993,12 @@ void RtPbrSurveyApp::UpdateUiFrame()
                 m_fluidParticleTest.SetDisplay(m_commandLineOptions.fluidField);
             else if (m_commandLineOptions.enablePathTracing)
                 m_fluidParticleTest.SetDisplay(6);
+            if (m_commandLineOptions.fluidWaterMode >= 0)
+                m_fluidParticleTest.SetWaterMode(m_commandLineOptions.fluidWaterMode);
+            if (m_commandLineOptions.fluidDebugMask >= 0)
+                m_fluidParticleTest.SetDebugMask(m_commandLineOptions.fluidDebugMask);
+            if (m_commandLineOptions.showFluidGrid)
+                m_fluidParticleTest.SetPicGridVisible(true);
             if (m_commandLineOptions.showWaterDensityGrid)
                 m_fluidParticleTest.SetDensityGridVisible(true);
             for (unsigned int axis = 0; axis < 3; ++axis)
@@ -5002,7 +5010,7 @@ void RtPbrSurveyApp::UpdateUiFrame()
             if (m_commandLineOptions.fluidStride > 0)
                 m_fluidParticleTest.SetDisplayStride(m_commandLineOptions.fluidStride);
         }
-        const bool waterPathTracing = m_fluidParticleTest.Display() == 6;
+        const bool waterPathTracing = m_fluidParticleTest.WaterMode() == 2;
         const auto requested = waterPathTracing ? RtPbrSurveyEngine::RenderingPath::PathTracing :
                                                    RtPbrSurveyEngine::RenderingPath::Deferred;
         if (m_renderingPath != requested)
@@ -5056,13 +5064,7 @@ void RtPbrSurveyApp::UpdateUiFrame()
 #ifdef RTPBRSURVEY_WITH_RTFLUID
     if (fluidParticleTestActive)
     {
-        using Grid = RtFluid::PicGridConfig;
-        gridSettings.enabled = (scriptedCapture ? m_commandLineOptions.showFluidGrid : m_particleTestGridEnabled) &&
-            m_renderingPath != RtPbrSurveyEngine::RenderingPath::PathTracing;
         m_fluidParticleTest.ConfigurePicGrid(gridSettings);
-        gridSettings.maxLineCount = Grid::LineCount;
-        gridSettings.lineWidthPixels = m_fluidGridLineWidth;
-        std::copy_n(m_fluidGridColor, 4, gridSettings.color);
     }
 #endif
     m_sceneRenderer.SetProceduralGridSettings(gridSettings);

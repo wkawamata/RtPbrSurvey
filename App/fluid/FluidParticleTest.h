@@ -20,8 +20,12 @@ class FluidParticleTest
 public:
     static void BuildScene(Engine::SceneBuilder& builder);
     void DrawControls(bool rasterRendering);
-    void SetDisplay(int display) { m_display = display; }
-    int Display() const { return m_display; }
+    void SetDisplay(int display);
+    void SetWaterMode(int mode) { m_waterMode = mode; }
+    int WaterMode() const { return m_waterMode; }
+    void SetDebugMask(unsigned int mask);
+    unsigned int DebugMask() const;
+    void SetPicGridVisible(bool visible) { m_picGridVisible = visible; }
     void SetSliceRange(unsigned int axis, int first, int last);
     void SetDisplayStride(int stride);
     void ConfigurePicGrid(Engine::ProceduralGridDesc& grid) const;
@@ -36,8 +40,9 @@ private:
     void SetPaused(bool paused);
     void RequestStep();
     void RequestReset();
-    void RecordOutput(ID3D12GraphicsCommandList& commands, ID3D12Resource& particles,
-                      ID3D12Resource& args, UINT capacity);
+    bool RecordSimulation(ID3D12GraphicsCommandList& commands);
+    void RecordDebugOutput(UINT field, ID3D12GraphicsCommandList& commands, ID3D12Resource& particles,
+                           ID3D12Resource& args, UINT capacity);
 
     struct RegionControls
     {
@@ -52,15 +57,34 @@ private:
     };
 
     RtFluid::PicSimulation m_simulation;
-    int m_display = 5;
-    int m_renderDisplay = 5;
+    int m_waterMode = 0;
+    std::array<bool, 6> m_debugEnabled = {true, false, false, false, false, false};
+    bool m_debugDepthTest = true;
+    bool m_overlaySupported = true;
+    unsigned int m_checkedDebugMask = 0;
+    struct ArrowControls
+    {
+        float width = 2.0f;
+        float lengthScale = 0.03f;
+        float maxLength = 0.045f;
+        void Draw();
+    };
+    ArrowControls m_gridArrow;
+    ArrowControls m_particleArrow;
+    RtFluid::PicFieldStyle m_particleStyle = {
+        {}, {}, {0.08f, 0.55f, 0.95f, 0.85f}, 0, 1, 0.028f, 0};
+    RtFluid::PicFieldStyle m_gridVelocityStyle = {
+        {}, {}, {1.0f, 0.65f, 0.05f, 1.0f}, 0, 1, 0.009f, 0};
+    RtFluid::PicDebugRegion m_renderRegion;
+    std::array<RtFluid::PicFieldStyle, 6> m_renderStyles;
+    std::array<float, 4> m_renderParticleArrowColor = {};
+    std::uint64_t m_debugDataVersion = 0;
+    bool m_picGridVisible = false;
+    float m_picGridWidth = 1.0f;
+    float m_picGridColor[4] = {0.35f, 0.4f, 0.48f, 0.09f};
     RegionControls m_picRegion{false, {}, {
         int(RtFluid::PicGridConfig::Cells[0]) - 1, int(RtFluid::PicGridConfig::Cells[1]) - 1,
         int(RtFluid::PicGridConfig::Cells[2]) - 1}, 1};
-    float m_arrowWidth = 2.0f;
-    float m_arrowLengthScale = 0.03f;
-    float m_arrowMaxLength = 0.045f;
-    bool m_arrowDepthTest = true;
     std::array<float, 4> m_particleArrowColor = {1.0f, 0.65f, 0.05f, 0.85f};
     RtFluid::PicFieldStyle m_pressureStyle;
     RtFluid::PicFieldStyle m_divergenceStyle = {
@@ -68,7 +92,7 @@ private:
         -0.2f, 0.2f, 0.038f, 0};
     RtFluid::PicFieldStyle m_liquidStyle = {
         {}, {}, {0.08f, 0.85f, 0.48f, 0.35f}, 0.0f, 1.0f, RtFluid::PicGridConfig::Spacing, 0};
-    Engine::WaterDensityDebugDesc m_densityDebug;
+    Engine::WaterDensityDebugDesc m_densityDebug{false, false};
     RegionControls m_densityRegion{false, {},
         {WATER_RECONSTRUCTION_NX - 1, WATER_RECONSTRUCTION_NY - 1, WATER_RECONSTRUCTION_NZ - 1}, 1};
     bool m_densityGridVisible = false;

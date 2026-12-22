@@ -22,7 +22,7 @@ constexpr UINT kVerticesPerGridLine = 6;
 void ProceduralGridPass::Create(
     ID3D12Device* device,
     D3D12_SHADER_BYTECODE vertexShader,
-    D3D12_SHADER_BYTECODE pixelShader)
+    D3D12_SHADER_BYTECODE pixelShader, DXGI_FORMAT presentationFormat)
 {
     CD3DX12_ROOT_PARAMETER1 rootParameter = {};
     rootParameter.InitAsConstants(kGridConstantCount, 0);
@@ -64,6 +64,14 @@ void ProceduralGridPass::Create(
     blend.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
 
     ThrowIfFailed(device->CreateGraphicsPipelineState(&pipelineDesc, IID_PPV_ARGS(&m_pipelineState)));
+    if (presentationFormat != DXGI_FORMAT_UNKNOWN)
+    {
+        pipelineDesc.RTVFormats[0] = presentationFormat;
+        blend.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
+        ThrowIfFailed(device->CreateGraphicsPipelineState(&pipelineDesc, IID_PPV_ARGS(&m_presentationDepthPipelineState)));
+        pipelineDesc.DepthStencilState.DepthEnable = FALSE;
+        ThrowIfFailed(device->CreateGraphicsPipelineState(&pipelineDesc, IID_PPV_ARGS(&m_presentationOverlayPipelineState)));
+    }
 }
 
 void ProceduralGridPass::RecordDraw(
@@ -71,7 +79,7 @@ void ProceduralGridPass::RecordDraw(
     const DirectX::XMFLOAT4X4& viewProjection,
     unsigned int viewportWidth,
     unsigned int viewportHeight,
-    const ProceduralGridDesc& desc) const
+    const ProceduralGridDesc& desc, bool presentation, bool depthTest, float hdrWhiteScale) const
 {
     if (desc.maxLineCount == 0 || viewportWidth == 0 || viewportHeight == 0 || desc.spacing <= 0.0f ||
         desc.lineWidthPixels <= 0.0f)
@@ -109,7 +117,7 @@ void ProceduralGridPass::RecordDraw(
     std::memcpy(&constants[16], minimum.data(), sizeof(minimum));
     constants[19] = std::bit_cast<UINT>(desc.spacing);
     std::memcpy(&constants[20], desc.color, sizeof(desc.color));
-    constants[24] = 0;
+    constants[24] = std::bit_cast<UINT>(hdrWhiteScale);
     constants[25] = std::bit_cast<UINT>(desc.lineWidthPixels);
     constants[26] = std::bit_cast<UINT>(static_cast<float>(viewportWidth));
     constants[27] = std::bit_cast<UINT>(static_cast<float>(viewportHeight));
@@ -121,7 +129,8 @@ void ProceduralGridPass::RecordDraw(
     constants[35] = stride;
 
     commandList->SetGraphicsRootSignature(m_rootSignature.Get());
-    commandList->SetPipelineState(m_pipelineState.Get());
+    commandList->SetPipelineState(presentation ? (depthTest ? m_presentationDepthPipelineState.Get() :
+        m_presentationOverlayPipelineState.Get()) : m_pipelineState.Get());
     commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     commandList->SetGraphicsRoot32BitConstants(0, kGridConstantCount, constants.data(), 0);
     commandList->DrawInstanced(lineCount * kVerticesPerGridLine, 1, 0, 0);

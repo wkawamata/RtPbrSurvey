@@ -444,14 +444,21 @@ _Use_decl_annotations_ CommandLineOptions ParseCommandLineOptions(WCHAR* argv[],
             options.showFluidGrid = true;
             options.autoSelectParticleTest = true;
         }
-        else if (IsCommandLineArg(argv[i], L"-FluidField"))
+        else if (IsCommandLineArg(argv[i], L"-FluidField") || IsCommandLineArg(argv[i], L"-FluidWater") ||
+                 IsCommandLineArg(argv[i], L"-FluidDebugMask"))
         {
-            if (i + 1 >= argc)
-                throw std::invalid_argument("-FluidField expects 0..8.");
-            const std::wstring field = argv[++i];
-            if (field.size() != 1 || field[0] < L'0' || field[0] > L'8')
-                throw std::invalid_argument("-FluidField expects 0..8.");
-            options.fluidField = field[0] - L'0';
+            const bool field = IsCommandLineArg(argv[i], L"-FluidField");
+            const bool water = IsCommandLineArg(argv[i], L"-FluidWater");
+            UINT value = 0;
+            if (i + 1 >= argc || !TryParseUint(argv[++i], true, value) ||
+                value > (field ? 8u : water ? 2u : 511u))
+                throw std::invalid_argument("Invalid -FluidField (0..8), -FluidWater (0..2), or -FluidDebugMask (0..511).");
+            if (field)
+                options.fluidField = static_cast<int>(value);
+            else if (water)
+                options.fluidWaterMode = static_cast<int>(value);
+            else
+                options.fluidDebugMask = static_cast<int>(value);
             options.autoSelectParticleTest = true;
         }
         else if (IsCommandLineArg(argv[i], L"-ShowWaterDensityGrid"))

@@ -28,7 +28,8 @@ cbuffer ParticleConstants : register(b0)
     uint glyphMode;
     float arrowLengthScale;
     float arrowMaxLength;
-    float2 constantsPadding2;
+    float hdrWhiteScale;
+    float constantsPadding2;
 };
 
 struct ParticleData
@@ -163,10 +164,26 @@ PSInput VSMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     return result;
 }
 
+float4 PresentationColor(float4 color)
+{
+    if (hdrWhiteScale <= 0.0)
+        return color;
+    const float3 rgb = saturate(color.rgb);
+    const float3 linear709 = lerp(pow((rgb + 0.055) / 1.055, 2.4), rgb / 12.92, rgb <= 0.04045);
+    const float3x3 rec709ToRec2020 = float3x3(
+        0.6274040, 0.3292820, 0.0433136,
+        0.0690970, 0.9195400, 0.0113612,
+        0.0163916, 0.0880132, 0.8955950);
+    const float3 l = pow(saturate(mul(rec709ToRec2020, linear709) * hdrWhiteScale), 2610.0 / 16384.0);
+    const float3 pq = pow((3424.0 / 4096.0 + (2413.0 / 128.0) * l) /
+                          (1.0 + (2392.0 / 128.0) * l), 2523.0 / 32.0);
+    return float4(pq, color.a);
+}
+
 float4 PSMain(PSInput input) : SV_TARGET
 {
     if (glyphMode != 0)
-        return input.color;
+        return PresentationColor(input.color);
     float4 textureColor = float4(1.0f, 1.0f, 1.0f, 1.0f);
     if (useTexture != 0)
     {
@@ -179,5 +196,5 @@ float4 PSMain(PSInput input) : SV_TARGET
         float falloff = saturate(1.0f - dot(centered, centered));
         textureColor = float4(1.0f, 1.0f, 1.0f, falloff * falloff);
     }
-    return input.color * textureColor;
+    return PresentationColor(input.color * textureColor);
 }

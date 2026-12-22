@@ -123,24 +123,102 @@ void FluidParticleTest::DrawControls(bool /*rasterRendering*/)
     ImGui::Text("Steps: %llu  |  Time: %.6f s", static_cast<unsigned long long>(m_completedSteps),
                 static_cast<double>(m_completedSteps) * RtFluid::PicSimulation::FixedStepSeconds);
 
-    const char* displays[] = {"Particles", "Grid velocity vectors", "Pressure", "Divergence", "Liquid cells", "Water surface (SSFR)", "Water surface (Path Tracing)", "Particle velocity vectors", "Water density"};
-    ImGui::Combo("Fluid field", &m_display, displays, IM_ARRAYSIZE(displays));
-    if (m_display == 8)
-        m_densityRegion.Draw(DensityDimensions);
-    else
+    const char* waterModes[] = {"Off", "SSFR (Deferred)", "Marching Cubes (Path Tracing)"};
+    ImGui::Combo("Water surface", &m_waterMode, waterModes, IM_ARRAYSIZE(waterModes));
+
+    ImGui::SeparatorText("Debug visualization");
+    ImGui::Checkbox("Depth test (opaque scene)", &m_debugDepthTest);
+    if (!m_overlaySupported)
+        ImGui::TextUnformatted("Debug overlays require native full-viewport rendering.");
+    const char* names[] = {"Particles", "Grid velocity", "Pressure", "Divergence", "Liquid cells", "Particle velocity"};
+    for (unsigned int index = 0; index < m_debugEnabled.size(); ++index)
+        ImGui::Checkbox(names[index], &m_debugEnabled[index]);
+    ImGui::Checkbox("PIC grid", &m_picGridVisible);
+    ImGui::Checkbox("Density nodes", &m_densityDebug.showNodes);
+    ImGui::Checkbox("Density grid", &m_densityGridVisible);
+
+    if (ImGui::CollapsingHeader("PIC display region", ImGuiTreeNodeFlags_DefaultOpen))
     {
-        if (m_display == 5 || m_display == 6)
-            ImGui::TextUnformatted("PIC debug grid region");
+        ImGui::PushID("picRegion");
         m_picRegion.Draw(RtFluid::PicGridConfig::Cells);
+        ImGui::PopID();
     }
-    if (m_display == 8)
+
+    if (m_debugEnabled[0] && ImGui::TreeNode("Particle settings"))
+    {
+        ImGui::ColorEdit4("Particle RGBA", m_particleStyle.positive.data());
+        ImGui::SliderFloat("Diameter (m)", &m_particleStyle.size, 0.003f, 0.1f, "%.3f");
+        ImGui::TreePop();
+    }
+    if (m_debugEnabled[1] && ImGui::TreeNode("Grid velocity settings"))
+    {
+        bool fixedColor = (m_gridVelocityStyle.flags & 4) != 0;
+        if (ImGui::Checkbox("Fixed color", &fixedColor))
+            m_gridVelocityStyle.flags = fixedColor ? 4u : 0u;
+        if (fixedColor)
+            ImGui::ColorEdit4("Arrow RGBA", m_gridVelocityStyle.positive.data());
+        else
+        {
+            ImGui::TextUnformatted("Blue -> amber: 0 - 1.5 m/s");
+            ImGui::SliderFloat("Opacity", &m_gridVelocityStyle.positive[3], 0.0f, 1.0f);
+        }
+        m_gridArrow.Draw();
+        ImGui::TreePop();
+    }
+    if (m_debugEnabled[5] && ImGui::TreeNode("Particle velocity settings"))
+    {
+        ImGui::ColorEdit4("Arrow RGBA", m_particleArrowColor.data());
+        m_particleArrow.Draw();
+        ImGui::TreePop();
+    }
+    for (unsigned int field : {2u, 3u})
+    {
+        const bool pressure = field == 2;
+        if (!m_debugEnabled[field] || !ImGui::TreeNode(pressure ? "Pressure settings" : "Divergence settings"))
+            continue;
+        auto& style = pressure ? m_pressureStyle : m_divergenceStyle;
+        const float step = pressure ? 10.0f : 0.001f;
+        const float limit = pressure ? 100000.0f : 100.0f;
+        ImGui::TextUnformatted(pressure ? "Pressure (Pa)" : "Divergence (1/s)");
+        ImGui::DragFloat("Range min", &style.minimum, step, -limit, -0.000001f, "%.6g", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::DragFloat("Range max", &style.maximum, step, 0.000001f, limit, "%.6g", ImGuiSliderFlags_AlwaysClamp);
+        bool filtered = (style.flags & 1) != 0;
+        if (ImGui::Checkbox("Hide outside range", &filtered))
+            style.flags = (style.flags & ~1u) | (filtered ? 1u : 0u);
+        if (!pressure)
+        {
+            bool before = (style.flags & 2) != 0;
+            if (ImGui::Checkbox("Before pressure projection", &before))
+                style.flags = (style.flags & ~2u) | (before ? 2u : 0u);
+        }
+        ImGui::ColorEdit4("Negative RGBA", style.negative.data());
+        ImGui::ColorEdit4("Zero RGBA", style.neutral.data());
+        ImGui::ColorEdit4("Positive RGBA", style.positive.data());
+        ImGui::SliderFloat("Marker diameter (m)", &style.size, 0.005f, 0.08f, "%.3f");
+        ImGui::TreePop();
+    }
+    if (m_debugEnabled[4] && ImGui::TreeNode("Liquid cell settings"))
+    {
+        ImGui::ColorEdit4("Liquid RGBA", m_liquidStyle.positive.data());
+        ImGui::SliderFloat("Cell size (m)", &m_liquidStyle.size, 0.005f, RtFluid::PicGridConfig::Spacing, "%.3f");
+        ImGui::TreePop();
+    }
+    if (m_picGridVisible && ImGui::TreeNode("PIC grid settings"))
+    {
+        ImGui::Text("MAC grid: %u x %u x %u cells; spacing %.3f m", RtFluid::PicGridConfig::Cells[0],
+                    RtFluid::PicGridConfig::Cells[1], RtFluid::PicGridConfig::Cells[2], RtFluid::PicGridConfig::Spacing);
+        ImGui::ColorEdit4("Grid RGBA", m_picGridColor);
+        ImGui::SliderFloat("Line width (pixels)", &m_picGridWidth, 0.5f, 5.0f);
+        ImGui::TreePop();
+    }
+    if ((m_densityDebug.showNodes || m_densityGridVisible) && ImGui::CollapsingHeader("Water density settings", ImGuiTreeNodeFlags_DefaultOpen))
     {
         ImGui::Text("Reconstruction: %d x %d x %d nodes, spacing %.4f m",
-                    WATER_RECONSTRUCTION_NX, WATER_RECONSTRUCTION_NY, WATER_RECONSTRUCTION_NZ,
-                    WATER_RECONSTRUCTION_SPACING);
+                    WATER_RECONSTRUCTION_NX, WATER_RECONSTRUCTION_NY, WATER_RECONSTRUCTION_NZ, WATER_RECONSTRUCTION_SPACING);
         ImGui::Text("Smoothed kernel density; iso %.2f", WATER_RECONSTRUCTION_ISO);
-        ImGui::Checkbox("Density nodes", &m_densityDebug.showNodes);
-        ImGui::Checkbox("Density grid", &m_densityGridVisible);
+        ImGui::PushID("densityRegion");
+        m_densityRegion.Draw(DensityDimensions);
+        ImGui::PopID();
         ImGui::BeginDisabled(!m_densityDebug.showNodes);
         if (ImGui::DragFloat("Density min", &m_densityDebug.minimum, 0.01f, 0.0f, 100.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp))
             m_densityDebug.maximum = (std::max)(m_densityDebug.minimum, m_densityDebug.maximum);
@@ -156,70 +234,68 @@ void FluidParticleTest::DrawControls(bool /*rasterRendering*/)
         ImGui::SliderFloat("Grid width (pixels)", &m_densityGridWidth, 0.5f, 5.0f);
         ImGui::EndDisabled();
     }
-    else if ((m_display > 0 && m_display < 5) || m_display == 7)
-    {
-        if (m_display == 1 || m_display == 7)
-        {
-            if (m_display == 1)
-                ImGui::TextUnformatted("Blue -> amber: 0 - 1.5 m/s");
-            else
-                ImGui::ColorEdit4("Arrow RGBA", m_particleArrowColor.data());
-            ImGui::SliderFloat("Arrow width (pixels)", &m_arrowWidth, 1.0f, 8.0f);
-            ImGui::SliderFloat("Arrow length scale (s)", &m_arrowLengthScale, 0.005f, 0.2f, "%.3f");
-            ImGui::SliderFloat("Arrow max length (m)", &m_arrowMaxLength, 0.01f, 0.25f, "%.3f");
-            ImGui::Checkbox("Arrow depth test", &m_arrowDepthTest);
-        }
-        else if (m_display == 2 || m_display == 3)
-        {
-            const bool pressure = m_display == 2;
-            auto& style = pressure ? m_pressureStyle : m_divergenceStyle;
-            const float step = pressure ? 10.0f : 0.001f;
-            const float limit = pressure ? 100000.0f : 100.0f;
-            ImGui::TextUnformatted(pressure ? "Pressure (Pa)" : "Divergence (1/s)");
-            ImGui::DragFloat("Range min", &style.minimum, step, -limit, -0.000001f, "%.6g", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::DragFloat("Range max", &style.maximum, step, 0.000001f, limit, "%.6g", ImGuiSliderFlags_AlwaysClamp);
-            bool filtered = (style.flags & 1) != 0;
-            if (ImGui::Checkbox("Hide outside range", &filtered))
-                style.flags = (style.flags & ~1u) | (filtered ? 1u : 0u);
-            if (!pressure)
-            {
-                bool before = (style.flags & 2) != 0;
-                if (ImGui::Checkbox("Before pressure projection", &before))
-                    style.flags = (style.flags & ~2u) | (before ? 2u : 0u);
-            }
-            ImGui::ColorEdit4("Negative RGBA", style.negative.data());
-            ImGui::ColorEdit4("Zero RGBA", style.neutral.data());
-            ImGui::ColorEdit4("Positive RGBA", style.positive.data());
-            ImGui::SliderFloat("Marker diameter (m)", &style.size, 0.005f, 0.08f, "%.3f");
-        }
-        else
-        {
-            ImGui::ColorEdit4("Liquid RGBA", m_liquidStyle.positive.data());
-            ImGui::SliderFloat("Cell size (m)", &m_liquidStyle.size, 0.005f,
-                               RtFluid::PicGridConfig::Spacing, "%.3f");
-        }
-    }
+}
+
+void FluidParticleTest::ArrowControls::Draw()
+{
+    ImGui::SliderFloat("Arrow width (pixels)", &width, 1.0f, 8.0f);
+    ImGui::SliderFloat("Arrow length scale (s)", &lengthScale, 0.005f, 0.2f, "%.3f");
+    ImGui::SliderFloat("Arrow max length (m)", &maxLength, 0.01f, 0.25f, "%.3f");
+}
+
+void FluidParticleTest::SetDisplay(int display)
+{
+    // Compatibility with existing -FluidField automation.
+    SetDebugMask(0);
+    m_waterMode = display == 5 ? 1 : display == 6 ? 2 : 0;
+    if (display >= 0 && display <= 4)
+        m_debugEnabled[display] = true;
+    else if (display == 7)
+        m_debugEnabled[5] = true;
+    else if (display == 8)
+        m_densityDebug.showNodes = true;
+}
+
+void FluidParticleTest::SetDebugMask(unsigned int mask)
+{
+    for (unsigned int index = 0; index < m_debugEnabled.size(); ++index)
+        m_debugEnabled[index] = (mask & (1u << index)) != 0;
+    m_picGridVisible = (mask & 64u) != 0;
+    m_densityDebug.showNodes = (mask & 128u) != 0;
+    m_densityGridVisible = (mask & 256u) != 0;
+}
+
+unsigned int FluidParticleTest::DebugMask() const
+{
+    unsigned int mask = (m_picGridVisible ? 64u : 0u) |
+        (m_densityDebug.showNodes ? 128u : 0u) | (m_densityGridVisible ? 256u : 0u);
+    for (unsigned int index = 0; index < m_debugEnabled.size(); ++index)
+        if (m_debugEnabled[index])
+            mask |= 1u << index;
+    return mask;
 }
 
 void FluidParticleTest::SetSliceRange(unsigned int axis, int first, int last)
 {
-    if (m_display == 8)
-        m_densityRegion.SetRange(axis, first, last, DensityDimensions);
-    else
-        m_picRegion.SetRange(axis, first, last, RtFluid::PicGridConfig::Cells);
+    m_densityRegion.SetRange(axis, first, last, DensityDimensions);
+    m_picRegion.SetRange(axis, first, last, RtFluid::PicGridConfig::Cells);
 }
 
 void FluidParticleTest::SetDisplayStride(int stride)
 {
-    (m_display == 8 ? m_densityRegion : m_picRegion).stride = std::clamp(stride, 1, 8);
+    m_picRegion.stride = m_densityRegion.stride = std::clamp(stride, 1, 8);
 }
 
 void FluidParticleTest::ConfigurePicGrid(Engine::ProceduralGridDesc& grid) const
 {
     const auto region = m_picRegion.Resolve(RtFluid::PicGridConfig::Cells);
+    grid.enabled = m_active && m_picGridVisible;
     grid.explicitBounds = true;
     grid.spacing = RtFluid::PicGridConfig::Spacing;
     grid.lineStride = region.stride;
+    grid.maxLineCount = RtFluid::PicGridConfig::LineCount;
+    grid.lineWidthPixels = m_picGridWidth;
+    std::copy_n(m_picGridColor, 4, grid.color);
     for (unsigned int axis = 0; axis < 3; ++axis)
     {
         grid.origin[axis] = RtFluid::PicGridConfig::RenderOrigin[axis] + float(region.first[axis]) * grid.spacing;
@@ -263,13 +339,15 @@ bool FluidParticleTest::CheckControls(std::uint64_t frame, bool checkWaterModes)
     }
     if (checkWaterModes)
     {
-        const int expectedDisplay = frame > 8 && frame <= 16 ? 5 : 6;
-        if (m_display != expectedDisplay)
+        const int expectedMode = frame > 8 && frame <= 16 ? 1 : 2;
+        if (frame == 0)
+            m_checkedDebugMask = DebugMask();
+        if (m_waterMode != expectedMode || DebugMask() != m_checkedDebugMask)
             return false;
         if (frame == 8)
-            SetDisplay(5);
+            SetWaterMode(1);
         else if (frame == 16)
-            SetDisplay(6);
+            SetWaterMode(2);
     }
     switch (frame)
     {
@@ -298,30 +376,33 @@ bool FluidParticleTest::Update(RtPbrSurveyEngine& renderer, ID3D12Device* device
         m_resetRequested = true;
         m_completedSteps = 0;
         m_elapsedSeconds = 0.0f;
-        renderer.SetParticleGpuProducer([this, &renderer](ID3D12GraphicsCommandList& commands, ID3D12Resource& particles,
+        renderer.SetFluidGpuProducers(
+            [this](ID3D12GraphicsCommandList& commands) { return RecordSimulation(commands); },
+            [this](UINT field, ID3D12GraphicsCommandList& commands, ID3D12Resource& particles,
+                   ID3D12Resource& args, UINT capacity)
+            { RecordDebugOutput(field, commands, particles, args, capacity); });
+        renderer.SetParticleGpuProducer([this](ID3D12GraphicsCommandList& commands, ID3D12Resource& particles,
                                                ID3D12Resource& args, UINT capacity)
         {
-            const bool reset = m_resetRequested;
-            const auto previousSteps = m_completedSteps;
-            RecordOutput(commands, particles, args, capacity);
-            if (m_renderDisplay == 6)
-                renderer.SetWaterPathTracingEnabled(true, reset || previousSteps != m_completedSteps);
+            m_simulation.RecordRenderOutput(commands, particles, args, capacity);
         });
 
         RtPbrSurvey::ParticleSystemSettings particles;
         particles.enabled = true;
-        particles.capacity = RtFluid::PicSimulation::DisplayCapacity;
+        particles.capacity = RtFluid::PicSimulation::ParticleCount;
         renderer.SetParticleSystem(particles);
     }
     else if (!active && m_active)
     {
+        renderer.SetFluidGpuProducers({}, {});
         renderer.SetParticleGpuProducer({});
         renderer.SetParticleSystem({});
     }
     m_active = active;
-    m_renderDisplay = m_display;
-    renderer.SetWaterSurfaceEnabled(active && m_renderDisplay == 5);
-    m_densityDebug.enabled = active && m_renderDisplay == 8;
+    renderer.SetWaterSurfaceEnabled(active && m_waterMode == 1);
+    renderer.SetWaterPathTracingEnabled(active && m_waterMode == 2, false);
+    m_overlaySupported = renderer.SupportsFluidDebugPresentation();
+    m_densityDebug.enabled = active && (m_densityDebug.showNodes || m_densityGridVisible);
     const auto densityRegion = m_densityRegion.Resolve(DensityDimensions);
     m_densityDebug.first = densityRegion.first;
     m_densityDebug.last = densityRegion.last;
@@ -340,9 +421,31 @@ bool FluidParticleTest::Update(RtPbrSurveyEngine& renderer, ID3D12Device* device
     densityGrid.lineWidthPixels = m_densityGridWidth;
     std::copy_n(m_densityGridColor, 4, densityGrid.color);
     renderer.SetWaterDensityDebug(m_densityDebug, densityGrid);
-    renderer.SetParticleCells(active && m_renderDisplay == 4);
-    renderer.SetParticleArrows(active && (m_renderDisplay == 1 || m_renderDisplay == 7), m_arrowWidth, m_arrowDepthTest,
-                               m_arrowLengthScale, m_arrowMaxLength);
+    const auto region = m_picRegion.Resolve(RtFluid::PicGridConfig::Cells);
+    const std::array<RtFluid::PicFieldStyle, 6> styles = {
+        m_particleStyle, m_gridVelocityStyle, m_pressureStyle, m_divergenceStyle, m_liquidStyle, {}};
+    if (region != m_renderRegion || styles != m_renderStyles || m_particleArrowColor != m_renderParticleArrowColor)
+    {
+        m_renderRegion = region;
+        m_renderStyles = styles;
+        m_renderParticleArrowColor = m_particleArrowColor;
+        ++m_debugDataVersion;
+    }
+    std::array<RtPbrSurveyEngine::FluidDebugGlyph, RtPbrSurveyEngine::FluidDebugGlyphCount> glyphs;
+    for (UINT field = 0; field < glyphs.size(); ++field)
+    {
+        auto& glyph = glyphs[field];
+        glyph.enabled = active && m_debugEnabled[field];
+        glyph.capacity = field == 0 || field == 5 ? RtFluid::PicSimulation::ParticleCount : RtFluid::PicSimulation::CellCount;
+        glyph.dataVersion = m_debugDataVersion;
+        glyph.draw.cells = field == 4;
+        glyph.draw.arrows = field == 1 || field == 5;
+        const auto& arrow = field == 5 ? m_particleArrow : m_gridArrow;
+        glyph.draw.arrowWidth = arrow.width;
+        glyph.draw.arrowLengthScale = arrow.lengthScale;
+        glyph.draw.arrowMaxLength = arrow.maxLength;
+    }
+    renderer.SetFluidDebugGlyphs(glyphs, m_debugDepthTest);
 
     if (active && advance && !m_paused)
     {
@@ -350,14 +453,13 @@ bool FluidParticleTest::Update(RtPbrSurveyEngine& renderer, ID3D12Device* device
         m_elapsedSeconds = (std::min)(m_elapsedSeconds + elapsed, 0.1f);
     }
 
-    renderer.SetWaterPathTracingEnabled(active && m_renderDisplay == 6,
-        m_resetRequested || m_stepRequested || m_elapsedSeconds >= RtFluid::PicSimulation::FixedStepSeconds);
     return activated;
 }
 
-void FluidParticleTest::RecordOutput(ID3D12GraphicsCommandList& commands, ID3D12Resource& particles,
-                                     ID3D12Resource& args, UINT capacity)
+bool FluidParticleTest::RecordSimulation(ID3D12GraphicsCommandList& commands)
 {
+    const bool reset = m_resetRequested;
+    const auto previousSteps = m_completedSteps;
     if (m_resetRequested)
     {
         m_simulation.RecordReset(commands);
@@ -383,15 +485,16 @@ void FluidParticleTest::RecordOutput(ID3D12GraphicsCommandList& commands, ID3D12
             ++m_completedSteps;
         }
     }
-    auto display = static_cast<RtFluid::PicDisplay>(m_renderDisplay >= 5 ? 0 : m_renderDisplay);
-    if (m_renderDisplay == 7)
-        display = RtFluid::PicDisplay::ParticleVelocity;
-    else if (m_renderDisplay == 0)
-        display = RtFluid::PicDisplay::ParticleMarkers;
-    const auto& style = m_renderDisplay == 3 ? m_divergenceStyle :
-        m_renderDisplay == 4 ? m_liquidStyle : m_pressureStyle;
-    m_simulation.RecordRenderOutput(commands, particles, args, capacity, display,
-                                    m_picRegion.Resolve(RtFluid::PicGridConfig::Cells), m_particleArrowColor, style);
+    return reset || previousSteps != m_completedSteps;
+}
+
+void FluidParticleTest::RecordDebugOutput(UINT field, ID3D12GraphicsCommandList& commands, ID3D12Resource& particles,
+                                         ID3D12Resource& args, UINT capacity)
+{
+    static constexpr RtFluid::PicDisplay displays[] = {RtFluid::PicDisplay::ParticleMarkers, RtFluid::PicDisplay::Velocity,
+        RtFluid::PicDisplay::Pressure, RtFluid::PicDisplay::Divergence, RtFluid::PicDisplay::Liquid, RtFluid::PicDisplay::ParticleVelocity};
+    m_simulation.RecordRenderOutput(commands, particles, args, capacity, displays[field],
+                                    m_renderRegion, m_renderParticleArrowColor, m_renderStyles[field]);
 }
 
 } // namespace App

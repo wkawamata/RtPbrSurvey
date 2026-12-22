@@ -26,6 +26,8 @@ struct ParticleDrawDesc
     bool arrows = false;
     bool cells = false;
     bool depthTest = true;
+    bool presentation = false;
+    float hdrWhiteScale = 0.0f;
     float arrowWidth = 2.0f;
     float arrowLengthScale = 1.0f;
     float arrowMaxLength = 0.0f;
@@ -53,7 +55,7 @@ public:
     void Create(
         ID3D12Device* device,
         D3D12_SHADER_BYTECODE vs,
-        D3D12_SHADER_BYTECODE ps);
+        D3D12_SHADER_BYTECODE ps, DXGI_FORMAT presentationFormat = DXGI_FORMAT_UNKNOWN);
 
     // (Re)creates the particle buffer and indirect arguments buffer for the
     // given capacity. Does not record any commands; call only while no
@@ -108,12 +110,14 @@ private:
         UINT glyphMode = 0;
         float arrowLengthScale = 1.0f;
         float arrowMaxLength = 0.0f;
-        float padding2[2] = {};
+        float hdrWhiteScale = 0.0f;
+        float padding2 = 0.0f;
     };
     static_assert(sizeof(ParticleConstants) == 144);
 
     void CreateRootSignature(ID3D12Device* device);
-    void CreatePipelineStates(ID3D12Device* device, D3D12_SHADER_BYTECODE vs, D3D12_SHADER_BYTECODE ps);
+    void CreatePipelineStates(ID3D12Device* device, D3D12_SHADER_BYTECODE vs, D3D12_SHADER_BYTECODE ps,
+                              DXGI_FORMAT presentationFormat);
     void CreateDescriptorHeap(ID3D12Device* device);
     void CreateDescriptors(ID3D12Device* device);
     void TransitionParticleBuffer(ID3D12GraphicsCommandList* commandList, D3D12_RESOURCE_STATES state) const;
@@ -122,6 +126,7 @@ private:
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_alphaPipelineState;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_additivePipelineState;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_noDepthPipelineState;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> m_presentationDepthPipelineState, m_presentationOverlayPipelineState;
     Microsoft::WRL::ComPtr<ID3D12CommandSignature> m_commandSignature;
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> m_descriptorHeap;
     Microsoft::WRL::ComPtr<ID3D12Resource> m_particleBuffer;
