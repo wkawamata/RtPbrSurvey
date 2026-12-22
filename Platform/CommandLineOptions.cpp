@@ -434,10 +434,12 @@ _Use_decl_annotations_ CommandLineOptions ParseCommandLineOptions(WCHAR* argv[],
                 options.autoSelectGltfAssetName = argv[++i];
             }
         }
-        else if (IsCommandLineArg(argv[i], L"-CheckFluidSimulationControls"))
+        else if (IsCommandLineArg(argv[i], L"-CheckFluidSimulationControls") ||
+                 IsCommandLineArg(argv[i], L"-CheckFluidPlaybackSpeed"))
         {
             options.autoSelectParticleTest = true;
-            options.checkFluidSimulationControls = true;
+            options.checkFluidSimulationControls = IsCommandLineArg(argv[i], L"-CheckFluidSimulationControls");
+            options.checkFluidPlaybackSpeed = !options.checkFluidSimulationControls;
         }
         else if (IsCommandLineArg(argv[i], L"-ShowFluidGrid"))
         {
@@ -445,20 +447,21 @@ _Use_decl_annotations_ CommandLineOptions ParseCommandLineOptions(WCHAR* argv[],
             options.autoSelectParticleTest = true;
         }
         else if (IsCommandLineArg(argv[i], L"-FluidField") || IsCommandLineArg(argv[i], L"-FluidWater") ||
-                 IsCommandLineArg(argv[i], L"-FluidDebugMask"))
+                 IsCommandLineArg(argv[i], L"-FluidDebugMask") || IsCommandLineArg(argv[i], L"-FluidPlaybackDivisor"))
         {
             const bool field = IsCommandLineArg(argv[i], L"-FluidField");
             const bool water = IsCommandLineArg(argv[i], L"-FluidWater");
+            const bool playback = IsCommandLineArg(argv[i], L"-FluidPlaybackDivisor");
             UINT value = 0;
             if (i + 1 >= argc || !TryParseUint(argv[++i], true, value) ||
-                value > (field ? 8u : water ? 2u : 511u))
-                throw std::invalid_argument("Invalid -FluidField (0..8), -FluidWater (0..2), or -FluidDebugMask (0..511).");
+                value > (field ? 8u : water ? 2u : playback ? 16u : 511u) || (playback && value == 0))
+                throw std::invalid_argument("Invalid fluid field, water mode, debug mask, or playback divisor (1..16).");
             if (field)
                 options.fluidField = static_cast<int>(value);
             else if (water)
                 options.fluidWaterMode = static_cast<int>(value);
             else
-                options.fluidDebugMask = static_cast<int>(value);
+                (playback ? options.fluidPlaybackDivisor : options.fluidDebugMask) = static_cast<int>(value);
             options.autoSelectParticleTest = true;
         }
         else if (IsCommandLineArg(argv[i], L"-ShowWaterDensityGrid"))

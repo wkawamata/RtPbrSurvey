@@ -94,6 +94,8 @@ struct CommandLineOptions
     bool showFluidGrid = false;
     bool showWaterDensityGrid = false;
     bool checkFluidSimulationControls = false;
+    bool checkFluidPlaybackSpeed = false;
+    int fluidPlaybackDivisor = 0;
     std::wstring evaluationCaseName;
     std::filesystem::path sceneFilePath;
     std::filesystem::path renderPresetPath;

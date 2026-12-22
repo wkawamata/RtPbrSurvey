@@ -28,6 +28,8 @@ public:
     void SetPicGridVisible(bool visible) { m_picGridVisible = visible; }
     void SetSliceRange(unsigned int axis, int first, int last);
     void SetDisplayStride(int stride);
+    void SetPlaybackDivisor(int divisor);
+    bool CheckPlaybackSpeed(std::uint64_t frame) const;
     void ConfigurePicGrid(Engine::ProceduralGridDesc& grid) const;
     void SetDensityGridVisible(bool visible) { m_densityGridVisible = visible; }
     bool Active() const { return m_active; }
@@ -100,6 +102,8 @@ private:
     float m_densityGridColor[4] = {0.45f, 0.55f, 0.7f, 0.35f};
     bool m_active = false;
     bool m_paused = false;
+    int m_playbackDivisor = 1;
+    int m_playbackFrame = 0;
     bool m_stepRequested = false;
     bool m_resetRequested = true;
     std::uint64_t m_completedSteps = 0;

@@ -5007,6 +5007,8 @@ void RtPbrSurveyApp::UpdateUiFrame()
                     m_fluidParticleTest.SetSliceRange(axis, m_commandLineOptions.fluidSliceFirst[axis],
                                                       m_commandLineOptions.fluidSliceLast[axis]);
             }
+            if (m_commandLineOptions.fluidPlaybackDivisor > 0)
+                m_fluidParticleTest.SetPlaybackDivisor(m_commandLineOptions.fluidPlaybackDivisor);
             if (m_commandLineOptions.fluidStride > 0)
                 m_fluidParticleTest.SetDisplayStride(m_commandLineOptions.fluidStride);
         }
@@ -5044,6 +5046,11 @@ void RtPbrSurveyApp::UpdateUiFrame()
         !m_fluidParticleTest.CheckControls(m_automationFrameCounter, m_commandLineOptions.fluidField == 6))
     {
         FailAutomatedCapture("Fluid simulation control check: unexpected step count or pause state.");
+    }
+    if (m_commandLineOptions.checkFluidPlaybackSpeed &&
+        !m_fluidParticleTest.CheckPlaybackSpeed(m_automationFrameCounter))
+    {
+        FailAutomatedCapture("Fluid playback check: unexpected step count.");
     }
     const bool showParticlePanel = particleTestActive || fluidParticleTestActive;
 #else

@@ -121,6 +121,17 @@ void FluidParticleTest::DrawControls(bool /*rasterRendering*/)
         RequestReset();
     }
 
+    ImGui::TextUnformatted("Playback speed");
+    const char* speedLabels[] = {"1", "1/2", "1/3", "1/4", "1/5", "1/6", "1/7", "1/8",
+                                 "1/9", "1/10", "1/11", "1/12", "1/13", "1/14", "1/15", "1/16"};
+    for (int divisor = 1; divisor <= IM_ARRAYSIZE(speedLabels); ++divisor)
+    {
+        if (ImGui::RadioButton(speedLabels[divisor - 1], m_playbackDivisor == divisor))
+            SetPlaybackDivisor(divisor);
+        if (divisor % 4 != 0)
+            ImGui::SameLine();
+    }
+
     ImGui::Text("Steps: %llu  |  Time: %.6f s", static_cast<unsigned long long>(m_completedSteps),
                 static_cast<double>(m_completedSteps) * RtFluid::PicSimulation::FixedStepSeconds);
 
@@ -304,9 +315,24 @@ void FluidParticleTest::ConfigurePicGrid(Engine::ProceduralGridDesc& grid) const
     }
 }
 
+void FluidParticleTest::SetPlaybackDivisor(int divisor)
+{
+    m_playbackDivisor = std::clamp(divisor, 1, 16);
+    m_playbackFrame = 0;
+    m_elapsedSeconds = 0.0f;
+}
+
+bool FluidParticleTest::CheckPlaybackSpeed(std::uint64_t frame) const
+{
+    // Scripted capture advances one fixed step on every selected frame.
+    const std::uint64_t expected = frame <= 1 ? 0 : (frame - 2) / m_playbackDivisor + 1;
+    return m_active && !m_paused && m_completedSteps == expected;
+}
+
 void FluidParticleTest::SetPaused(bool paused)
 {
     m_paused = paused;
+    m_playbackFrame = 0;
     m_elapsedSeconds = 0.0f;
     m_stepRequested = false;
 }
@@ -373,6 +399,7 @@ bool FluidParticleTest::Update(RtPbrSurveyEngine& renderer, ID3D12Device* device
         }
 
         m_paused = false;
+        m_playbackFrame = 0;
         m_stepRequested = false;
         m_resetRequested = true;
         m_completedSteps = 0;
@@ -450,8 +477,12 @@ bool FluidParticleTest::Update(RtPbrSurveyEngine& renderer, ID3D12Device* device
 
     if (active && advance && !m_paused)
     {
-        const float elapsed = scriptedCapture ? RtFluid::PicSimulation::FixedStepSeconds : frameSeconds;
-        m_elapsedSeconds = (std::min)(m_elapsedSeconds + elapsed, 0.1f);
+        if (m_playbackFrame == 0)
+        {
+            const float elapsed = scriptedCapture ? RtFluid::PicSimulation::FixedStepSeconds : frameSeconds;
+            m_elapsedSeconds = (std::min)(m_elapsedSeconds + elapsed, 0.1f);
+        }
+        m_playbackFrame = (m_playbackFrame + 1) % m_playbackDivisor;
     }
 
     return activated;
@@ -464,6 +495,7 @@ bool FluidParticleTest::RecordSimulation(ID3D12GraphicsCommandList& commands)
     if (m_resetRequested)
     {
         m_simulation.RecordReset(commands);
+        m_playbackFrame = 0;
         m_elapsedSeconds = 0.0f;
         m_completedSteps = 0;
         m_resetRequested = false;
