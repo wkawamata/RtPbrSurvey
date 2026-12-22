@@ -11,6 +11,10 @@
 
 #pragma once
 
+#ifdef RTPBRSURVEY_WITH_RTFLUID
+#include "App/fluid/FluidParticleTest.h"
+#endif
+
 #include "App/DebugUi.h"
 #include "App/EvaluationCaseUi.h"
 #include "App/SceneConfig.h"
@@ -144,6 +148,11 @@ private:
     // Future reservation or in-flight output only; a completed or failed automation is released.
     bool IsAutomatedCaptureBlocking() const;
     void DrawCaptureSessionUi();
+    bool DrawParticleTestUi();
+    void UpdateParticleTestLines();
+    void ClearParticleTestLines();
+    void UpdateParticleTestBillboards();
+    void ClearParticleTestBillboards();
     void UpdateCaptureRequestGate();
     // Returns true when the application is closing and the frame loop must stop.
     bool ResolvePendingHostAction();
@@ -231,6 +240,36 @@ private:
     bool m_sceneEditorPendingDecisionApplied = false;
     // A rebuild request that could not run while capture output was being processed.
     bool m_sceneEditorPreviewRebuildPending = false;
+    struct ParticleTestMarker
+    {
+        DirectX::XMFLOAT3 position;
+        float diameter;
+        DirectX::XMFLOAT4 color;
+        RtPbrSurvey::DebugLineHandle lines[3] = {};
+    };
+    ParticleTestMarker m_particleTestMarkers[3] = {
+        {{-1.15f, 0.1f, 1.1f}, 0.45f, {1.0f, 0.24f, 0.12f, 1.0f}},
+        {{0.0f, 0.15f, -0.75f}, 0.45f, {0.2f, 1.0f, 0.35f, 1.0f}},
+        {{1.15f, 0.1f, -1.75f}, 0.45f, {0.3f, 0.65f, 1.0f, 0.7f}},
+    };
+    Engine::SampleScene* m_particleTestScene = nullptr;
+#ifdef RTPBRSURVEY_WITH_RTFLUID
+    Engine::SampleScene* m_fluidParticleTestScene = nullptr;
+#endif
+    int m_selectedParticleTestMarker = 0;
+    bool m_particleTestDepth = true;
+    bool m_useParticleTestBillboards = false;
+    bool m_particleTestBillboardsActive = false;
+    bool m_particleTestAdditive = false;
+    bool m_particleTestGridEnabled = true;
+    float m_particleTestGridSpacing = 1.0f;
+    float m_particleTestGridLineWidth = 1.5f;
+    float m_particleTestGridColor[4] = {0.35f, 0.4f, 0.48f, 0.8f};
+    float m_fluidGridLineWidth = 1.0f;
+    float m_fluidGridColor[4] = {0.35f, 0.4f, 0.48f, 0.09f};
+    int m_particleTestGridHalfExtent = 10;
+    int m_particleTestGridMaxLines = 10000;
+
     std::vector<RtPbrSurvey::DebugLineHandle> m_sceneEditorSelectionLineHandles;
 
     RtPbrSurveyEngine::LightingParams m_lightingParams;
@@ -278,6 +317,9 @@ private:
     Platform::CommandLineOptions m_commandLineOptions;
 
     GraphicsDevice m_graphicsDevice;
+#ifdef RTPBRSURVEY_WITH_RTFLUID
+    App::FluidParticleTest m_fluidParticleTest;
+#endif
     ComPtr<ID3D12DescriptorHeap> m_imguiHeap;
     Engine::ImGuiSystem m_imguiSystem;
     RtPbrSurvey::DebugTextureInspectorManager m_debugTextureInspectors;

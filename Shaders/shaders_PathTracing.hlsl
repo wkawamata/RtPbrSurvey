@@ -11,6 +11,7 @@
 #endif
 
 #include "Material.hlsli"
+#include "fluid/WaterMeshConfig.h"
 
 RWTexture2D<float4> g_sceneColor : register(u0);
 RWTexture2D<float4> g_accumulation : register(u1);
@@ -39,6 +40,9 @@ ByteAddressBuffer g_sceneVertices : register(t1);
 ByteAddressBuffer g_sceneIndices : register(t2);
 ByteAddressBuffer g_instanceData : register(t3);
 StructuredBuffer<Material> g_materialData : register(t4);
+RaytracingAccelerationStructure g_waterTlas : register(t8);
+StructuredBuffer<uint> g_waterDensity : register(t9);
+StructuredBuffer<float3> g_waterVertices : register(t10);
 ByteAddressBuffer g_meshRanges : register(t5);
 TextureCube<float4> g_environmentMap : register(t6);
 Texture2D g_texture[] : register(t0, space8);
@@ -72,14 +76,11 @@ cbuffer PathTracingConstants : register(b1)
     uint directLightingEnabled;
     uint shadowEnabled;
     float normalBias;
-    float3 lightDirection;
     float environmentIntensity;
-    float3 lightColor;
-    float diffuseIntensity;
     uint russianRouletteMode;
     uint skyboxEnabled;
     uint environmentSamplingMode;
-    float4 backgroundColor;
+    float3 backgroundColor;
     uint emissiveTriangleCount;
     uint emissiveSamplingMode;
 };
@@ -694,6 +695,36 @@ void TracePathCandidates(inout RayQuery<RAY_FLAG_NONE> query, RayDesc ray, uint 
     }
 }
 
+float WaterNode(int3 p)
+{
+    const int3 dimensions = int3(WATER_RECONSTRUCTION_NX, WATER_RECONSTRUCTION_NY, WATER_RECONSTRUCTION_NZ);
+    if (any(p < 0) || any(p >= dimensions))
+        return 0;
+    return g_waterDensity[p.x + dimensions.x * (p.y + dimensions.y * p.z)] / 1024.0;
+}
+float WaterField(float3 world)
+{
+    float3 p = (world + float3(WATER_RECONSTRUCTION_OFFSET_X, 0, WATER_RECONSTRUCTION_OFFSET_Z)) / WATER_RECONSTRUCTION_SPACING + 1;
+    int3 base = int3(floor(p));
+    float3 f = frac(p);
+    float value = 0;
+    [unroll] for (uint i = 0; i < 8; ++i)
+    {
+        int3 offset = int3(i & 1, (i >> 1) & 1, (i >> 2) & 1);
+        float3 w = lerp(1 - f, f, float3(offset));
+        value += WaterNode(base + offset) * w.x * w.y * w.z;
+    }
+    return value;
+}
+float3 WaterNormal(float3 p)
+{
+    const float e = WATER_RECONSTRUCTION_SPACING * 0.5;
+    float3 gradient = float3(WaterField(p + float3(e, 0, 0)) - WaterField(p - float3(e, 0, 0)),
+                             WaterField(p + float3(0, e, 0)) - WaterField(p - float3(0, e, 0)),
+                             WaterField(p + float3(0, 0, e)) - WaterField(p - float3(0, 0,e)));
+    return dot(gradient, gradient) > 1e-10 ? -normalize(gradient) : float3(0,1,0);
+}
+
 float3 TracePath(uint2 pixel,
                  inout uint randomState,
                  uint2 dimensions,
@@ -730,6 +761,7 @@ float3 TracePath(uint2 pixel,
     bool previousEmissiveNeeActive = false;
     bool previousEnvironmentNeeActive = false;
     bool cameraThroughThinSheets = true;
+    bool insideWater = false;
     uint volumeInstance = 0xffffffffu;
     uint volumePreviousPrimitive = 0xffffffffu;
     float volumeIor = 1.0;
@@ -790,6 +822,75 @@ float3 TracePath(uint2 pixel,
         TracePathCandidates(query, ray, defaultRayFlags, volumeInstance, volumePreviousPrimitive);
 #endif
 
+        if ((primarySamplingFlags & (1u << 16)) != 0)
+        {
+            RayDesc waterRay = ray;
+            if (query.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+                waterRay.TMax = min(waterRay.TMax, query.CommittedRayT());
+            RayQuery<RAY_FLAG_FORCE_OPAQUE> waterQuery;
+            waterQuery.TraceRayInline(g_waterTlas, RAY_FLAG_NONE, 255, waterRay);
+            while (waterQuery.Proceed()) {}
+            const bool waterHit = waterQuery.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+            if (insideWater)
+                throughput *= exp(-float3(2.5, 0.7, 0.25) *
+                    (waterHit ? waterQuery.CommittedRayT() : waterRay.TMax));
+            if (waterHit)
+            {
+                const float3 position = ray.Origin + ray.Direction * waterQuery.CommittedRayT();
+                const uint waterVertex = waterQuery.CommittedPrimitiveIndex() * 3;
+                const float3 a = g_waterVertices[waterVertex];
+                const float3 b = g_waterVertices[waterVertex + 1];
+                const float3 c = g_waterVertices[waterVertex + 2];
+                float3 normal = WaterNormal(position);
+                float3 geometric = cross(b - a, c - a);
+                geometric = dot(geometric, geometric) > 1e-16 ? normalize(geometric) : normal;
+                if (dot(geometric, ray.Direction) > 0)
+                    geometric = -geometric;
+                if (dot(normal, geometric) < 0)
+                    normal = -normal;
+                if (dot(normal, ray.Direction) >= 0)
+                    normal = geometric;
+                if (bounce == 0)
+                {
+                    primarySurface.normalRoughness = float4(normal, 0.0);
+                    primarySurface.viewZ = ComputePrimaryViewZ(position);
+                    primarySurface.albedo = float4(1, 1, 1, 1);
+                    primarySurface.materialF0Metallic = float4(0.0204, 0.0204, 0.0204, 0);
+                    primarySurface.hitT = waterQuery.CommittedRayT();
+                    primarySpecularPath = true;
+                    primarySpecularFraction = 1;
+                }
+                cameraThroughThinSheets = false;
+                const float eta = insideWater ? 1.333 : 1.0 / 1.333;
+                float3 transmitted = refract(ray.Direction, normal, eta);
+                float3 reflected = reflect(ray.Direction, normal);
+                // Shading normals may not send a ray through the wrong triangle side.
+                if (dot(reflected, geometric) <= 0 ||
+                    (dot(transmitted, transmitted) > 1e-8 && dot(transmitted, geometric) >= 0))
+                {
+                    normal = geometric;
+                    transmitted = refract(ray.Direction, normal, eta);
+                    reflected = reflect(ray.Direction, normal);
+                }
+                const float fresnel = 0.0204 + 0.9796 * pow(1 - saturate(dot(-ray.Direction, normal)), 5);
+                const bool reflectPath = dot(transmitted, transmitted) < 1e-8 || NextRandom(randomState) < fresnel;
+                if (reflectPath)
+                    ray.Direction = reflected;
+                else
+                {
+                    ray.Direction = normalize(transmitted);
+                    insideWater = !insideWater;
+                    primaryTransmission = true;
+                }
+                // Offset across the real triangle, with a small bias to retain thin films.
+                ray.Origin = position + geometric * (reflectPath ? 0.00015 : -0.00015);
+                ray.TMin = 0.00005;
+                ray.TMax = rayTMax;
+                previousEnvironmentNeeActive = false;
+                previousEmissiveNeeActive = false;
+                continue;
+            }
+        }
         if (bounce == 1)
         {
             const bool secondaryHit = query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;

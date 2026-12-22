@@ -1,0 +1,46 @@
+
+#pragma once
+#include "Renderer/ParticleRenderPass.h"
+#include <array>
+#include <functional>
+
+namespace Engine
+{
+class WaterSurfacePass
+{
+public:
+    void Create(ID3D12Device* device, D3D12_SHADER_BYTECODE splatVs, D3D12_SHADER_BYTECODE splatPs,
+                D3D12_SHADER_BYTECODE fullscreenVs, D3D12_SHADER_BYTECODE filterPs,
+                D3D12_SHADER_BYTECODE compositePs);
+    bool Matches(ID3D12Resource* depth, ID3D12Resource* color) const;
+    void Resize(ID3D12Resource* depth, ID3D12Resource* color);
+    void Record(ID3D12GraphicsCommandList* commands, const ParticleDrawDesc& camera,
+                const DirectX::XMFLOAT4X4& inverseViewProjection, const ParticleRenderPass& particles,
+                const std::function<void(const char*)>& checkpoint);
+private:
+    struct Constants
+    {
+        DirectX::XMFLOAT4X4 viewProjection;
+        DirectX::XMFLOAT4X4 inverseViewProjection;
+        DirectX::XMFLOAT3 cameraPosition;
+        float radius;
+        DirectX::XMFLOAT3 cameraRight;
+        float width;
+        DirectX::XMFLOAT3 cameraUp;
+        float height;
+        UINT filterAxis;
+    };
+    D3D12_CPU_DESCRIPTOR_HANDLE Rtv(UINT index) const;
+    D3D12_GPU_DESCRIPTOR_HANDLE Srv(UINT index) const;
+    void Texture(UINT index, DXGI_FORMAT format, bool renderTarget);
+    ID3D12Device* device_ = nullptr;
+    ID3D12Resource* depth_ = nullptr;
+    ID3D12Resource* color_ = nullptr;
+    UINT width_ = 0;
+    UINT height_ = 0;
+    Microsoft::WRL::ComPtr<ID3D12RootSignature> root_;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> splat_, filter_, composite_;
+    Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> srvHeap_, rtvHeap_;
+    std::array<Microsoft::WRL::ComPtr<ID3D12Resource>, 5> textures_;
+};
+}

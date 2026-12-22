@@ -3269,7 +3269,7 @@ void RtPbrSurveyEngine::LoadAssets()
         m_debugLinePass.Create(
             m_graphicsDevice.Device(),
             CD3DX12_SHADER_BYTECODE(debugLineVs.data, debugLineVs.size),
-            CD3DX12_SHADER_BYTECODE(debugLinePs.data, debugLinePs.size));
+            CD3DX12_SHADER_BYTECODE(debugLinePs.data, debugLinePs.size), m_backBufferFormat, kFrameCount);
     }
     {
         const ShaderBytecode particleVs = LoadShaderBytecode(L"shaders_Particle_VSMain.cso");
@@ -3278,6 +3278,41 @@ void RtPbrSurveyEngine::LoadAssets()
             m_graphicsDevice.Device(),
             CD3DX12_SHADER_BYTECODE(particleVs.data, particleVs.size),
             CD3DX12_SHADER_BYTECODE(particlePs.data, particlePs.size));
+#ifdef RTPBRSURVEY_WATER_SURFACE
+        m_waterDensityPass.Create(m_graphicsDevice.Device(),
+            {particleVs.data, particleVs.size}, {particlePs.data, particlePs.size}, m_backBufferFormat);
+#endif
+    }
+#ifdef RTPBRSURVEY_WATER_SURFACE
+    {
+        const auto splatVs = LoadShaderBytecode(L"shaders_WaterSurface_SplatVS.cso");
+        const auto splatPs = LoadShaderBytecode(L"shaders_WaterSurface_SplatPS.cso");
+        const auto fullscreenVs = LoadShaderBytecode(L"shaders_WaterSurface_FullscreenVS.cso");
+        const auto filterPs = LoadShaderBytecode(L"shaders_WaterSurface_FilterPS.cso");
+        const auto compositePs = LoadShaderBytecode(L"shaders_WaterSurface_CompositePS.cso");
+        m_waterSurface.Create(m_graphicsDevice.Device(),
+            {splatVs.data, splatVs.size}, {splatPs.data, splatPs.size},
+            {fullscreenVs.data, fullscreenVs.size}, {filterPs.data, filterPs.size},
+            {compositePs.data, compositePs.size});
+        const auto clear = LoadShaderBytecode(L"shaders_WaterMesh_Clear.cso");
+        const auto deposit = LoadShaderBytecode(L"shaders_WaterMesh_Deposit.cso");
+        const auto clearVertices = LoadShaderBytecode(L"shaders_WaterMesh_ClearVertices.cso");
+        const auto marching = LoadShaderBytecode(L"shaders_WaterMesh_MarchingCubes.cso");
+        const auto smoothDensity = LoadShaderBytecode(L"shaders_WaterMesh_SmoothDensityPass.cso");
+        const auto debugNodes = LoadShaderBytecode(L"shaders_WaterMesh_DebugNodes.cso");
+        m_waterMesh.Create(m_graphicsDevice.Device(),
+            {clear.data, clear.size}, {deposit.data, deposit.size},
+            {clearVertices.data, clearVertices.size}, {marching.data, marching.size},
+            {smoothDensity.data, smoothDensity.size}, {debugNodes.data, debugNodes.size});
+    }
+#endif
+    {
+        const ShaderBytecode gridVs = LoadShaderBytecode(L"shaders_ProceduralGrid_VSMain.cso");
+        const ShaderBytecode gridPs = LoadShaderBytecode(L"shaders_ProceduralGrid_PSMain.cso");
+        m_proceduralGridPass.Create(
+            m_graphicsDevice.Device(),
+            CD3DX12_SHADER_BYTECODE(gridVs.data, gridVs.size),
+            CD3DX12_SHADER_BYTECODE(gridPs.data, gridPs.size), m_backBufferFormat);
     }
     {
         const ShaderBytecode svgfTemporal = LoadShaderBytecode(L"shaders_SvgfDenoiser_TemporalMain.cso");
@@ -3522,7 +3557,7 @@ void RtPbrSurveyEngine::CreatePathTracingRootSignature()
         physicalSignalRanges[i].Init(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 13 + i, 0,
                                      D3D12_DESCRIPTOR_RANGE_FLAG_NONE, 2 * i);
     }
-    CD3DX12_ROOT_PARAMETER1 rootParameters[26] = {};
+    CD3DX12_ROOT_PARAMETER1 rootParameters[29] = {};
     rootParameters[0].InitAsDescriptorTable(1, &sceneColorUavRange);
     rootParameters[1].InitAsDescriptorTable(1, &accumulationUavRange);
     rootParameters[2].InitAsDescriptorTable(1, &normalRoughnessUavRange);
@@ -3540,7 +3575,7 @@ void RtPbrSurveyEngine::CreatePathTracingRootSignature()
     rootParameters[14].InitAsDescriptorTable(1, &textureSrvRange);
     rootParameters[15].InitAsShaderResourceView(5, 0);
     rootParameters[16].InitAsDescriptorTable(1, &environmentSrvRange);
-    rootParameters[17].InitAsConstants(34, 1, 0);
+    rootParameters[17].InitAsConstants(26, 1, 0);
     rootParameters[18].InitAsDescriptorTable(1, &lightCbvRange);
     rootParameters[19].InitAsShaderResourceView(7, 0);
     for (UINT i = 0; i < _countof(additionalGuideUavRanges); ++i)
@@ -3548,6 +3583,9 @@ void RtPbrSurveyEngine::CreatePathTracingRootSignature()
         rootParameters[20 + i].InitAsDescriptorTable(1, &additionalGuideUavRanges[i]);
     }
     rootParameters[25].InitAsDescriptorTable(_countof(physicalSignalRanges), physicalSignalRanges);
+    rootParameters[26].InitAsShaderResourceView(8, 0);
+    rootParameters[27].InitAsShaderResourceView(9, 0);
+    rootParameters[28].InitAsShaderResourceView(10, 0);
 
     UINT rootSignatureDwords = 0;
     for (const CD3DX12_ROOT_PARAMETER1& parameter : rootParameters)
@@ -6825,6 +6863,24 @@ void RtPbrSurveyEngine::SetParticleSystem(const RtPbrSurvey::ParticleSystemSetti
     m_particleSettingsDirty = true;
 }
 
+void RtPbrSurveyEngine::SetParticleGpuProducer(ParticleGpuProducer producer)
+{
+    m_particleGpuProducer = std::move(producer);
+    m_particleSettingsDirty = true;
+}
+
+#ifdef RTPBRSURVEY_WATER_SURFACE
+void RtPbrSurveyEngine::SetFluidGpuProducers(FluidStepProducer step, FluidDebugProducer debug)
+{
+    m_fluidStepProducer = std::move(step);
+    m_fluidDebugProducer = std::move(debug);
+    m_fluidSnapshotValid = false;
+    m_fluidDebugValid.fill(false);
+    m_waterDensityDebugValid = false;
+    m_waterMeshDirty = true;
+}
+#endif
+
 void RtPbrSurveyEngine::ApplyPendingParticleSettings()
 {
     if (!m_particleSettingsDirty)
@@ -6832,6 +6888,9 @@ void RtPbrSurveyEngine::ApplyPendingParticleSettings()
         return;
     }
     m_particleSettingsDirty = false;
+#ifdef RTPBRSURVEY_WATER_SURFACE
+    m_fluidSnapshotValid = false;
+#endif
     if (m_particlePass.HasBuffers())
     {
         WaitForGpu();
@@ -6842,6 +6901,10 @@ void RtPbrSurveyEngine::ApplyPendingParticleSettings()
         return;
     }
     m_particlePass.CreateBuffers(m_graphicsDevice.Device(), m_particleSettings.capacity);
+    if (m_particleGpuProducer)
+    {
+        return;
+    }
 
     // Record the initial upload on the engine command list and wait for
     // it, mirroring ReloadSceneResources. BeginFrame resets the list again
@@ -8222,6 +8285,25 @@ void RtPbrSurveyEngine::ExecutePathTracingPass(const RenderPass& pass)
 
     Engine::PathTracingPassDesc passDesc = {};
     passDesc.rootSignature = m_pathTracingRootSignature.Get();
+    passDesc.waterTlas = m_accelerationStructures.tlas->GetGPUVirtualAddress();
+    passDesc.waterDensity = m_vertexBuffer->GetGPUVirtualAddress();
+    passDesc.waterVertices = passDesc.waterDensity;
+#ifdef RTPBRSURVEY_WATER_SURFACE
+    if (m_waterPathTracingEnabled && m_fluidStepProducer && m_fluidSnapshotValid)
+    {
+        if (m_waterMeshDirty || !m_waterMesh.Ready())
+        {
+            m_waterMesh.Record(m_commandList.Get(), m_particlePass.ParticleBuffer(),
+                [this](const char* name) { m_gpuWorkMeter.SetCheckPoint(m_commandList.Get(), name); });
+            m_waterMeshDirty = false;
+            InvalidatePathTracingHistory(PathTracingResetReason::Scene);
+        }
+        passDesc.waterEnabled = true;
+        passDesc.waterTlas = m_waterMesh.Tlas();
+        passDesc.waterDensity = m_waterMesh.Density();
+        passDesc.waterVertices = m_waterMesh.Vertices();
+    }
+#endif
     const bool writeGuides = std::any_of(pass.writes.begin(), pass.writes.end(),
         [](const Engine::ResourceUsage& usage)
         {
@@ -8307,6 +8389,14 @@ void RtPbrSurveyEngine::ExecutePathTracingPass(const RenderPass& pass)
     passDesc.rrDistanceGuides = CanRunPtRrNative();
 #endif
     passDesc.denoiserDistanceDiagnostics = m_pathTracingSettings.denoiserDistanceDiagnostics;
+    if (passDesc.waterEnabled)
+    {
+        // The test scene uses a constant environment for secondary rays.
+        // The raster debug scene keeps its IBL disabled.
+        passDesc.environmentEnabled = 1;
+        passDesc.environmentSamplingMode = 1;
+        passDesc.environmentIntensity = 0.5f;
+    }
     passDesc.sampleStartIndex = m_pathTracingRuntimeState.frameSampleIndex;
     passDesc.randomSeed = m_pathTracingSettings.randomSeed;
     passDesc.previousSampleCount =
@@ -9330,8 +9420,6 @@ void RtPbrSurveyEngine::ExecuteShadowMaskDebugPass(const RenderPass& pass)
 
 void RtPbrSurveyEngine::ExecuteDebugLinePass(const RenderPass& pass)
 {
-    UNREFERENCED_PARAMETER(pass);
-
     UpdateDebugLines();
     static size_t lastDepthTestedVertexCount = static_cast<size_t>(-1);
     static size_t lastOverlayVertexCount = static_cast<size_t>(-1);
@@ -9356,9 +9444,12 @@ void RtPbrSurveyEngine::ExecuteDebugLinePass(const RenderPass& pass)
         return;
     }
 
-    m_debugLinePass.UpdateLines(m_debugLineVertices.depthTested, m_debugLineVertices.overlay, m_commandList.Get());
+    m_debugLinePass.UpdateLines(m_debugLineVertices.depthTested, m_debugLineVertices.overlay, m_currentFrameIndex);
+    const bool presentation =
+        std::wstring_view(pass.name) == L"DebugLinePresentationPass";
     m_debugLinePass.RecordDraw(m_commandList.Get(),
-                                m_frameResources[m_currentFrameIndex].cameraCB.buffer->GetGPUVirtualAddress());
+                               m_frameResources[m_currentFrameIndex].cameraCB.buffer->GetGPUVirtualAddress(),
+                               presentation, presentation && IsHdr10OutputActive() ? m_toneMapPass.settings.paperWhiteNits / 10000.0f : 0.0f);
     m_commandList->SetGraphicsRootSignature(m_rootSignature.Get());
 }
 
@@ -9381,9 +9472,169 @@ void RtPbrSurveyEngine::ExecuteParticlePass(const RenderPass& pass)
     drawDesc.cameraUp = {view.m[0][1], view.m[1][1], view.m[2][1]};
     drawDesc.cameraPosition = m_constantBufferData.cameraPosition;
     drawDesc.blendMode = m_particleSettings.blendMode;
-    m_particlePass.RecordDraw(m_commandList.Get(), drawDesc);
+    drawDesc.arrows = m_particleArrows;
+    drawDesc.cells = m_particleCells;
+    drawDesc.depthTest = !m_particleArrows || m_particleArrowDepthTest;
+    drawDesc.arrowWidth = m_particleArrowWidth;
+    drawDesc.arrowLengthScale = m_particleArrowLengthScale;
+    drawDesc.arrowMaxLength = m_particleArrowMaxLength;
+    const auto viewport = ResolvedSceneViewport();
+    drawDesc.viewportSize = {static_cast<float>(viewport.width), static_cast<float>(viewport.height)};
+    if (m_particleGpuProducer
+#ifdef RTPBRSURVEY_WATER_SURFACE
+        && !m_fluidStepProducer
+#endif
+        )
+    {
+        m_particlePass.PrepareForExternalWrite(m_commandList.Get());
+        m_particleGpuProducer(*m_commandList.Get(), *m_particlePass.ParticleBuffer(), *m_particlePass.ArgsBuffer(),
+                              m_particlePass.Capacity());
+    }
+#ifdef RTPBRSURVEY_WATER_SURFACE
+    if (m_waterSurfaceEnabled && m_fluidSnapshotValid && m_renderingPath == RenderingPath::Deferred)
+    {
+        if (!m_waterSurface.Matches(m_depthStencil.Get(), m_lightPassRenderTarget.Get()))
+        {
+            WaitForGpu();
+            m_waterSurface.Resize(m_depthStencil.Get(), m_lightPassRenderTarget.Get());
+        }
+        m_particlePass.PrepareForIndirectDraw(m_commandList.Get());
+        m_waterSurface.Record(m_commandList.Get(), drawDesc, m_constantBufferData.invViewProjection,
+            m_particlePass, [this](const char* name) { m_gpuWorkMeter.SetCheckPoint(m_commandList.Get(), name); });
+    }
+    else
+#endif
+    {
+        m_particlePass.RecordDraw(m_commandList.Get(), drawDesc);
+    }
     ID3D12DescriptorHeap* heaps[] = {m_heap.Get()};
     m_commandList->SetDescriptorHeaps(_countof(heaps), heaps);
+    m_commandList->SetGraphicsRootSignature(m_rootSignature.Get());
+}
+
+#ifdef RTPBRSURVEY_WATER_SURFACE
+void RtPbrSurveyEngine::ExecuteFluidSimulationPass(const RenderPass& pass)
+{
+    UNREFERENCED_PARAMETER(pass);
+    if (!m_fluidStepProducer)
+        return;
+    if (m_fluidStepProducer(*m_commandList.Get()))
+    {
+        m_fluidSnapshotValid = false;
+        m_fluidDebugValid.fill(false);
+        m_waterDensityDebugValid = false;
+        m_waterMeshDirty = true;
+    }
+    const bool needSnapshot = m_waterSurfaceEnabled || m_waterPathTracingEnabled ||
+        (m_waterDensityDebug.enabled && m_waterDensityDebug.showNodes && SupportsFluidDebugPresentation());
+    if (needSnapshot && !m_fluidSnapshotValid && m_particleGpuProducer && m_particlePass.HasBuffers())
+    {
+        m_particlePass.PrepareForExternalWrite(m_commandList.Get());
+        m_particleGpuProducer(*m_commandList.Get(), *m_particlePass.ParticleBuffer(), *m_particlePass.ArgsBuffer(),
+                              m_particlePass.Capacity());
+        m_particlePass.PrepareForIndirectDraw(m_commandList.Get());
+        m_fluidSnapshotValid = true;
+    }
+}
+
+void RtPbrSurveyEngine::ExecuteFluidDebugPresentationPass(const RenderPass& pass)
+{
+    UNREFERENCED_PARAMETER(pass);
+    const auto viewport = ResolvedSceneViewport();
+    DirectX::XMFLOAT4X4 view;
+    DirectX::XMStoreFloat4x4(&view, Engine::CreateCameraViewMatrix(m_scene.camera));
+    auto cameraDraw = [&](Engine::ParticleDrawDesc draw)
+    {
+        draw.viewProjection = m_constantBufferData.viewProjection;
+        draw.cameraRight = {view.m[0][0], view.m[1][0], view.m[2][0]};
+        draw.cameraUp = {view.m[0][1], view.m[1][1], view.m[2][1]};
+        draw.cameraPosition = m_constantBufferData.cameraPosition;
+        draw.viewportSize = {static_cast<float>(viewport.width), static_cast<float>(viewport.height)};
+        draw.presentation = true;
+        draw.depthTest = m_fluidDebugDepthTest;
+        draw.hdrWhiteScale = IsHdr10OutputActive() ? m_toneMapPass.settings.paperWhiteNits / 10000.0f : 0.0f;
+        return draw;
+    };
+    const auto defaultDraw = cameraDraw({});
+    auto checkpoint = [this](const char* name) { m_gpuWorkMeter.SetCheckPoint(m_commandList.Get(), name); };
+    static constexpr const char* exportNames[] = {"Fluid particle export", "Fluid grid velocity export",
+        "Fluid pressure export", "Fluid divergence export", "Fluid liquid cell export", "Fluid particle velocity export"};
+    static constexpr const char* drawNames[] = {"Fluid particle draw", "Fluid grid velocity draw",
+        "Fluid pressure draw", "Fluid divergence draw", "Fluid liquid cell draw", "Fluid particle velocity draw"};
+    // Draw filled cells first, then scalar and particle glyphs, then vectors for readability.
+    static constexpr UINT order[] = {4, 2, 3, 0, 1, 5};
+    for (UINT field : order)
+    {
+        const auto& settings = m_fluidDebugGlyphs[field];
+        if (!settings.enabled || settings.capacity == 0 || !m_fluidDebugProducer)
+            continue;
+        auto& glyph = m_fluidDebugPasses[field];
+        if (!glyph.HasBuffers())
+        {
+            const auto vs = LoadShaderBytecode(L"shaders_Particle_VSMain.cso");
+            const auto ps = LoadShaderBytecode(L"shaders_Particle_PSMain.cso");
+            glyph.Create(m_graphicsDevice.Device(), {vs.data, vs.size}, {ps.data, ps.size}, m_backBufferFormat);
+            glyph.CreateBuffers(m_graphicsDevice.Device(), settings.capacity);
+        }
+        if (!m_fluidDebugValid[field] || m_fluidDebugVersions[field] != settings.dataVersion)
+        {
+            glyph.PrepareForExternalWrite(m_commandList.Get());
+            m_fluidDebugProducer(field, *m_commandList.Get(), *glyph.ParticleBuffer(), *glyph.ArgsBuffer(), glyph.Capacity());
+            m_fluidDebugValid[field] = true;
+            m_fluidDebugVersions[field] = settings.dataVersion;
+            checkpoint(exportNames[field]);
+        }
+        glyph.RecordDraw(m_commandList.Get(), cameraDraw(settings.draw));
+        checkpoint(drawNames[field]);
+    }
+    if (m_waterDensityDebug.enabled && m_waterDensityDebug.showNodes && m_fluidSnapshotValid)
+    {
+        if (!m_waterDensityPass.HasBuffers())
+            m_waterDensityPass.CreateBuffers(m_graphicsDevice.Device(), Engine::WaterMeshPass::DensityNodeCount);
+        if (m_waterMeshDirty || !m_waterMesh.DensityReady())
+        {
+            m_waterMesh.RecordDensity(m_commandList.Get(), m_particlePass.ParticleBuffer(), checkpoint);
+            m_waterMeshDirty = false;
+            m_waterDensityDebugValid = false;
+        }
+        if (!m_waterDensityDebugValid || m_waterDensityCache != m_waterDensityDebug)
+        {
+            m_waterDensityPass.PrepareForExternalWrite(m_commandList.Get());
+            m_waterMesh.RecordDebugNodes(m_commandList.Get(), m_waterDensityPass.ParticleBuffer(),
+                m_waterDensityPass.ArgsBuffer(), m_waterDensityPass.Capacity(), m_waterDensityDebug);
+            m_waterDensityDebugValid = true;
+            m_waterDensityCache = m_waterDensityDebug;
+            checkpoint("Water density debug export");
+        }
+        m_waterDensityPass.RecordDraw(m_commandList.Get(), defaultDraw);
+        checkpoint("Water density debug markers");
+    }
+    if (m_proceduralGridSettings.enabled)
+    {
+        m_proceduralGridPass.RecordDraw(m_commandList.Get(), defaultDraw.viewProjection,
+            viewport.width, viewport.height, m_proceduralGridSettings, true, m_fluidDebugDepthTest, defaultDraw.hdrWhiteScale);
+        checkpoint("Fluid PIC grid draw");
+    }
+    if (m_waterDensityGrid.enabled)
+    {
+        m_proceduralGridPass.RecordDraw(m_commandList.Get(), defaultDraw.viewProjection,
+            viewport.width, viewport.height, m_waterDensityGrid, true, m_fluidDebugDepthTest, defaultDraw.hdrWhiteScale);
+        checkpoint("Water density debug grid");
+    }
+    ID3D12DescriptorHeap* heaps[] = {m_heap.Get()};
+    m_commandList->SetDescriptorHeaps(_countof(heaps), heaps);
+    m_commandList->SetGraphicsRootSignature(m_rootSignature.Get());
+}
+#endif
+
+void RtPbrSurveyEngine::ExecuteProceduralGridPass(const RenderPass& pass)
+{
+    UNREFERENCED_PARAMETER(pass);
+
+    const Engine::SceneViewport viewport = ResolvedSceneViewport();
+    m_proceduralGridPass.RecordDraw(
+        m_commandList.Get(), m_constantBufferData.viewProjection, viewport.width, viewport.height,
+        m_proceduralGridSettings);
     m_commandList->SetGraphicsRootSignature(m_rootSignature.Get());
 }
 

@@ -33,11 +33,11 @@ constexpr UINT kArgsUavSlot = 3;
 void ParticleRenderPass::Create(
     ID3D12Device* device,
     D3D12_SHADER_BYTECODE vs,
-    D3D12_SHADER_BYTECODE ps)
+    D3D12_SHADER_BYTECODE ps, DXGI_FORMAT presentationFormat)
 {
     m_device = device;
     CreateRootSignature(device);
-    CreatePipelineStates(device, vs, ps);
+    CreatePipelineStates(device, vs, ps, presentationFormat);
     CreateDescriptorHeap(device);
 
     D3D12_INDIRECT_ARGUMENT_DESC argumentDesc = {};
@@ -52,12 +52,15 @@ void ParticleRenderPass::Create(
 
 void ParticleRenderPass::CreateRootSignature(ID3D12Device* device)
 {
-    CD3DX12_DESCRIPTOR_RANGE1 srvRange = {};
-    srvRange.Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 0);
+    CD3DX12_DESCRIPTOR_RANGE1 particleSrv = {};
+    particleSrv.Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0);
+    CD3DX12_DESCRIPTOR_RANGE1 spriteSrv = {};
+    spriteSrv.Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 1);
 
-    CD3DX12_ROOT_PARAMETER1 rootParameters[2] = {};
+    CD3DX12_ROOT_PARAMETER1 rootParameters[3] = {};
     rootParameters[0].InitAsConstants(sizeof(ParticleConstants) / sizeof(UINT), 0);
-    rootParameters[1].InitAsDescriptorTable(1, &srvRange);
+    rootParameters[1].InitAsDescriptorTable(1, &particleSrv, D3D12_SHADER_VISIBILITY_VERTEX);
+    rootParameters[2].InitAsDescriptorTable(1, &spriteSrv, D3D12_SHADER_VISIBILITY_PIXEL);
 
     CD3DX12_STATIC_SAMPLER_DESC sampler = {};
     sampler.Init(0);
@@ -76,7 +79,8 @@ void ParticleRenderPass::CreateRootSignature(ID3D12Device* device)
         0, signature->GetBufferPointer(), signature->GetBufferSize(), IID_PPV_ARGS(&m_rootSignature)));
 }
 
-void ParticleRenderPass::CreatePipelineStates(ID3D12Device* device, D3D12_SHADER_BYTECODE vs, D3D12_SHADER_BYTECODE ps)
+void ParticleRenderPass::CreatePipelineStates(ID3D12Device* device, D3D12_SHADER_BYTECODE vs, D3D12_SHADER_BYTECODE ps,
+                                              DXGI_FORMAT presentationFormat)
 {
     D3D12_GRAPHICS_PIPELINE_STATE_DESC psoDesc = {};
     psoDesc.pRootSignature = m_rootSignature.Get();
@@ -114,8 +118,20 @@ void ParticleRenderPass::CreatePipelineStates(ID3D12Device* device, D3D12_SHADER
     blendDesc.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
     ThrowIfFailed(device->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&m_alphaPipelineState)));
 
+    psoDesc.DepthStencilState.DepthEnable = FALSE;
+    ThrowIfFailed(device->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&m_noDepthPipelineState)));
+    psoDesc.DepthStencilState.DepthEnable = TRUE;
     blendDesc.DestBlend = D3D12_BLEND_ONE;
     ThrowIfFailed(device->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&m_additivePipelineState)));
+    if (presentationFormat != DXGI_FORMAT_UNKNOWN)
+    {
+        psoDesc.RTVFormats[0] = presentationFormat;
+        blendDesc.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
+        blendDesc.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
+        ThrowIfFailed(device->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&m_presentationDepthPipelineState)));
+        psoDesc.DepthStencilState.DepthEnable = FALSE;
+        ThrowIfFailed(device->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&m_presentationOverlayPipelineState)));
+    }
 }
 
 void ParticleRenderPass::CreateDescriptorHeap(ID3D12Device* device)
@@ -301,14 +317,7 @@ void ParticleRenderPass::RecordDraw(
         return;
     }
 
-    TransitionParticleBuffer(commandList, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    if (m_argsBufferState != D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT)
-    {
-        const auto barrier = CD3DX12_RESOURCE_BARRIER::Transition(
-            m_argsBuffer.Get(), m_argsBufferState, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
-        commandList->ResourceBarrier(1, &barrier);
-        m_argsBufferState = D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
-    }
+    PrepareForIndirectDraw(commandList);
 
     commandList->SetGraphicsRootSignature(m_rootSignature.Get());
     ID3D12DescriptorHeap* heaps[] = {m_descriptorHeap.Get()};
@@ -319,11 +328,50 @@ void ParticleRenderPass::RecordDraw(
     constants.cameraUp = desc.cameraUp;
     constants.cameraPosition = desc.cameraPosition;
     constants.useTexture = desc.useTexture ? 1 : 0;
+    constants.viewportSize = desc.viewportSize;
+    constants.arrowWidth = desc.arrowWidth;
+    constants.glyphMode = desc.cells ? 2 : desc.arrows ? 1 : 0;
+    constants.arrowLengthScale = desc.arrowLengthScale;
+    constants.arrowMaxLength = desc.arrowMaxLength;
+    constants.hdrWhiteScale = desc.hdrWhiteScale;
     commandList->SetGraphicsRoot32BitConstants(0, sizeof(ParticleConstants) / sizeof(UINT), &constants, 0);
-    commandList->SetGraphicsRootDescriptorTable(1, m_descriptorHeap->GetGPUDescriptorHandleForHeapStart());
+    const auto heapStart = m_descriptorHeap->GetGPUDescriptorHandleForHeapStart();
+    const UINT descriptorSize = m_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    commandList->SetGraphicsRootDescriptorTable(1, heapStart);
+    commandList->SetGraphicsRootDescriptorTable(2, CD3DX12_GPU_DESCRIPTOR_HANDLE(heapStart, kSpriteSrvSlot, descriptorSize));
     commandList->SetPipelineState(desc.blendMode == RtPbrSurvey::ParticleBlendMode::Additive ?
                                       m_additivePipelineState.Get() :
                                       m_alphaPipelineState.Get());
+    if (desc.presentation)
+        commandList->SetPipelineState(desc.depthTest ? m_presentationDepthPipelineState.Get() : m_presentationOverlayPipelineState.Get());
+    else if (!desc.depthTest)
+        commandList->SetPipelineState(m_noDepthPipelineState.Get());
+    if (desc.arrows || desc.cells)
+    {
+        commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        commandList->ExecuteIndirect(m_commandSignature.Get(), 1, m_argsBuffer.Get(), 0, nullptr, 0);
+    }
+    else
+    {
+        RecordIndirect(commandList);
+    }
+}
+
+void ParticleRenderPass::PrepareForIndirectDraw(ID3D12GraphicsCommandList* commandList) const
+{
+    TransitionParticleBuffer(commandList, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    if (m_argsBufferState != D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT)
+    {
+        const auto barrier = CD3DX12_RESOURCE_BARRIER::Transition(
+            m_argsBuffer.Get(), m_argsBufferState, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+        commandList->ResourceBarrier(1, &barrier);
+        m_argsBufferState = D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
+    }
+
+}
+
+void ParticleRenderPass::RecordIndirect(ID3D12GraphicsCommandList* commandList) const
+{
     commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
     commandList->ExecuteIndirect(m_commandSignature.Get(), 1, m_argsBuffer.Get(), 0, nullptr, 0);
 }

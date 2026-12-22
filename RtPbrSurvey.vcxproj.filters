@@ -25,6 +25,9 @@
     <Filter Include="Source Files\Platform">
       <UniqueIdentifier>{8d9e0f1a-2b3c-4d5e-6f7a-8b9c0d1e2f3a}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Source Files\App\fluid">
+      <UniqueIdentifier>{A48D495B-A088-4AAF-A37E-C2F5AEBCA927}</UniqueIdentifier>
+    </Filter>
     <Filter Include="Source Files\App">
       <UniqueIdentifier>{3a4b5c6d-7e8f-9a0b-1c2d-3e4f5a6b7c8d}</UniqueIdentifier>
     </Filter>
@@ -78,6 +81,9 @@
       <ClInclude Include="App\SceneEditorSession.h">
         <Filter>Source Files\App</Filter>
       </ClInclude>
+    <ClInclude Include="App\fluid\FluidParticleTest.h">
+      <Filter>Source Files\App\fluid</Filter>
+    </ClInclude>
     <ClInclude Include="App\RtPbrSurveyApp.h">
       <Filter>Source Files\App</Filter>
     </ClInclude>
@@ -441,6 +447,9 @@
       <ClCompile Include="App\SceneEditorSession.cpp">
         <Filter>Source Files\App</Filter>
       </ClCompile>
+    <ClCompile Include="App\fluid\FluidParticleTest.cpp">
+      <Filter>Source Files\App\fluid</Filter>
+    </ClCompile>
     <ClCompile Include="App\RtPbrSurveyApp.cpp">
       <Filter>Source Files\App</Filter>
     </ClCompile>

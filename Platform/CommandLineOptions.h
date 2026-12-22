@@ -3,6 +3,7 @@
 #include <Windows.h>
 
 #include <filesystem>
+#include <array>
 #include <optional>
 #include <string>
 #include <vector>
@@ -83,6 +84,18 @@ struct CommandLineOptions
     bool benchmarkReverseDrawOrder = false;
     std::wstring autoSelectGltfAssetName;
     bool autoSelectHybridReflectionEstimatorTest = false;
+    bool autoSelectParticleTest = false;
+    int fluidField = -1;
+    int fluidWaterMode = -1;
+    int fluidDebugMask = -1;
+    std::array<int, 3> fluidSliceFirst = {-1, -1, -1};
+    std::array<int, 3> fluidSliceLast = {-1, -1, -1};
+    int fluidStride = 0;
+    bool showFluidGrid = false;
+    bool showWaterDensityGrid = false;
+    bool checkFluidSimulationControls = false;
+    bool checkFluidPlaybackSpeed = false;
+    int fluidPlaybackDivisor = 0;
     std::wstring evaluationCaseName;
     std::filesystem::path sceneFilePath;
     std::filesystem::path renderPresetPath;

@@ -11,6 +11,20 @@ static constexpr uint32_t kIndexMask = (1u << kIndexBits) - 1u;
 static constexpr uint32_t kGenerationMask = (1u << (32u - kIndexBits)) - 1u;
 } // namespace
 
+std::array<DebugLineDesc, 3> MakeDebugParticleLines(
+    const DirectX::XMFLOAT3& position, float diameter, const DirectX::XMFLOAT4& color, DebugLineDepthMode depthMode)
+{
+    const float radius = diameter * 0.5f;
+    return {{
+        {{position.x - radius, position.y, position.z},
+         {position.x + radius, position.y, position.z}, color, true, depthMode},
+        {{position.x, position.y - radius, position.z},
+         {position.x, position.y + radius, position.z}, color, true, depthMode},
+        {{position.x, position.y, position.z - radius},
+         {position.x, position.y, position.z + radius}, color, true, depthMode},
+    }};
+}
+
 DebugLineHandle DebugLineRegistry::Add(const DebugLineDesc& desc)
 {
     for (uint32_t index = 0; index < m_slots.size(); index++)
