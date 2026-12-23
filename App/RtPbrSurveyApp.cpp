@@ -4988,8 +4988,12 @@ bool RtPbrSurveyApp::ApplyFluidConfiguration(const RtFluid::PicSimulationSetting
     RtFluid::PicSimulation simulation;
     if (FAILED(simulation.Initialize(m_graphicsDevice.Device(), settings)))
         return false;
+    const Engine::CameraState camera = LoadedScene().GetScene().camera;
     m_fluidParticleTest.SetConfiguration(settings);
-    LoadSceneCpuData(m_loadedSceneIndex, false);
+    LoadedScene().Load();
+    LoadedScene().GetScene().camera = camera;
+    m_debugCamera.SetCameraState(&LoadedScene().GetScene().camera);
+    m_displayInstanceCount = LoadedScene().DisplayInstanceCount();
     // ReloadSceneResources waits for outstanding GPU work before releasing old geometry.
     m_sceneRenderer.ReloadSceneResources(LoadedScene().GetScene());
     m_sceneResourcesLoaded = true;
@@ -5014,15 +5018,46 @@ void RtPbrSurveyApp::UpdateUiFrame()
         applyCheckSettings.gravity = {0.0f, -6.0f, 0.0f};
         applyCheckSettings.timeStep = 1.0f / 180.0f;
         if (m_automationFrameCounter == 6)
+        {
+            auto& camera = LoadedScene().GetScene().camera;
+            camera.pos.x += 0.25f;
+            camera.gazePoint.x += 0.25f;
+            camera.fov = 45.0f;
             m_pendingFluidConfiguration = applyCheckSettings;
+        }
         else if (m_automationFrameCounter == 20)
+        {
+            m_debugCamera.SetMode(RtPbrSurvey::DebugCameraController::Mode::Arcball);
+            m_debugCamera.SetObjectViewerState(0.4f, 0.2f, 4.0f, {0.1f, 0.5f, 0.0f});
             m_pendingFluidConfiguration = RtFluid::PicSimulationSettings{};
+        }
     }
     if (m_pendingFluidConfiguration)
     {
         const bool canApply = m_commandLineOptions.checkFluidApply ||
             (!IsCaptureWorkPending() && m_captureRequestGate.GetPendingAction() == RtPbrSurvey::PendingHostAction::None);
+        const Engine::CameraState previousCamera = m_loadedScene ? m_loadedScene->GetScene().camera : Engine::CameraState{};
+        const auto previousCameraMode = m_debugCamera.GetMode();
         const bool applied = canApply && ApplyFluidConfiguration(*m_pendingFluidConfiguration);
+        if (applied && m_commandLineOptions.checkFluidApply)
+        {
+            const auto cameraMatches = [&](const Engine::CameraState& camera)
+            {
+                const auto equal = [](const XMFLOAT3& a, const XMFLOAT3& b)
+                {
+                    return a.x == b.x && a.y == b.y && a.z == b.z;
+                };
+                return equal(camera.pos, previousCamera.pos) && equal(camera.rot, previousCamera.rot) &&
+                       equal(camera.gazePoint, previousCamera.gazePoint) && equal(camera.up, previousCamera.up) &&
+                       camera.projection == previousCamera.projection && camera.fov == previousCamera.fov &&
+                       camera.lensShiftX == previousCamera.lensShiftX && camera.lensShiftY == previousCamera.lensShiftY &&
+                       camera.orthographicHeight == previousCamera.orthographicHeight &&
+                       camera.nearZ == previousCamera.nearZ && camera.farZ == previousCamera.farZ;
+            };
+            if (!cameraMatches(LoadedScene().GetScene().camera) ||
+                !cameraMatches(m_sceneRenderer.GetCamera()) || m_debugCamera.GetMode() != previousCameraMode)
+                FailAutomatedCapture("Fluid configuration apply changed the camera.");
+        }
         m_pendingFluidConfiguration.reset();
         m_fluidConfigurationStatus = applied ? "Applied. Simulation paused." : "Apply failed.";
         if (!applied && m_commandLineOptions.checkFluidApply)

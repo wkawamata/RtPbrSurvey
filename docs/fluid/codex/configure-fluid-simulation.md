@@ -19,3 +19,9 @@ Simulation settingsをTop MenuからDam Break実行中のFluid Simulationウィ�
 再現: `RtPbrSurvey.exe -CheckFluidApply -ShowFluidGrid -FluidDebugMask 3 -CaptureAfterFrames 28 -CapturePath <png> -LogToFile <log> -ExitAfterCapture`。
 
 変更ファイル: App/RtPbrSurveyApp.cpp/.h、App/SceneSelectUi.cpp、App/fluid/FluidParticleTest.cpp/.h、Platform/CommandLineOptions.cpp/.h。
+
+## Apply時のカメラ保持
+
+Applyでシーンの箱を再生成する際に、既存のCameraStateを保存・復元し、DebugCameraControllerの操作モードとArcballの内部状態を維持する。粒子と格子は従来どおりPause、0ステップに初期化する。-CheckFluidApplyを拡張し、FreeLookで位置・FOVを変更して非既定設定をApply、Arcballで位置・角度を変更して既定設定を再Applyした際に、シーンとレンダラーのカメラ位置、回転、注視点、up、投影とFOV、レンズシフト、near/far、操作モードの一致を確認。
+
+ユーザーが通常のRtPbrSurvey.exeを使用中だったため、統合版はコンパイル成功後にLNK1168で停止。生成vcxprojの一時コピーから別名検証exeへリンクし、既存の依存DLLを使用して実機テストを実行。別名ビルドのpost-buildによる使用中DLLの再コピーは失敗したが、exeのリンクは完了し、回帰確認の終了コード0、ERROR/CORRUPTION/DEVICE_REMOVED該当なし。検証用exeは終了済み。通常のexeの更新はユーザーが終了した後に再ビルドが必要。ログと画像: 親のout/configure-fluid-simulation-apply/camera-preserved.log/.png。GUI直接操作は未実施。
