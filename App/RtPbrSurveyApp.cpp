@@ -3362,6 +3362,22 @@ void RtPbrSurveyApp::LogFpsToFile(float cpuFrameTimeMs)
         }
         observation["rendererCpuPhaseMs"] = std::move(phases);
     }
+#ifdef RTPBRSURVEY_WITH_RTFLUID
+    if (m_loadedScene == m_fluidParticleTestScene && m_fluidParticleTest.Active())
+    {
+        Microsoft::WRL::ComPtr<IDXGIAdapter3> adapter;
+        DXGI_QUERY_VIDEO_MEMORY_INFO local{};
+        if (SUCCEEDED(m_graphicsDevice.DxgiFactory()->EnumAdapterByLuid(
+                m_graphicsDevice.Device()->GetAdapterLuid(), IID_PPV_ARGS(&adapter))) &&
+            SUCCEEDED(adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &local)))
+        {
+            const auto& settings = m_fluidParticleTest.Configuration();
+            observation["fluidMemory"] = {
+                {"particles", settings.particleCount}, {"cells", settings.cells},
+                {"localUsageBytes", local.CurrentUsage}, {"localBudgetBytes", local.Budget}};
+        }
+    }
+#endif
     fprintf(m_logFile, "[RenderGraphFrame] %s\n", observation.dump().c_str());
     if (checkPoints.size() >= 2)
     {
