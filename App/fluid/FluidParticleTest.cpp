@@ -113,7 +113,7 @@ void FluidParticleTest::SetConfiguration(const RtFluid::PicSimulationSettings& s
 {
     if (!settings.IsValid() || settings == m_settings)
         return;
-    m_settings = settings;
+    m_settings = m_draftSettings = settings;
     for (unsigned int axis = 0; axis < 3; ++axis)
     {
         m_picRegion.first[axis] = 0;
@@ -129,11 +129,11 @@ void FluidParticleTest::SetConfiguration(const RtFluid::PicSimulationSettings& s
     }
 }
 
-void FluidParticleTest::DrawConfiguration()
+std::optional<RtFluid::PicSimulationSettings> FluidParticleTest::DrawConfiguration(bool allowApply, const std::string& status)
 {
     if (!ImGui::TreeNode("Simulation settings"))
-        return;
-    auto settings = m_settings;
+        return std::nullopt;
+    auto& settings = m_draftSettings;
     int count = static_cast<int>(settings.particleCount);
     int cells[] = {int(settings.cells[0]), int(settings.cells[1]), int(settings.cells[2])};
     ImGui::DragInt("Particles", &count, 64, 1, 262144, "%d", ImGuiSliderFlags_AlwaysClamp);
@@ -146,13 +146,18 @@ void FluidParticleTest::DrawConfiguration()
         settings.cells[axis] = static_cast<unsigned int>(cells[axis]);
     if (ImGui::Button("Restore defaults"))
         settings = {};
-    SetConfiguration(settings);
-    const auto extent = m_settings.Extent();
+    const auto extent = settings.Extent();
     ImGui::Text("Domain: %.3f x %.3f x %.3f m", extent[0], extent[1], extent[2]);
-    ImGui::TextUnformatted("Applied when Dam Break opens.");
-    if (!SupportsWaterMesh())
-        ImGui::TextWrapped("Marching Cubes and density debug require the default particle count and domain.");
+    ImGui::BeginDisabled(!allowApply || !settings.IsValid());
+    const bool apply = ImGui::Button("Apply");
+    ImGui::EndDisabled();
+    if (!status.empty())
+        ImGui::TextWrapped("%s", status.c_str());
+    ImGui::TextWrapped("Apply resets the simulation and pauses playback.");
+    if (!allowApply)
+        ImGui::TextWrapped("Apply is unavailable while capture output is pending.");
     ImGui::TreePop();
+    return apply ? std::optional<RtFluid::PicSimulationSettings>(settings) : std::nullopt;
 }
 
 void FluidParticleTest::DrawControls(const std::function<std::optional<std::uint64_t>()>& startCapture)
@@ -540,6 +545,56 @@ bool FluidParticleTest::CheckControls(std::uint64_t frame, bool checkWaterModes)
     return m_paused;
 }
 
+void FluidParticleTest::InitializePlayback(RtPbrSurveyEngine& renderer, bool paused)
+{
+    if (!SupportsWaterMesh() && m_waterMode == 2)
+        m_waterMode = 1;
+    m_waitingToStart = false;
+    m_paused = paused;
+    m_playbackFrame = 0;
+    m_stepRequested = false;
+    m_resetRequested = true;
+    m_completedSteps = 0;
+    m_elapsedSeconds = 0.0f;
+    renderer.SetFluidGpuProducers(
+        [this](ID3D12GraphicsCommandList& commands) { return RecordSimulation(commands); },
+        [this](UINT field, ID3D12GraphicsCommandList& commands, ID3D12Resource& particles,
+               ID3D12Resource& args, UINT capacity)
+        { RecordDebugOutput(field, commands, particles, args, capacity); });
+    renderer.SetParticleGpuProducer([this](ID3D12GraphicsCommandList& commands, ID3D12Resource& particles,
+                                           ID3D12Resource& args, UINT capacity)
+    {
+        m_simulation.RecordRenderOutput(commands, particles, args, capacity);
+    });
+
+    RtPbrSurvey::ParticleSystemSettings particles;
+    particles.enabled = true;
+    particles.capacity = m_settings.particleCount;
+    renderer.SetParticleSystem(particles);
+}
+
+void FluidParticleTest::ReplaceSimulation(RtPbrSurveyEngine& renderer, RtFluid::PicSimulation&& simulation)
+{
+    // The host has drained the GPU and rebuilt the scene before replacing resources.
+    SetConfiguration(simulation.Settings());
+    m_simulation = std::move(simulation);
+    InitializePlayback(renderer, true);
+}
+
+bool FluidParticleTest::CheckConfigurationApply(std::uint64_t frame, const RtFluid::PicSimulationSettings& custom)
+{
+    if (frame < 6)
+        return true;
+    const auto expected = frame < 20 ? custom : RtFluid::PicSimulationSettings{};
+    const std::uint64_t steps = frame > 10 && frame < 20 ? 1 : 0;
+    if (!m_paused || m_waitingToStart || m_settings != expected ||
+        m_simulation.Settings() != expected || m_completedSteps != steps)
+        return false;
+    if (frame == 10)
+        RequestStep();
+    return true;
+}
+
 bool FluidParticleTest::Update(RtPbrSurveyEngine& renderer, ID3D12Device* device, bool active, bool advance,
                                float frameSeconds, bool scriptedCapture)
 {
@@ -553,30 +608,7 @@ bool FluidParticleTest::Update(RtPbrSurveyEngine& renderer, ID3D12Device* device
             m_simulation = std::move(simulation);
         }
 
-        if (!SupportsWaterMesh() && m_waterMode == 2)
-            m_waterMode = 1;
-        m_waitingToStart = false;
-        m_paused = !scriptedCapture;
-        m_playbackFrame = 0;
-        m_stepRequested = false;
-        m_resetRequested = true;
-        m_completedSteps = 0;
-        m_elapsedSeconds = 0.0f;
-        renderer.SetFluidGpuProducers(
-            [this](ID3D12GraphicsCommandList& commands) { return RecordSimulation(commands); },
-            [this](UINT field, ID3D12GraphicsCommandList& commands, ID3D12Resource& particles,
-                   ID3D12Resource& args, UINT capacity)
-            { RecordDebugOutput(field, commands, particles, args, capacity); });
-        renderer.SetParticleGpuProducer([this](ID3D12GraphicsCommandList& commands, ID3D12Resource& particles,
-                                               ID3D12Resource& args, UINT capacity)
-        {
-            m_simulation.RecordRenderOutput(commands, particles, args, capacity);
-        });
-
-        RtPbrSurvey::ParticleSystemSettings particles;
-        particles.enabled = true;
-        particles.capacity = m_settings.particleCount;
-        renderer.SetParticleSystem(particles);
+        InitializePlayback(renderer, !scriptedCapture);
     }
     else if (!active && m_active)
     {

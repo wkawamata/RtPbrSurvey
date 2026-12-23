@@ -5,6 +5,7 @@
 #include "Renderer/fluid/WaterMeshPass.h"
 #include <functional>
 #include <optional>
+#include <string>
 
 class RtPbrSurveyEngine;
 
@@ -21,7 +22,9 @@ class FluidParticleTest
 {
 public:
     static void BuildScene(Engine::SceneBuilder& builder, const RtFluid::PicSimulationSettings& settings);
-    void DrawConfiguration();
+    std::optional<RtFluid::PicSimulationSettings> DrawConfiguration(bool allowApply, const std::string& status);
+    void ReplaceSimulation(RtPbrSurveyEngine& renderer, RtFluid::PicSimulation&& simulation);
+    bool CheckConfigurationApply(std::uint64_t frame, const RtFluid::PicSimulationSettings& custom);
     void SetConfiguration(const RtFluid::PicSimulationSettings& settings);
     const RtFluid::PicSimulationSettings& Configuration() const { return m_settings; }
     bool SupportsWaterMesh() const;
@@ -47,6 +50,7 @@ public:
                 float frameSeconds, bool scriptedCapture);
 
 private:
+    void InitializePlayback(RtPbrSurveyEngine& renderer, bool paused);
     void TogglePlayback(const std::function<std::optional<std::uint64_t>()>& startCapture);
     void SetPaused(bool paused);
     void RequestStep();
@@ -68,6 +72,7 @@ private:
     };
 
     RtFluid::PicSimulationSettings m_settings;
+    RtFluid::PicSimulationSettings m_draftSettings;
     RtFluid::PicSimulation m_simulation;
     int m_waterMode = 1;
     std::array<bool, 6> m_debugEnabled = {};

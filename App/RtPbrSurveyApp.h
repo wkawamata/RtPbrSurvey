@@ -149,6 +149,9 @@ private:
     bool IsAutomatedCaptureBlocking() const;
     void DrawCaptureSessionUi();
     bool DrawParticleTestUi();
+#ifdef RTPBRSURVEY_WITH_RTFLUID
+    bool ApplyFluidConfiguration(const RtFluid::PicSimulationSettings& settings);
+#endif
     void UpdateParticleTestLines();
     void ClearParticleTestLines();
     void UpdateParticleTestBillboards();
@@ -319,6 +322,8 @@ private:
     GraphicsDevice m_graphicsDevice;
 #ifdef RTPBRSURVEY_WITH_RTFLUID
     App::FluidParticleTest m_fluidParticleTest;
+    std::optional<RtFluid::PicSimulationSettings> m_pendingFluidConfiguration;
+    std::string m_fluidConfigurationStatus;
 #endif
     ComPtr<ID3D12DescriptorHeap> m_imguiHeap;
     Engine::ImGuiSystem m_imguiSystem;

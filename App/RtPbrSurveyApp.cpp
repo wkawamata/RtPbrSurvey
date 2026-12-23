@@ -1980,12 +1980,24 @@ bool RtPbrSurveyApp::DrawParticleTestUi()
     bool changed = false;
     ImGui::SetNextWindowPos(ImVec2(475.0f, 60.0f), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(410.0f, 0.0f), ImGuiCond_FirstUseEver);
-    if (ImGui::Begin("Particle Test###ParticleTestControls"))
+    const char* title = "Particle Test###ParticleTestControls";
+#ifdef RTPBRSURVEY_WITH_RTFLUID
+    if (m_loadedScene == m_fluidParticleTestScene)
+        title = "Fluid Simulation###ParticleTestControls";
+#endif
+    if (ImGui::Begin(title))
     {
         const bool pathTracing = m_renderingPath == RtPbrSurveyEngine::RenderingPath::PathTracing;
 #ifdef RTPBRSURVEY_WITH_RTFLUID
         if (m_loadedScene == m_fluidParticleTestScene)
         {
+            const bool allowApply = !m_pendingFluidConfiguration && !IsCaptureWorkPending() &&
+                                    m_captureRequestGate.GetPendingAction() == RtPbrSurvey::PendingHostAction::None;
+            if (const auto settings = m_fluidParticleTest.DrawConfiguration(allowApply, m_fluidConfigurationStatus))
+            {
+                m_pendingFluidConfiguration = *settings;
+                m_fluidConfigurationStatus = "Applying...";
+            }
             m_fluidParticleTest.DrawControls([this]() -> std::optional<std::uint64_t>
             {
                 if (!RtPbrSurvey::CaptureSessionUi::IsActive(m_sceneRenderer.GetCaptureSessionStatus()))
@@ -4965,9 +4977,58 @@ void RtPbrSurveyApp::InitializeImGui()
                              RtPbrSurveyEngine::kSwapChainFormat);
 }
 
+#ifdef RTPBRSURVEY_WITH_RTFLUID
+bool RtPbrSurveyApp::ApplyFluidConfiguration(const RtFluid::PicSimulationSettings& settings)
+{
+    if (m_appMode != AppMode::Running || m_loadedScene != m_fluidParticleTestScene ||
+        !settings.IsValid())
+        return false;
+
+    // Allocate before mutating the current scene, so allocation failure leaves it usable.
+    RtFluid::PicSimulation simulation;
+    if (FAILED(simulation.Initialize(m_graphicsDevice.Device(), settings)))
+        return false;
+    m_fluidParticleTest.SetConfiguration(settings);
+    LoadSceneCpuData(m_loadedSceneIndex, false);
+    // ReloadSceneResources waits for outstanding GPU work before releasing old geometry.
+    m_sceneRenderer.ReloadSceneResources(LoadedScene().GetScene());
+    m_sceneResourcesLoaded = true;
+    m_sceneRenderer.SetDisplayInstanceCount(m_displayInstanceCount);
+    m_fluidParticleTest.ReplaceSimulation(m_sceneRenderer.EngineForDebugTools(), std::move(simulation));
+    m_framePaused = false;
+    m_forwardStepRequested = false;
+    return true;
+}
+#endif
+
 void RtPbrSurveyApp::UpdateUiFrame()
 {
     PollMenuSceneLoad();
+#ifdef RTPBRSURVEY_WITH_RTFLUID
+    RtFluid::PicSimulationSettings applyCheckSettings;
+    if (m_commandLineOptions.checkFluidApply)
+    {
+        applyCheckSettings.particleCount = 4097;
+        applyCheckSettings.cells = {24, 18, 16};
+        applyCheckSettings.cellSpacing = 0.06f;
+        applyCheckSettings.gravity = {0.0f, -6.0f, 0.0f};
+        applyCheckSettings.timeStep = 1.0f / 180.0f;
+        if (m_automationFrameCounter == 6)
+            m_pendingFluidConfiguration = applyCheckSettings;
+        else if (m_automationFrameCounter == 20)
+            m_pendingFluidConfiguration = RtFluid::PicSimulationSettings{};
+    }
+    if (m_pendingFluidConfiguration)
+    {
+        const bool canApply = m_commandLineOptions.checkFluidApply ||
+            (!IsCaptureWorkPending() && m_captureRequestGate.GetPendingAction() == RtPbrSurvey::PendingHostAction::None);
+        const bool applied = canApply && ApplyFluidConfiguration(*m_pendingFluidConfiguration);
+        m_pendingFluidConfiguration.reset();
+        m_fluidConfigurationStatus = applied ? "Applied. Simulation paused." : "Apply failed.";
+        if (!applied && m_commandLineOptions.checkFluidApply)
+            FailAutomatedCapture("Fluid configuration apply failed.");
+    }
+#endif
     const auto thumbnailPlan =
         m_debugTextureThumbnailScheduler.BuildFramePlan(m_debugTextureThumbnailFrameIndex++);
     const bool hasThumbnail = std::any_of(thumbnailPlan.begin(),
@@ -5143,6 +5204,11 @@ void RtPbrSurveyApp::UpdateUiFrame()
     const bool fluidActivated = m_fluidParticleTest.Update(
         m_sceneRenderer.EngineForDebugTools(), m_graphicsDevice.Device(), useGpuBox, !m_framePaused,
         ImGui::GetIO().DeltaTime, scriptedCapture);
+    if (m_commandLineOptions.checkFluidApply &&
+        !m_fluidParticleTest.CheckConfigurationApply(m_automationFrameCounter, applyCheckSettings))
+    {
+        FailAutomatedCapture("Fluid configuration apply check: unexpected settings, pause state or steps.");
+    }
     if (m_commandLineOptions.checkFluidCaptureWait &&
         !m_fluidParticleTest.CheckCaptureWait(fluidActivated, m_sceneRenderer.GetCaptureSessionStatus().acceptedFrameCount))
     {
