@@ -485,6 +485,15 @@ void RtPbrSurveyApp::OnInit()
     crashLog.Record("graphics.init.begin");
     m_graphicsDevice.Initialize(deviceDesc);
     crashLog.Record("graphics.init.end");
+#ifdef RTPBRSURVEY_WITH_RTFLUID
+    if (m_commandLineOptions.fluidConfiguration)
+    {
+        const std::string error = App::FluidParticleTest::CheckMemoryBudget(
+            m_graphicsDevice.Device(), m_graphicsDevice.DxgiFactory(), m_fluidParticleTest.Configuration());
+        if (!error.empty())
+            throw std::invalid_argument(error);
+    }
+#endif
 
     // Open debug log file and query ID3D12InfoQueue for D3D12 message capture.
     if (!m_commandLineOptions.logFilePath.empty())
@@ -3634,7 +3643,7 @@ void RtPbrSurveyApp::CreateSampleScenes()
         settings.gravity = {values[5], values[6], values[7]};
         settings.timeStep = values[8];
         if (!settings.IsValid())
-            throw std::invalid_argument("Invalid -FluidConfig settings.");
+            throw std::invalid_argument(settings.ValidationError());
         m_fluidParticleTest.SetConfiguration(settings);
     }
     m_sampleScenes.push_back(std::make_unique<ParticleTestScene>(m_fluidParticleTest.Configuration()));
@@ -5008,10 +5017,20 @@ bool RtPbrSurveyApp::ApplyFluidConfiguration(const RtFluid::PicSimulationSetting
         !settings.IsValid())
         return false;
 
+    m_fluidConfigurationStatus = App::FluidParticleTest::CheckMemoryBudget(
+        m_graphicsDevice.Device(), m_graphicsDevice.DxgiFactory(), settings);
+    if (!m_fluidConfigurationStatus.empty())
+        return false;
+
     // Allocate before mutating the current scene, so allocation failure leaves it usable.
     RtFluid::PicSimulation simulation;
-    if (FAILED(simulation.Initialize(m_graphicsDevice.Device(), settings)))
+    const HRESULT result = simulation.Initialize(m_graphicsDevice.Device(), settings);
+    if (FAILED(result))
+    {
+        m_fluidConfigurationStatus = result == E_OUTOFMEMORY ?
+            "GPU allocation failed. Reduce grid resolution or particles." : "Failed to initialize GPU simulation.";
         return false;
+    }
     const Engine::CameraState camera = LoadedScene().GetScene().camera;
     m_fluidParticleTest.SetConfiguration(settings);
     LoadedScene().Load();
@@ -5067,6 +5086,7 @@ void RtPbrSurveyApp::UpdateUiFrame()
             (!IsCaptureWorkPending() && m_captureRequestGate.GetPendingAction() == RtPbrSurvey::PendingHostAction::None);
         const Engine::CameraState previousCamera = m_loadedScene ? m_loadedScene->GetScene().camera : Engine::CameraState{};
         const auto previousCameraMode = m_debugCamera.GetMode();
+        m_fluidConfigurationStatus.clear();
         const bool applied = canApply && ApplyFluidConfiguration(*m_pendingFluidConfiguration);
         if (applied && m_commandLineOptions.checkFluidApply)
         {
@@ -5088,7 +5108,10 @@ void RtPbrSurveyApp::UpdateUiFrame()
                 FailAutomatedCapture("Fluid configuration apply changed the camera.");
         }
         m_pendingFluidConfiguration.reset();
-        m_fluidConfigurationStatus = applied ? "Applied. Simulation paused." : "Apply failed.";
+        if (applied)
+            m_fluidConfigurationStatus = "Applied. Simulation paused.";
+        else if (m_fluidConfigurationStatus.empty())
+            m_fluidConfigurationStatus = "Apply unavailable. Current simulation retained.";
         if (!applied && m_commandLineOptions.checkFluidApply)
             FailAutomatedCapture("Fluid configuration apply failed.");
     }

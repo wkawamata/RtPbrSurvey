@@ -8,6 +8,7 @@
 #include <string>
 
 class RtPbrSurveyEngine;
+struct IDXGIFactory4;
 
 namespace Engine
 {
@@ -23,6 +24,8 @@ class FluidParticleTest
 public:
     static void BuildScene(Engine::SceneBuilder& builder, const RtFluid::PicSimulationSettings& settings);
     std::optional<RtFluid::PicSimulationSettings> DrawConfiguration(bool allowApply, const std::string& status);
+    static std::string CheckMemoryBudget(ID3D12Device* device, IDXGIFactory4* factory,
+                                         const RtFluid::PicSimulationSettings& settings);
     void ReplaceSimulation(RtPbrSurveyEngine& renderer, RtFluid::PicSimulation&& simulation);
     bool CheckConfigurationApply(std::uint64_t frame, const RtFluid::PicSimulationSettings& custom);
     void SetConfiguration(const RtFluid::PicSimulationSettings& settings);

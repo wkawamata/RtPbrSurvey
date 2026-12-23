@@ -8,6 +8,8 @@
 #include "imgui.h"
 
 #include <algorithm>
+#include <cmath>
+#include <dxgi1_6.h>
 
 namespace App
 {
@@ -113,6 +115,68 @@ Engine::WaterMeshSettings FluidParticleTest::WaterSettings() const
     return settings;
 }
 
+std::string FluidParticleTest::CheckMemoryBudget(ID3D12Device* device, IDXGIFactory4* factory,
+                                                  const RtFluid::PicSimulationSettings& settings)
+{
+    if (const char* error = settings.ValidationError())
+        return error;
+    Engine::WaterMeshSettings water;
+    for (unsigned int axis = 0; axis < 3; ++axis)
+        water.nodes[axis] = (settings.cells[axis] * 3 + 1) / 2 + 3;
+
+    // Include the worst-case debug displays and PT buffers even when SSFR is selected.
+    const UINT64 particles = settings.particleCount;
+    const UINT64 cells = settings.CellCount();
+    const UINT64 faces = settings.FaceStride();
+    const UINT64 nodes = water.NodeCount();
+    UINT64 bytes = 36 * particles + 28 * cells + 48 * faces;
+    bytes += sizeof(RtPbrSurvey::ParticleGpuData) * (3 * particles + 4 * cells + nodes);
+    bytes += 8 * nodes + 12ull * water.VertexCount();
+    // Committed buffer alignment and miscellaneous small buffers.
+    bytes += 64ull * D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+
+    Microsoft::WRL::ComPtr<ID3D12Device5> rayDevice;
+    if (SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&rayDevice))))
+    {
+        D3D12_FEATURE_DATA_D3D12_OPTIONS5 options{};
+        if (SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options, sizeof(options))) &&
+            options.RaytracingTier != D3D12_RAYTRACING_TIER_NOT_SUPPORTED)
+        {
+            D3D12_RAYTRACING_GEOMETRY_DESC geometry{};
+            geometry.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
+            geometry.Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
+            geometry.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
+            geometry.Triangles.VertexCount = water.VertexCount();
+            geometry.Triangles.VertexBuffer.StrideInBytes = 12;
+            D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS input{};
+            input.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
+            input.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD;
+            input.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
+            input.NumDescs = 1;
+            input.pGeometryDescs = &geometry;
+            D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO sizes{};
+            rayDevice->GetRaytracingAccelerationStructurePrebuildInfo(&input, &sizes);
+            bytes += sizes.ResultDataMaxSizeInBytes + sizes.ScratchDataSizeInBytes;
+            input.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;
+            input.InstanceDescs = 0;
+            rayDevice->GetRaytracingAccelerationStructurePrebuildInfo(&input, &sizes);
+            bytes += sizes.ResultDataMaxSizeInBytes + sizes.ScratchDataSizeInBytes;
+        }
+    }
+
+    Microsoft::WRL::ComPtr<IDXGIAdapter3> adapter;
+    DXGI_QUERY_VIDEO_MEMORY_INFO memory{};
+    if (FAILED(factory->EnumAdapterByLuid(device->GetAdapterLuid(), IID_PPV_ARGS(&adapter))) ||
+        FAILED(adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &memory)))
+        return "Unable to query the GPU memory budget. Apply cancelled.";
+    const UINT64 available = memory.Budget > memory.CurrentUsage ? memory.Budget - memory.CurrentUsage : 0;
+    // Reserve headroom for other renderer allocations and budget fluctuations.
+    if (bytes > available - available / 5)
+        return "Insufficient GPU memory budget (estimated " + std::to_string((bytes + 1048575) / 1048576) +
+               " MiB, available " + std::to_string(available / 1048576) + " MiB). Reduce grid resolution or particles.";
+    return {};
+}
+
 void FluidParticleTest::SetConfiguration(const RtFluid::PicSimulationSettings& settings)
 {
     if (!settings.IsValid() || settings == m_settings)
@@ -151,7 +215,19 @@ std::optional<RtFluid::PicSimulationSettings> FluidParticleTest::DrawConfigurati
         settings = {};
     const auto extent = settings.Extent();
     ImGui::Text("Domain: %.3f x %.3f x %.3f m", extent[0], extent[1], extent[2]);
-    ImGui::BeginDisabled(!allowApply || !settings.IsValid());
+    const char* validationError = settings.ValidationError();
+    if (validationError)
+        ImGui::TextWrapped("%s", validationError);
+    else
+    {
+        ImGui::Text("Cells: %u", settings.CellCount());
+        const float gravity = std::sqrt(settings.gravity[0] * settings.gravity[0] +
+                                        settings.gravity[1] * settings.gravity[1] +
+                                        settings.gravity[2] * settings.gravity[2]);
+        if (gravity * settings.timeStep * settings.timeStep > settings.cellSpacing)
+            ImGui::TextWrapped("Warning: gravity alone can move a particle more than one cell per step. Reduce the time step.");
+    }
+    ImGui::BeginDisabled(!allowApply || validationError != nullptr);
     const bool apply = ImGui::Button("Apply");
     ImGui::EndDisabled();
     if (!status.empty())
