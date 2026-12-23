@@ -3,6 +3,8 @@
 #ifdef RTPBRSURVEY_WITH_RTFLUID
 #include <RtFluid/PicSimulation.h>
 #include "Renderer/fluid/WaterMeshPass.h"
+#include <functional>
+#include <optional>
 
 class RtPbrSurveyEngine;
 
@@ -19,7 +21,8 @@ class FluidParticleTest
 {
 public:
     static void BuildScene(Engine::SceneBuilder& builder);
-    void DrawControls(bool rasterRendering);
+    void DrawControls(const std::function<std::optional<std::uint64_t>()>& startCapture);
+    void UpdatePlaybackWait(bool recording, bool preparing, std::uint64_t acceptedFrames);
     void SetDisplay(int display);
     void SetWaterMode(int mode) { m_waterMode = mode; }
     int WaterMode() const { return m_waterMode; }
@@ -34,11 +37,13 @@ public:
     void SetDensityGridVisible(bool visible) { m_densityGridVisible = visible; }
     bool Active() const { return m_active; }
     bool CheckControls(std::uint64_t frame, bool checkWaterModes);
+    bool CheckCaptureWait(bool activated, std::uint64_t acceptedFrames);
     // Returns true when the GPU PIC scene was activated this frame.
     bool Update(RtPbrSurveyEngine& renderer, ID3D12Device* device, bool active, bool advance,
                 float frameSeconds, bool scriptedCapture);
 
 private:
+    void TogglePlayback(const std::function<std::optional<std::uint64_t>()>& startCapture);
     void SetPaused(bool paused);
     void RequestStep();
     void RequestReset();
@@ -59,8 +64,8 @@ private:
     };
 
     RtFluid::PicSimulation m_simulation;
-    int m_waterMode = 0;
-    std::array<bool, 6> m_debugEnabled = {true, false, false, false, false, false};
+    int m_waterMode = 1;
+    std::array<bool, 6> m_debugEnabled = {};
     bool m_debugDepthTest = true;
     bool m_overlaySupported = true;
     unsigned int m_checkedDebugMask = 0;
@@ -101,7 +106,13 @@ private:
     float m_densityGridWidth = 1.0f;
     float m_densityGridColor[4] = {0.45f, 0.55f, 0.7f, 0.35f};
     bool m_active = false;
-    bool m_paused = false;
+    bool m_paused = true;
+    bool m_autoCapture = false;
+    bool m_waitEnabled = true;
+    bool m_waitingToStart = false;
+    int m_waitFrames = 60;
+    int m_waitFramesRemaining = 0;
+    std::uint64_t m_captureStartFrame = 0;
     int m_playbackDivisor = 1;
     int m_playbackFrame = 0;
     bool m_stepRequested = false;

@@ -80,10 +80,24 @@ public:
     void Reset() override
     {
         Engine::Scene& scene = m_builder.GetScene();
-        scene.camera.pos = m_fluid ? DirectX::XMFLOAT3{1.45f, 1.35f, 2.65f}
-                                   : DirectX::XMFLOAT3{0.0f, 0.0f, 5.5f};
-        scene.camera.gazePoint = {0.0f, m_fluid ? 0.45f : 0.0f, 0.0f};
+        scene.camera = {};
         scene.camera.fov = 50.0f;
+        if (m_fluid)
+        {
+            // Initial Dam Break camera from Evaluation Cases / Fluid02.
+            scene.camera.pos = {-0.030105235f, 1.064844251f, 4.180840969f};
+            scene.camera.rot = {0.135436386f, -3.150922775f, -0.000000053274306f};
+            scene.camera.up = {0.001259695f, 0.990842521f, -0.135016844f};
+            const auto rotation = DirectX::XMMatrixRotationRollPitchYaw(
+                scene.camera.rot.x, scene.camera.rot.y, scene.camera.rot.z);
+            const auto forward = DirectX::XMVector3TransformNormal(
+                DirectX::XMVectorSet(0.0f, 0.0f, 1.0f, 0.0f), rotation);
+            DirectX::XMStoreFloat3(&scene.camera.gazePoint, DirectX::XMLoadFloat3(&scene.camera.pos) + forward);
+        }
+        else
+        {
+            scene.camera.pos = {0.0f, 0.0f, 5.5f};
+        }
     }
 
     void Update(float, const Engine::SampleSceneUpdateContext&) override
@@ -349,6 +363,11 @@ _Use_decl_annotations_ void RtPbrSurveyApp::ParseCommandLineArgs(WCHAR* argv[], 
                 "-PathTracingHistoryValidation requires -SceneFile and -LogToFile, "
                 "and is mutually exclusive with other capture automation.");
         }
+    }
+    if (m_commandLineOptions.checkFluidCaptureWait &&
+        (!m_commandLineOptions.captureSessionEnabled || m_commandLineOptions.captureSessionFrameLimit < 66))
+    {
+        throw std::invalid_argument("-CheckFluidCaptureWait requires a Capture Session of at least 66 frames.");
     }
     if (m_commandLineOptions.captureSessionEnabled)
     {
@@ -1954,7 +1973,21 @@ bool RtPbrSurveyApp::DrawParticleTestUi()
 #ifdef RTPBRSURVEY_WITH_RTFLUID
         if (m_loadedScene == m_fluidParticleTestScene)
         {
-            m_fluidParticleTest.DrawControls(!pathTracing);
+            m_fluidParticleTest.DrawControls([this]() -> std::optional<std::uint64_t>
+            {
+                if (!RtPbrSurvey::CaptureSessionUi::IsActive(m_sceneRenderer.GetCaptureSessionStatus()))
+                {
+                    ApplyCaptureSessionUiAction(RtPbrSurvey::CaptureSessionUiAction::Start);
+                }
+                const auto& status = m_sceneRenderer.GetCaptureSessionStatus();
+                if (status.state == RtPbrSurvey::CaptureSessionState::Delaying ||
+                    status.state == RtPbrSurvey::CaptureSessionState::Warmup ||
+                    status.state == RtPbrSurvey::CaptureSessionState::Recording)
+                {
+                    return status.acceptedFrameCount;
+                }
+                return std::nullopt;
+            });
             ImGui::End();
             return changed;
         }
@@ -3585,7 +3618,8 @@ void RtPbrSurveyApp::LoadSceneCpuData(int sceneIndex, bool cpuDataLoaded)
 #ifdef RTPBRSURVEY_WITH_RTFLUID
         if (m_loadedScene == m_fluidParticleTestScene)
         {
-            target = camera.gazePoint;
+            // Dam Break supplies a complete FreeLook camera pose.
+            return;
         }
 #endif
         const XMVECTOR camPos = XMLoadFloat3(&camera.pos);
@@ -5071,8 +5105,23 @@ void RtPbrSurveyApp::UpdateUiFrame()
     }
     const bool scriptedCapture = m_commandLineOptions.autoSelectParticleTest &&
                                  !m_commandLineOptions.capturePath.empty();
-    m_fluidParticleTest.Update(m_sceneRenderer.EngineForDebugTools(), m_graphicsDevice.Device(),
-                               useGpuBox, !m_framePaused, ImGui::GetIO().DeltaTime, scriptedCapture);
+    if (fluidParticleTestActive)
+    {
+        const auto& capture = m_sceneRenderer.GetCaptureSessionStatus();
+        m_fluidParticleTest.UpdatePlaybackWait(
+            capture.state == RtPbrSurvey::CaptureSessionState::Recording,
+            capture.state == RtPbrSurvey::CaptureSessionState::Delaying ||
+                capture.state == RtPbrSurvey::CaptureSessionState::Warmup,
+            capture.acceptedFrameCount);
+    }
+    const bool fluidActivated = m_fluidParticleTest.Update(
+        m_sceneRenderer.EngineForDebugTools(), m_graphicsDevice.Device(), useGpuBox, !m_framePaused,
+        ImGui::GetIO().DeltaTime, scriptedCapture);
+    if (m_commandLineOptions.checkFluidCaptureWait &&
+        !m_fluidParticleTest.CheckCaptureWait(fluidActivated, m_sceneRenderer.GetCaptureSessionStatus().acceptedFrameCount))
+    {
+        FailAutomatedCapture("Fluid capture wait check: unexpected playback state or step count.");
+    }
     if (m_commandLineOptions.checkFluidSimulationControls &&
         !m_fluidParticleTest.CheckControls(m_automationFrameCounter, m_commandLineOptions.fluidField == 6))
     {

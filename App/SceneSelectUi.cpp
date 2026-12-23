@@ -14,6 +14,11 @@ void DrawSceneSelectUi(RtPbrSurveyApp& app, bool& evaluationCasesWindowOpen)
 {
     ImGui::SetNextWindowSize(ImVec2(360, 400), ImGuiCond_FirstUseEver);
     ImGui::Begin("Top Menu");
+    bool vsync = app.m_sceneRenderer.EngineForDebugTools().VSyncEnabled();
+    if (ImGui::Checkbox("VSync", &vsync))
+    {
+        app.m_sceneRenderer.EngineForDebugTools().SetVSyncEnabled(vsync);
+    }
     ImGui::Checkbox("Evaluation Cases", &evaluationCasesWindowOpen);
 
     if (ImGui::Button("Scene Editor"))
@@ -35,7 +40,7 @@ void DrawSceneSelectUi(RtPbrSurveyApp& app, bool& evaluationCasesWindowOpen)
     static int sectionIndex = 0;
     const int prevSelectedSceneIndex = app.m_selectedSceneIndex;
 
-    if (ImGui::CollapsingHeader("Saved Scenes", ImGuiTreeNodeFlags_DefaultOpen))
+    if (ImGui::TreeNode("Saved Scenes"))
     {
         if (ImGui::Button("Refresh##SavedScenes"))
         {
@@ -65,6 +70,7 @@ void DrawSceneSelectUi(RtPbrSurveyApp& app, bool& evaluationCasesWindowOpen)
         {
             ImGui::TextWrapped("Load failed: %s", loadError.c_str());
         }
+        ImGui::TreePop();
     }
     ImGui::Separator();
 
@@ -184,7 +190,7 @@ void DrawSceneSelectUi(RtPbrSurveyApp& app, bool& evaluationCasesWindowOpen)
             if (!shadowTestStarted)
             {
                 ImGui::Dummy(ImVec2(0.0f, 2.0f));
-                shadowTestOpen = ImGui::TreeNodeEx("Shadow Test", ImGuiTreeNodeFlags_DefaultOpen);
+                shadowTestOpen = ImGui::TreeNode("Shadow Test");
                 shadowTestStarted = true;
             }
             if (shadowTestOpen)
@@ -199,6 +205,18 @@ void DrawSceneSelectUi(RtPbrSurveyApp& app, bool& evaluationCasesWindowOpen)
                 ImGui::TreePop();
                 shadowTestOpen = false;
             }
+#ifdef RTPBRSURVEY_WITH_RTFLUID
+            if (app.m_sampleScenes[static_cast<size_t>(i)].get() == app.m_fluidParticleTestScene)
+            {
+                ImGui::Dummy(ImVec2(0.0f, 2.0f));
+                if (ImGui::TreeNodeEx("RtFluidSurvey", ImGuiTreeNodeFlags_DefaultOpen))
+                {
+                    ImGui::RadioButton("Dam Break", &app.m_selectedSceneIndex, i);
+                    ImGui::TreePop();
+                }
+                continue;
+            }
+#endif
             ImGui::RadioButton(sceneName, &app.m_selectedSceneIndex, i);
         }
     }

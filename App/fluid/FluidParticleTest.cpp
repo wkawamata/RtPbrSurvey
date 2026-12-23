@@ -96,19 +96,23 @@ void FluidParticleTest::BuildScene(Engine::SceneBuilder& builder)
     }
 }
 
-void FluidParticleTest::DrawControls(bool /*rasterRendering*/)
+void FluidParticleTest::DrawControls(const std::function<std::optional<std::uint64_t>()>& startCapture)
 {
     ImGui::Text("GPU PIC: %u particles, %.0f steps/s", RtFluid::PicSimulation::ParticleCount,
                 1.0 / RtFluid::PicSimulation::FixedStepSeconds);
 
-    const float playPauseWidth = ImGui::CalcTextSize("Pause").x + 2.0f * ImGui::GetStyle().FramePadding.x;
-    if (ImGui::Button(m_paused ? "Play###SimulationPlayback" : "Pause###SimulationPlayback", ImVec2(playPauseWidth, 0.0f)))
+    const float playPauseWidth = ImGui::CalcTextSize("Wait for start").x + 2.0f * ImGui::GetStyle().FramePadding.x;
+    const char* playbackLabel = m_waitingToStart ? "Wait for start###SimulationPlayback" :
+                                m_paused ? "Start###SimulationPlayback" : "Playing###SimulationPlayback";
+    ImGui::BeginDisabled(m_waitingToStart);
+    if (ImGui::Button(playbackLabel, ImVec2(playPauseWidth, 0.0f)))
     {
-        SetPaused(!m_paused);
+        TogglePlayback(startCapture);
     }
+    ImGui::EndDisabled();
     ImGui::SameLine();
 
-    ImGui::BeginDisabled(!m_paused);
+    ImGui::BeginDisabled(!m_paused || m_waitingToStart);
     if (ImGui::Button("Step 1/120 s"))
     {
         RequestStep();
@@ -116,16 +120,32 @@ void FluidParticleTest::DrawControls(bool /*rasterRendering*/)
     ImGui::EndDisabled();
 
     ImGui::SameLine();
-    if (ImGui::Button("Reset GPU particles"))
+    if (ImGui::Button("Reset"))
     {
         RequestReset();
     }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(m_waitingToStart);
+    ImGui::Checkbox("AutoCapture", &m_autoCapture);
+    if (ImGui::IsItemHovered())
+    {
+        ImGui::SetTooltip("Start Capture Session (F8) before simulation playback.");
+    }
+    ImGui::SameLine();
+    ImGui::Checkbox("Wait", &m_waitEnabled);
+    ImGui::EndDisabled();
 
     int playbackDivisor = m_playbackDivisor;
     if (ImGui::SliderInt("Playback speed", &playbackDivisor, 1, 16,
                          "1/%d", ImGuiSliderFlags_AlwaysClamp))
     {
         SetPlaybackDivisor(playbackDivisor);
+    }
+    if (m_waitEnabled)
+    {
+        ImGui::BeginDisabled(m_waitingToStart);
+        ImGui::SliderInt("Wait Frame", &m_waitFrames, 0, 600, "%d", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::EndDisabled();
     }
 
     ImGui::Text("Steps: %llu  |  Time: %.6f s", static_cast<unsigned long long>(m_completedSteps),
@@ -325,6 +345,77 @@ bool FluidParticleTest::CheckPlaybackSpeed(std::uint64_t frame) const
     return m_active && !m_paused && m_completedSteps == expected;
 }
 
+void FluidParticleTest::TogglePlayback(const std::function<std::optional<std::uint64_t>()>& startCapture)
+{
+    if (!m_paused)
+    {
+        SetPaused(true);
+    }
+    else if (m_autoCapture)
+    {
+        if (const auto startFrame = startCapture())
+        {
+            m_captureStartFrame = *startFrame;
+            m_waitingToStart = true;
+        }
+    }
+    else if (m_waitEnabled && m_waitFrames > 0)
+    {
+        m_waitFramesRemaining = m_waitFrames;
+        m_waitingToStart = true;
+    }
+    else
+    {
+        SetPaused(false);
+    }
+}
+
+bool FluidParticleTest::CheckCaptureWait(bool activated, std::uint64_t acceptedFrames)
+{
+    if (activated)
+    {
+        if (!m_paused || m_completedSteps != 0 || acceptedFrames != 0)
+        {
+            return false;
+        }
+        m_autoCapture = true;
+        TogglePlayback([acceptedFrames]() -> std::optional<std::uint64_t> { return acceptedFrames; });
+    }
+    if (acceptedFrames < static_cast<std::uint64_t>(m_waitFrames))
+    {
+        return m_paused && m_waitingToStart && m_completedSteps == 0;
+    }
+    return !m_paused && !m_waitingToStart &&
+           (acceptedFrames < static_cast<std::uint64_t>(m_waitFrames + 5) || m_completedSteps > 0);
+}
+
+void FluidParticleTest::UpdatePlaybackWait(bool recording, bool preparing, std::uint64_t acceptedFrames)
+{
+    if (!m_waitingToStart)
+    {
+        return;
+    }
+    if (!m_autoCapture)
+    {
+        if (--m_waitFramesRemaining <= 0)
+        {
+            m_waitingToStart = false;
+            SetPaused(false);
+        }
+        return;
+    }
+    if (recording && acceptedFrames >= m_captureStartFrame &&
+        acceptedFrames - m_captureStartFrame >= static_cast<std::uint64_t>(m_waitEnabled ? m_waitFrames : 0))
+    {
+        m_waitingToStart = false;
+        SetPaused(false);
+    }
+    else if (!recording && !preparing)
+    {
+        m_waitingToStart = false;
+    }
+}
+
 void FluidParticleTest::SetPaused(bool paused)
 {
     m_paused = paused;
@@ -394,7 +485,8 @@ bool FluidParticleTest::Update(RtPbrSurveyEngine& renderer, ID3D12Device* device
             ThrowIfFailed(m_simulation.Initialize(device));
         }
 
-        m_paused = false;
+        m_waitingToStart = false;
+        m_paused = !scriptedCapture;
         m_playbackFrame = 0;
         m_stepRequested = false;
         m_resetRequested = true;

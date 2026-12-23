@@ -319,6 +319,11 @@ bool TryParseParticleTestOption(WCHAR* argv[], int argc, int& i, CommandLineOpti
         options.checkFluidSimulationControls = IsCommandLineArg(argv[i], L"-CheckFluidSimulationControls");
         options.checkFluidPlaybackSpeed = !options.checkFluidSimulationControls;
     }
+    else if (IsCommandLineArg(argv[i], L"-CheckFluidCaptureWait"))
+    {
+        options.autoSelectParticleTest = true;
+        options.checkFluidCaptureWait = true;
+    }
     else if (IsCommandLineArg(argv[i], L"-ShowFluidGrid"))
     {
         options.showFluidGrid = true;
