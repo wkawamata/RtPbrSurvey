@@ -108,9 +108,11 @@ Engine::WaterMeshSettings FluidParticleTest::WaterSettings() const
         settings.nodes[axis] = (m_settings.cells[axis] * 3 + 1) / 2 + 3;
     settings.offset = {settings.extent[0] / 2, 0, settings.extent[2] / 2};
     // Normalize the kernel sum to the reference water column's particle density.
-    const float volume = settings.extent[0] * settings.extent[1] * settings.extent[2];
+    const float volume = m_settings.InitialWaterVolume();
+    const RtFluid::PicSimulationSettings reference;
     const float supportRatio = WATER_RECONSTRUCTION_SUPPORT / settings.support;
-    settings.densityScale = (6144.0f / settings.particleCount) * (volume / (1.6f * 1.2f * 1.0f)) *
+    settings.densityScale = (float(reference.particleCount) / settings.particleCount) *
+                            (volume / reference.InitialWaterVolume()) *
                             supportRatio * supportRatio * supportRatio;
     return settings;
 }
@@ -221,6 +223,12 @@ std::optional<RtFluid::PicSimulationSettings> FluidParticleTest::DrawConfigurati
     else
     {
         ImGui::Text("Cells: %u", settings.CellCount());
+        const auto water = settings.InitialWaterExtent();
+        ImGui::Text("Initial water: %.3f x %.3f x %.3f m", water[0], water[1], water[2]);
+        ImGui::Text("Initial spacing: %.4f m", settings.InitialParticleSpacing());
+        ImGui::Text("Particles per liquid cell (avg): %.2f", settings.InitialParticlesPerCell());
+        if (settings.InitialParticlesPerCell() < 1.0f)
+            ImGui::TextWrapped("Warning: sparse initial particles may leave empty liquid cells.");
         const float gravity = std::sqrt(settings.gravity[0] * settings.gravity[0] +
                                         settings.gravity[1] * settings.gravity[1] +
                                         settings.gravity[2] * settings.gravity[2]);
