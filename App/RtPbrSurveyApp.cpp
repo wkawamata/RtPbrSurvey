@@ -5041,7 +5041,7 @@ void RtPbrSurveyApp::UpdateUiFrame()
         applyCheckSettings.cellSpacing = 0.06f;
         applyCheckSettings.gravity = {0.0f, -6.0f, 0.0f};
         applyCheckSettings.timeStep = 1.0f / 180.0f;
-        if (m_commandLineOptions.checkFluidDebugCounts)
+        if (m_commandLineOptions.checkFluidDebugCounts || m_commandLineOptions.checkFluidWaterApply)
         {
             applyCheckSettings.particleCount = 12289;
             applyCheckSettings.cells = {40, 30, 24};
@@ -5227,6 +5227,16 @@ void RtPbrSurveyApp::UpdateUiFrame()
                 m_fluidParticleTest.SetPlaybackDivisor(m_commandLineOptions.fluidPlaybackDivisor);
             if (m_commandLineOptions.fluidStride > 0)
                 m_fluidParticleTest.SetDisplayStride(m_commandLineOptions.fluidStride);
+        }
+        if (m_commandLineOptions.checkFluidWaterApply)
+        {
+            if (m_automationFrameCounter == 8)
+                m_fluidParticleTest.SetWaterMode(1);
+            else if (m_automationFrameCounter == 12)
+                m_fluidParticleTest.SetWaterMode(2);
+            const int expected = m_automationFrameCounter >= 8 && m_automationFrameCounter < 12 ? 1 : 2;
+            if (m_fluidParticleTest.WaterMode() != expected)
+                FailAutomatedCapture("Fluid water mode changed unexpectedly after Apply.");
         }
         const bool waterPathTracing = m_fluidParticleTest.WaterMode() == 2;
         const auto requested = waterPathTracing ? RtPbrSurveyEngine::RenderingPath::PathTracing :

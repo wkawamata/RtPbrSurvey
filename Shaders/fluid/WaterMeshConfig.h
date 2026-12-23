@@ -11,3 +11,6 @@
 #define WATER_RECONSTRUCTION_QUALITY 1
 #define WATER_RECONSTRUCTION_OFFSET_X 0.8f
 #define WATER_RECONSTRUCTION_OFFSET_Z 0.5f
+
+// Runtime density buffer header: dimensions, spacing, world-to-local offset, reserved.
+#define WATER_DENSITY_HEADER_UINTS 8

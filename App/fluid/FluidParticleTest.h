@@ -27,12 +27,12 @@ public:
     bool CheckConfigurationApply(std::uint64_t frame, const RtFluid::PicSimulationSettings& custom);
     void SetConfiguration(const RtFluid::PicSimulationSettings& settings);
     const RtFluid::PicSimulationSettings& Configuration() const { return m_settings; }
-    bool SupportsWaterMesh() const;
+
     void DrawControls(const std::function<std::optional<std::uint64_t>()>& startCapture);
     void UpdatePlaybackWait(bool recording, bool preparing, std::uint64_t acceptedFrames);
     void SetDisplay(int display);
-    void SetWaterMode(int mode) { m_waterMode = mode == 2 && !SupportsWaterMesh() ? 1 : mode; }
-    int WaterMode() const { return m_waterMode == 2 && !SupportsWaterMesh() ? 1 : m_waterMode; }
+    void SetWaterMode(int mode) { m_waterMode = mode; }
+    int WaterMode() const { return m_waterMode; }
     void SetDebugMask(unsigned int mask);
     unsigned int DebugMask() const;
     void SetPicGridVisible(bool visible) { m_picGridVisible = visible; }
@@ -50,6 +50,7 @@ public:
                 float frameSeconds, bool scriptedCapture);
 
 private:
+    Engine::WaterMeshSettings WaterSettings() const;
     void InitializePlayback(RtPbrSurveyEngine& renderer, bool paused);
     void TogglePlayback(const std::function<std::optional<std::uint64_t>()>& startCapture);
     void SetPaused(bool paused);

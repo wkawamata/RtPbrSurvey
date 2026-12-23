@@ -11,9 +11,9 @@ StructuredBuffer<Particle> particles : register(t0);
 RWStructuredBuffer<uint> density : register(u1);
 RWStructuredBuffer<float3> vertices : register(u2);
 RWByteAddressBuffer counter : register(u3);
-#define WATER_PARTICLE_POSITION(i) (particles[i].position + float3(WATER_RECONSTRUCTION_OFFSET_X, 0, WATER_RECONSTRUCTION_OFFSET_Z))
 #include "WaterMeshConfig.h"
-#include "WaterReconstruction.hlsli"
+#define WATER_RECONSTRUCTION_DYNAMIC 1
+#define WATER_PARTICLE_POSITION(i) (particles[i].position + reconstructionOffset)
 
 cbuffer MeshPreparation : register(b0)
 {
@@ -31,7 +31,19 @@ cbuffer MeshPreparation : register(b0)
     float4 densityHighColor;
     uint3 debugDimensions;
     uint debugPadding3;
+    uint3 reconstructionNodes;
+    uint reconstructionParticleCount;
+    float reconstructionSpacing;
+    float reconstructionSupport;
+    float reconstructionDensityScale;
+    uint reconstructionPadding;
+    float3 reconstructionOffset;
+    uint reconstructionPadding2;
+    float3 reconstructionExtent;
+    uint reconstructionPadding3;
 };
+
+#include "WaterReconstruction.hlsli"
 
 void SmoothDensity(uint id)
 {
@@ -77,22 +89,26 @@ void SmoothDensity(uint id)
 [numthreads(64,1,1)]
 void SmoothDensityPass(uint3 tid : SV_DispatchThreadID)
 {
-    if (tid.x < nodes.x * nodes.y * nodes.z)
+    const uint id = LinearThreadId(tid);
+    if (id < nodes.x * nodes.y * nodes.z)
     {
         if (preparationPhase == 1)
-            SmoothDensity(tid.x);
-        else
-            density[tid.x] = counter.Load(4 + tid.x * 4);
+            SmoothDensity(id);
+        else if (preparationPhase == 2)
+            density[densityBase + id] = counter.Load(4 + id * 4);
+        else if (preparationPhase == 3)
+            density[densityBase + id] = uint(round(density[densityBase + id] * reconstructionDensityScale));
     }
 }
 
 [numthreads(64,1,1)]
 void ClearVertices(uint3 tid : SV_DispatchThreadID)
 {
-    if (tid.x < MaxTriangles * 3)
+    const uint id = LinearThreadId(tid);
+    if (id < MaxTriangles * 3)
     {
         // DXR ignores a triangle with NaN in a vertex's X coordinate.
-        vertices[tid.x] = float3(asfloat(0x7fc00000), 0, 0);
+        vertices[id] = float3(asfloat(0x7fc00000), 0, 0);
     }
 }
 
@@ -103,7 +119,7 @@ RWByteAddressBuffer debugArguments : register(u5);
 [numthreads(64,1,1)]
 void DebugNodes(uint3 tid : SV_DispatchThreadID)
 {
-    const uint id = tid.x;
+    const uint id = LinearThreadId(tid);
     if (debugCount == 0)
     {
         if (id == 0)
@@ -113,7 +129,7 @@ void DebugNodes(uint3 tid : SV_DispatchThreadID)
     if (id >= debugCount)
         return;
     const int3 node = int3(debugFirst) + Coord(id, int3(debugDimensions)) * int(debugStride);
-    const float value = debugDensity[Index(node, nodes)] / 1024.0;
+    const float value = debugDensity[densityBase + Index(node, nodes)] / 1024.0;
     if (filterRange != 0 && (value < densityMinimum || value > densityMaximum))
         return;
     const float fraction = saturate((value - densityMinimum) / max(densityMaximum - densityMinimum, 1e-6));
@@ -123,7 +139,7 @@ void DebugNodes(uint3 tid : SV_DispatchThreadID)
     uint outputIndex;
     debugArguments.InterlockedAdd(4, 1, outputIndex);
     Particle marker = (Particle)0;
-    marker.position = origin + float3(node) * h - float3(WATER_RECONSTRUCTION_OFFSET_X, 0, WATER_RECONSTRUCTION_OFFSET_Z);
+    marker.position = origin + float3(node) * h - reconstructionOffset;
     marker.color = color;
     marker.uv = float4(0, 0, 1, 1);
     marker.size = nodeDiameter.xx;

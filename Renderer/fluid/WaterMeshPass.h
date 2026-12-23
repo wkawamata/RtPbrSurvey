@@ -8,6 +8,21 @@
 
 namespace Engine
 {
+struct WaterMeshSettings
+{
+    bool operator==(const WaterMeshSettings&) const = default;
+    std::array<UINT, 3> nodes = {WATER_RECONSTRUCTION_NX, WATER_RECONSTRUCTION_NY, WATER_RECONSTRUCTION_NZ};
+    UINT particleCount = 6144;
+    float spacing = WATER_RECONSTRUCTION_SPACING;
+    float support = WATER_RECONSTRUCTION_SUPPORT;
+    float densityScale = 1.0f;
+    std::array<float, 3> offset = {WATER_RECONSTRUCTION_OFFSET_X, 0.0f, WATER_RECONSTRUCTION_OFFSET_Z};
+    std::array<float, 3> extent = {1.6f, 1.2f, 1.0f};
+    UINT NodeCount() const { return nodes[0] * nodes[1] * nodes[2]; }
+    UINT CellCount() const { return (nodes[0] - 1) * (nodes[1] - 1) * (nodes[2] - 1); }
+    UINT VertexCount() const { return CellCount() * 30; }
+};
+
 struct WaterDensityDebugDesc
 {
     bool operator==(const WaterDensityDebugDesc&) const = default;
@@ -36,7 +51,11 @@ public:
                        const std::function<void(const char*)>& checkpoint);
     void RecordDebugNodes(ID3D12GraphicsCommandList* commands, ID3D12Resource* output,
                           ID3D12Resource* arguments, UINT capacity, const WaterDensityDebugDesc& desc);
-    static constexpr UINT DensityNodeCount = WATER_RECONSTRUCTION_NX * WATER_RECONSTRUCTION_NY * WATER_RECONSTRUCTION_NZ;
+    // Call only after the GPU has finished using the old resources.
+    void SetSettings(const WaterMeshSettings& settings);
+    const WaterMeshSettings& Settings() const { return settings_; }
+    bool HasResources() const { return density_ != nullptr || vertices_ != nullptr; }
+    UINT DensityNodeCount() const { return settings_.NodeCount(); }
     bool DensityReady() const { return densityReady_; }
     bool Ready() const { return ready_; }
     D3D12_GPU_VIRTUAL_ADDRESS Tlas() const { return tlas_->GetGPUVirtualAddress(); }
@@ -44,7 +63,9 @@ public:
     D3D12_GPU_VIRTUAL_ADDRESS Vertices() const { return vertices_->GetGPUVirtualAddress(); }
 
 private:
+    void BindSettings(ID3D12GraphicsCommandList* commands) const;
     void AllocateGeometry();
+    WaterMeshSettings settings_;
     Microsoft::WRL::ComPtr<ID3D12Resource> Buffer(UINT64 bytes, D3D12_HEAP_TYPE heap, D3D12_RESOURCE_STATES state);
     ID3D12Device* device_ = nullptr;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> root_;

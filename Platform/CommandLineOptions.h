@@ -99,6 +99,7 @@ struct CommandLineOptions
     bool checkFluidCaptureWait = false;
     bool checkFluidApply = false;
     bool checkFluidDebugCounts = false;
+    bool checkFluidWaterApply = false;
     int fluidPlaybackDivisor = 0;
     std::wstring evaluationCaseName;
     std::filesystem::path sceneFilePath;

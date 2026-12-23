@@ -11,11 +11,6 @@
 
 namespace App
 {
-namespace
-{
-constexpr std::array<std::uint32_t, 3> DensityDimensions = {
-    WATER_RECONSTRUCTION_NX, WATER_RECONSTRUCTION_NY, WATER_RECONSTRUCTION_NZ};
-}
 
 void FluidParticleTest::RegionControls::Draw(const std::array<std::uint32_t, 3>& dimensions)
 {
@@ -100,13 +95,22 @@ void FluidParticleTest::BuildScene(Engine::SceneBuilder& builder, const RtFluid:
     }
 }
 
-bool FluidParticleTest::SupportsWaterMesh() const
+Engine::WaterMeshSettings FluidParticleTest::WaterSettings() const
 {
-    const auto extent = m_settings.Extent();
-    return m_settings.particleCount == RtFluid::PicSimulation::ParticleCount &&
-           std::abs(extent[0] - 1.6f) < 0.0001f &&
-           std::abs(extent[1] - 1.2f) < 0.0001f &&
-           std::abs(extent[2] - 1.0f) < 0.0001f;
+    Engine::WaterMeshSettings settings;
+    settings.particleCount = m_settings.particleCount;
+    settings.spacing = m_settings.cellSpacing / 1.5f;
+    settings.support = settings.spacing * 2.25f;
+    settings.extent = m_settings.Extent();
+    for (unsigned int axis = 0; axis < 3; ++axis)
+        settings.nodes[axis] = (m_settings.cells[axis] * 3 + 1) / 2 + 3;
+    settings.offset = {settings.extent[0] / 2, 0, settings.extent[2] / 2};
+    // Normalize the kernel sum to the reference water column's particle density.
+    const float volume = settings.extent[0] * settings.extent[1] * settings.extent[2];
+    const float supportRatio = WATER_RECONSTRUCTION_SUPPORT / settings.support;
+    settings.densityScale = (6144.0f / settings.particleCount) * (volume / (1.6f * 1.2f * 1.0f)) *
+                            supportRatio * supportRatio * supportRatio;
+    return settings;
 }
 
 void FluidParticleTest::SetConfiguration(const RtFluid::PicSimulationSettings& settings)
@@ -120,12 +124,11 @@ void FluidParticleTest::SetConfiguration(const RtFluid::PicSimulationSettings& s
         m_picRegion.last[axis] = int(settings.cells[axis]) - 1;
     }
     m_liquidStyle.size = settings.cellSpacing;
-    if (!SupportsWaterMesh())
+    const auto densityDimensions = WaterSettings().nodes;
+    for (unsigned int axis = 0; axis < 3; ++axis)
     {
-        if (m_waterMode == 2)
-            m_waterMode = 1;
-        m_densityDebug.showNodes = false;
-        m_densityGridVisible = false;
+        m_densityRegion.first[axis] = 0;
+        m_densityRegion.last[axis] = int(densityDimensions[axis]) - 1;
     }
 }
 
@@ -216,7 +219,7 @@ void FluidParticleTest::DrawControls(const std::function<std::optional<std::uint
                 static_cast<double>(m_completedSteps) * m_settings.timeStep);
 
     const char* waterModes[] = {"Off", "SSFR (Deferred)", "Marching Cubes (Path Tracing)"};
-    ImGui::Combo("Water surface", &m_waterMode, waterModes, SupportsWaterMesh() ? IM_ARRAYSIZE(waterModes) : 2);
+    ImGui::Combo("Water surface", &m_waterMode, waterModes, IM_ARRAYSIZE(waterModes));
 
     ImGui::SeparatorText("Debug visualization");
     ImGui::Checkbox("Depth test (opaque scene)", &m_debugDepthTest);
@@ -226,10 +229,8 @@ void FluidParticleTest::DrawControls(const std::function<std::optional<std::uint
     for (unsigned int index = 0; index < m_debugEnabled.size(); ++index)
         ImGui::Checkbox(names[index], &m_debugEnabled[index]);
     ImGui::Checkbox("PIC grid", &m_picGridVisible);
-    ImGui::BeginDisabled(!SupportsWaterMesh());
     ImGui::Checkbox("Density nodes", &m_densityDebug.showNodes);
     ImGui::Checkbox("Density grid", &m_densityGridVisible);
-    ImGui::EndDisabled();
 
     if (ImGui::CollapsingHeader("PIC display region", ImGuiTreeNodeFlags_DefaultOpen))
     {
@@ -307,11 +308,12 @@ void FluidParticleTest::DrawControls(const std::function<std::optional<std::uint
     }
     if ((m_densityDebug.showNodes || m_densityGridVisible) && ImGui::CollapsingHeader("Water density settings", ImGuiTreeNodeFlags_DefaultOpen))
     {
-        ImGui::Text("Reconstruction: %d x %d x %d nodes, spacing %.4f m",
-                    WATER_RECONSTRUCTION_NX, WATER_RECONSTRUCTION_NY, WATER_RECONSTRUCTION_NZ, WATER_RECONSTRUCTION_SPACING);
+        const auto water = WaterSettings();
+        ImGui::Text("Reconstruction: %u x %u x %u nodes, spacing %.4f m",
+                    water.nodes[0], water.nodes[1], water.nodes[2], water.spacing);
         ImGui::Text("Smoothed kernel density; iso %.2f", WATER_RECONSTRUCTION_ISO);
         ImGui::PushID("densityRegion");
-        m_densityRegion.Draw(DensityDimensions);
+        m_densityRegion.Draw(water.nodes);
         ImGui::PopID();
         ImGui::BeginDisabled(!m_densityDebug.showNodes);
         if (ImGui::DragFloat("Density min", &m_densityDebug.minimum, 0.01f, 0.0f, 100.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp))
@@ -321,7 +323,7 @@ void FluidParticleTest::DrawControls(const std::function<std::optional<std::uint
         ImGui::Checkbox("Hide outside density range", &m_densityDebug.filter);
         ImGui::ColorEdit4("Low density RGBA", m_densityDebug.lowColor.data());
         ImGui::ColorEdit4("High density RGBA", m_densityDebug.highColor.data());
-        ImGui::SliderFloat("Node diameter (m)", &m_densityDebug.diameter, 0.003f, WATER_RECONSTRUCTION_SPACING, "%.3f");
+        ImGui::SliderFloat("Node diameter (m)", &m_densityDebug.diameter, 0.001f, (std::max)(0.001f, water.spacing), "%.3f");
         ImGui::EndDisabled();
         ImGui::BeginDisabled(!m_densityGridVisible);
         ImGui::ColorEdit4("Density grid RGBA", m_densityGridColor);
@@ -371,7 +373,7 @@ unsigned int FluidParticleTest::DebugMask() const
 
 void FluidParticleTest::SetSliceRange(unsigned int axis, int first, int last)
 {
-    m_densityRegion.SetRange(axis, first, last, DensityDimensions);
+    m_densityRegion.SetRange(axis, first, last, WaterSettings().nodes);
     m_picRegion.SetRange(axis, first, last, m_settings.cells);
 }
 
@@ -547,8 +549,6 @@ bool FluidParticleTest::CheckControls(std::uint64_t frame, bool checkWaterModes)
 
 void FluidParticleTest::InitializePlayback(RtPbrSurveyEngine& renderer, bool paused)
 {
-    if (!SupportsWaterMesh() && m_waterMode == 2)
-        m_waterMode = 1;
     m_waitingToStart = false;
     m_paused = paused;
     m_playbackFrame = 0;
@@ -620,19 +620,21 @@ bool FluidParticleTest::Update(RtPbrSurveyEngine& renderer, ID3D12Device* device
     renderer.SetWaterSurfaceEnabled(active && m_waterMode == 1);
     renderer.SetWaterPathTracingEnabled(active && WaterMode() == 2, false);
     m_overlaySupported = renderer.SupportsFluidDebugPresentation();
-    m_densityDebug.enabled = active && SupportsWaterMesh() && (m_densityDebug.showNodes || m_densityGridVisible);
-    const auto densityRegion = m_densityRegion.Resolve(DensityDimensions);
+    const auto water = WaterSettings();
+    if (active)
+        renderer.SetWaterMeshSettings(water);
+    m_densityDebug.enabled = active && (m_densityDebug.showNodes || m_densityGridVisible);
+    const auto densityRegion = m_densityRegion.Resolve(water.nodes);
     m_densityDebug.first = densityRegion.first;
     m_densityDebug.last = densityRegion.last;
     m_densityDebug.stride = densityRegion.stride;
     Engine::ProceduralGridDesc densityGrid;
     densityGrid.enabled = m_densityDebug.enabled && m_densityGridVisible;
     densityGrid.explicitBounds = true;
-    densityGrid.spacing = WATER_RECONSTRUCTION_SPACING;
-    const float offsets[] = {WATER_RECONSTRUCTION_OFFSET_X, 0, WATER_RECONSTRUCTION_OFFSET_Z};
+    densityGrid.spacing = water.spacing;
     for (unsigned int axis = 0; axis < 3; ++axis)
     {
-        densityGrid.origin[axis] = -offsets[axis] + (float(densityRegion.first[axis]) - 1.0f) * densityGrid.spacing;
+        densityGrid.origin[axis] = -water.offset[axis] + (float(densityRegion.first[axis]) - 1.0f) * densityGrid.spacing;
         densityGrid.cells[axis] = densityRegion.last[axis] - densityRegion.first[axis];
     }
     densityGrid.lineStride = densityRegion.stride;

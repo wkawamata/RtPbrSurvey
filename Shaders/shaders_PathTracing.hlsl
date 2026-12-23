@@ -697,14 +697,15 @@ void TracePathCandidates(inout RayQuery<RAY_FLAG_NONE> query, RayDesc ray, uint 
 
 float WaterNode(int3 p)
 {
-    const int3 dimensions = int3(WATER_RECONSTRUCTION_NX, WATER_RECONSTRUCTION_NY, WATER_RECONSTRUCTION_NZ);
+    const int3 dimensions = int3(g_waterDensity[0], g_waterDensity[1], g_waterDensity[2]);
     if (any(p < 0) || any(p >= dimensions))
         return 0;
-    return g_waterDensity[p.x + dimensions.x * (p.y + dimensions.y * p.z)] / 1024.0;
+    return g_waterDensity[WATER_DENSITY_HEADER_UINTS + p.x + dimensions.x * (p.y + dimensions.y * p.z)] / 1024.0;
 }
 float WaterField(float3 world)
 {
-    float3 p = (world + float3(WATER_RECONSTRUCTION_OFFSET_X, 0, WATER_RECONSTRUCTION_OFFSET_Z)) / WATER_RECONSTRUCTION_SPACING + 1;
+    const float3 offset = asfloat(uint3(g_waterDensity[4], g_waterDensity[5], g_waterDensity[6]));
+    float3 p = (world + offset) / asfloat(g_waterDensity[3]) + 1;
     int3 base = int3(floor(p));
     float3 f = frac(p);
     float value = 0;
@@ -718,7 +719,7 @@ float WaterField(float3 world)
 }
 float3 WaterNormal(float3 p)
 {
-    const float e = WATER_RECONSTRUCTION_SPACING * 0.5;
+    const float e = asfloat(g_waterDensity[3]) * 0.5;
     float3 gradient = float3(WaterField(p + float3(e, 0, 0)) - WaterField(p - float3(e, 0, 0)),
                              WaterField(p + float3(0, e, 0)) - WaterField(p - float3(0, e, 0)),
                              WaterField(p + float3(0, 0, e)) - WaterField(p - float3(0, 0,e)));

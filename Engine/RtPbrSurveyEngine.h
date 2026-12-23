@@ -563,6 +563,7 @@ public:
     std::optional<UINT> ReadFluidDebugInstanceCount(UINT field);
     UINT FluidDebugGlyphCapacity(UINT field) const { return m_fluidDebugPasses.at(field).Capacity(); }
     bool SupportsFluidDebugPresentation() const;
+    void SetWaterMeshSettings(const Engine::WaterMeshSettings& settings);
     void SetWaterDensityDebug(const Engine::WaterDensityDebugDesc& desc, const Engine::ProceduralGridDesc& grid)
     {
         m_waterDensityDebug = desc;

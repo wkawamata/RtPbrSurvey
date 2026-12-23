@@ -12,17 +12,19 @@ namespace Engine
 {
 namespace
 {
-constexpr UINT NodeCount = WATER_RECONSTRUCTION_NX * WATER_RECONSTRUCTION_NY * WATER_RECONSTRUCTION_NZ;
-constexpr UINT CellCount = (WATER_RECONSTRUCTION_NX - 1) * (WATER_RECONSTRUCTION_NY - 1) * (WATER_RECONSTRUCTION_NZ - 1);
-constexpr UINT VertexCount = CellCount * 10 * 3;
+void DispatchLinear(ID3D12GraphicsCommandList* commands, UINT count)
+{
+    const UINT groups = (count + 63) / 64;
+    commands->Dispatch((std::min)(groups, 65535u), (groups + 65534) / 65535, 1);
+}
 
-D3D12_RAYTRACING_GEOMETRY_DESC Geometry(ID3D12Resource* vertices)
+D3D12_RAYTRACING_GEOMETRY_DESC Geometry(ID3D12Resource* vertices, UINT vertexCount)
 {
     D3D12_RAYTRACING_GEOMETRY_DESC geometry{};
     geometry.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
     geometry.Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
     geometry.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
-    geometry.Triangles.VertexCount = VertexCount;
+    geometry.Triangles.VertexCount = vertexCount;
     geometry.Triangles.VertexBuffer = {vertices->GetGPUVirtualAddress(), 12};
     return geometry;
 }
@@ -68,7 +70,7 @@ void WaterMeshPass::Create(ID3D12Device* device, D3D12_SHADER_BYTECODE clear, D3
     for (UINT i = 1; i < 4; ++i)
         parameters[i].InitAsUnorderedAccessView(i);
     CD3DX12_ROOT_SIGNATURE_DESC desc;
-    parameters[4].InitAsConstants(24, 0);
+    parameters[4].InitAsConstants(40, 0);
     parameters[5].InitAsShaderResourceView(1);
     parameters[6].InitAsUnorderedAccessView(4);
     parameters[7].InitAsUnorderedAccessView(5);
@@ -102,12 +104,41 @@ ComPtr<ID3D12Resource> WaterMeshPass::Buffer(UINT64 bytes, D3D12_HEAP_TYPE type,
     return result;
 }
 
+void WaterMeshPass::SetSettings(const WaterMeshSettings& settings)
+{
+    if (settings_ == settings)
+        return;
+    settings_ = settings;
+    density_.Reset();
+    counter_.Reset();
+    vertices_.Reset();
+    blas_.Reset();
+    tlas_.Reset();
+    blasScratch_.Reset();
+    tlasScratch_.Reset();
+    instance_.Reset();
+    densityReady_ = false;
+    ready_ = false;
+}
+
+void WaterMeshPass::BindSettings(ID3D12GraphicsCommandList* commands) const
+{
+    const UINT counts[] = {settings_.nodes[0], settings_.nodes[1], settings_.nodes[2], settings_.particleCount};
+    const float physics[] = {settings_.spacing, settings_.support, settings_.densityScale, 0};
+    const float offset[] = {settings_.offset[0], settings_.offset[1], settings_.offset[2], 0};
+    const float extent[] = {settings_.extent[0], settings_.extent[1], settings_.extent[2], 0};
+    commands->SetComputeRoot32BitConstants(4, 4, counts, 24);
+    commands->SetComputeRoot32BitConstants(4, 4, physics, 28);
+    commands->SetComputeRoot32BitConstants(4, 4, offset, 32);
+    commands->SetComputeRoot32BitConstants(4, 4, extent, 36);
+}
+
 void WaterMeshPass::AllocateGeometry()
 {
-    vertices_ = Buffer(UINT64(VertexCount) * 12, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    vertices_ = Buffer(UINT64(settings_.VertexCount()) * 12, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     ComPtr<ID3D12Device5> device;
     ThrowIfFailed(device_->QueryInterface(IID_PPV_ARGS(&device)));
-    const auto geometry = Geometry(vertices_.Get());
+    const auto geometry = Geometry(vertices_.Get(), settings_.VertexCount());
     auto bottom = Inputs(D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL);
     bottom.pGeometryDescs = &geometry;
     auto top = Inputs(D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL);
@@ -118,8 +149,8 @@ void WaterMeshPass::AllocateGeometry()
     instance_ = Buffer(sizeof(D3D12_RAYTRACING_INSTANCE_DESC), D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
     D3D12_RAYTRACING_INSTANCE_DESC instance{};
     instance.Transform[0][0] = instance.Transform[1][1] = instance.Transform[2][2] = 1;
-    instance.Transform[0][3] = -WATER_RECONSTRUCTION_OFFSET_X;
-    instance.Transform[2][3] = -WATER_RECONSTRUCTION_OFFSET_Z;
+    for (UINT axis = 0; axis < 3; ++axis)
+        instance.Transform[axis][3] = -settings_.offset[axis];
     instance.InstanceMask = 255;
     instance.AccelerationStructure = blas_->GetGPUVirtualAddress();
     void* mapped = nullptr;
@@ -140,8 +171,8 @@ void WaterMeshPass::RecordDensity(ID3D12GraphicsCommandList* commands, ID3D12Res
     constexpr auto Write = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
     if (!density_)
     {
-        density_ = Buffer(NodeCount * 4, D3D12_HEAP_TYPE_DEFAULT, Write);
-        counter_ = Buffer(4 + NodeCount * 4, D3D12_HEAP_TYPE_DEFAULT, Write);
+        density_ = Buffer(UINT64(settings_.NodeCount() + WATER_DENSITY_HEADER_UINTS) * 4, D3D12_HEAP_TYPE_DEFAULT, Write);
+        counter_ = Buffer(4 + UINT64(settings_.NodeCount()) * 4, D3D12_HEAP_TYPE_DEFAULT, Write);
     }
     else
     {
@@ -149,25 +180,29 @@ void WaterMeshPass::RecordDensity(ID3D12GraphicsCommandList* commands, ID3D12Res
     }
 
     commands->SetComputeRootSignature(root_.Get());
+    BindSettings(commands);
     commands->SetComputeRootShaderResourceView(0, particles->GetGPUVirtualAddress());
     commands->SetComputeRootUnorderedAccessView(1, density_->GetGPUVirtualAddress());
     commands->SetComputeRootUnorderedAccessView(3, counter_->GetGPUVirtualAddress());
     auto dispatch = [&](ID3D12PipelineState* pipeline, UINT count)
     {
         commands->SetPipelineState(pipeline);
-        commands->Dispatch((count + 63) / 64, 1, 1);
+        DispatchLinear(commands, count);
         Barrier(commands);
     };
-    dispatch(clear_.Get(), NodeCount);
-    dispatch(deposit_.Get(), 6144);
+    dispatch(clear_.Get(), settings_.NodeCount());
+    dispatch(deposit_.Get(), settings_.particleCount);
+    // Scale the complete sum to avoid quantizing individual low-weight contributions to zero.
+    commands->SetComputeRoot32BitConstant(4, 3, 0);
+    dispatch(smoothDensity_.Get(), settings_.NodeCount());
     checkpoint("Water 3D density");
     // Scratch density follows the triangle count in the raw counter buffer.
     for (UINT iteration = 0; iteration < 2; ++iteration)
     {
         commands->SetComputeRoot32BitConstant(4, 1, 0);
-        dispatch(smoothDensity_.Get(), NodeCount);
+        dispatch(smoothDensity_.Get(), settings_.NodeCount());
         commands->SetComputeRoot32BitConstant(4, 2, 0);
-        dispatch(smoothDensity_.Get(), NodeCount);
+        dispatch(smoothDensity_.Get(), settings_.NodeCount());
     }
     checkpoint("Water density smoothing");
     Transition(commands, density_.Get(), Write, Read);
@@ -179,7 +214,7 @@ void WaterMeshPass::RecordDebugNodes(ID3D12GraphicsCommandList* commands, ID3D12
                                      ID3D12Resource* arguments, UINT capacity, const WaterDensityDebugDesc& desc)
 {
     const UINT stride = std::clamp(desc.stride, 1u, 64u);
-    const UINT dimensions[] = {WATER_RECONSTRUCTION_NX, WATER_RECONSTRUCTION_NY, WATER_RECONSTRUCTION_NZ};
+    const auto& dimensions = settings_.nodes;
     struct Constants
     {
         UINT phase, count, stride, padding;
@@ -203,6 +238,7 @@ void WaterMeshPass::RecordDebugNodes(ID3D12GraphicsCommandList* commands, ID3D12
     }
     count = (std::min)(capacity, count);
     commands->SetComputeRootSignature(root_.Get());
+    BindSettings(commands);
     commands->SetPipelineState(debugNodes_.Get());
     commands->SetComputeRootShaderResourceView(5, density_->GetGPUVirtualAddress());
     commands->SetComputeRootUnorderedAccessView(6, output->GetGPUVirtualAddress());
@@ -212,7 +248,7 @@ void WaterMeshPass::RecordDebugNodes(ID3D12GraphicsCommandList* commands, ID3D12
     Barrier(commands, arguments);
     constants.count = count;
     commands->SetComputeRoot32BitConstants(4, sizeof(Constants) / sizeof(UINT), &constants, 0);
-    commands->Dispatch((std::max)(1u, (count + 63) / 64), 1, 1);
+    DispatchLinear(commands, (std::max)(1u, count));
     Barrier(commands);
 }
 
@@ -228,25 +264,26 @@ void WaterMeshPass::Record(ID3D12GraphicsCommandList* commands, ID3D12Resource* 
         Transition(commands, vertices_.Get(), Read, Write);
     Transition(commands, density_.Get(), Read, Write);
     commands->SetComputeRootSignature(root_.Get());
+    BindSettings(commands);
     commands->SetComputeRootUnorderedAccessView(1, density_->GetGPUVirtualAddress());
     commands->SetComputeRootUnorderedAccessView(2, vertices_->GetGPUVirtualAddress());
     commands->SetComputeRootUnorderedAccessView(3, counter_->GetGPUVirtualAddress());
     auto dispatch = [&](ID3D12PipelineState* pipeline, UINT count)
     {
         commands->SetPipelineState(pipeline);
-        commands->Dispatch((count + 63) / 64, 1, 1);
+        DispatchLinear(commands, count);
         Barrier(commands);
     };
     commands->SetComputeRoot32BitConstant(4, 0, 0);
-    dispatch(clearVertices_.Get(), VertexCount);
-    dispatch(marching_.Get(), CellCount);
+    dispatch(clearVertices_.Get(), settings_.VertexCount());
+    dispatch(marching_.Get(), settings_.CellCount());
     Transition(commands, density_.Get(), Write, Read);
     Transition(commands, vertices_.Get(), Write, Read);
     checkpoint("Water Marching Cubes");
 
     ComPtr<ID3D12GraphicsCommandList4> rayCommands;
     ThrowIfFailed(commands->QueryInterface(IID_PPV_ARGS(&rayCommands)));
-    const auto geometry = Geometry(vertices_.Get());
+    const auto geometry = Geometry(vertices_.Get(), settings_.VertexCount());
     auto bottom = Inputs(D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL);
     bottom.pGeometryDescs = &geometry;
     Build(rayCommands.Get(), bottom, blas_.Get(), blasScratch_.Get());

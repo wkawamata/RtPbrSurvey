@@ -6880,6 +6880,18 @@ void RtPbrSurveyEngine::SetFluidGpuProducers(FluidStepProducer step, FluidDebugP
     m_waterMeshDirty = true;
 }
 
+void RtPbrSurveyEngine::SetWaterMeshSettings(const Engine::WaterMeshSettings& settings)
+{
+    if (m_waterMesh.Settings() == settings)
+        return;
+    if (m_waterMesh.HasResources() || m_waterDensityPass.HasBuffers())
+        WaitForGpu();
+    m_waterMesh.SetSettings(settings);
+    m_waterDensityPass.ReleaseBuffers();
+    m_waterMeshDirty = true;
+    m_waterDensityDebugValid = false;
+}
+
 void RtPbrSurveyEngine::SetFluidDebugGlyphs(
     const std::array<FluidDebugGlyph, FluidDebugGlyphCount>& glyphs, bool depthTest)
 {
@@ -9653,7 +9665,7 @@ void RtPbrSurveyEngine::ExecuteFluidDebugPresentationPass(const RenderPass& pass
     if (m_waterDensityDebug.enabled && m_waterDensityDebug.showNodes && m_fluidSnapshotValid)
     {
         if (!m_waterDensityPass.HasBuffers())
-            m_waterDensityPass.CreateBuffers(m_graphicsDevice.Device(), Engine::WaterMeshPass::DensityNodeCount);
+            m_waterDensityPass.CreateBuffers(m_graphicsDevice.Device(), m_waterMesh.DensityNodeCount());
         if (m_waterMeshDirty || !m_waterMesh.DensityReady())
         {
             m_waterMesh.RecordDensity(m_commandList.Get(), m_particlePass.ParticleBuffer(), checkpoint);
