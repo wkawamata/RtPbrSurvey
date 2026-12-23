@@ -6879,6 +6879,69 @@ void RtPbrSurveyEngine::SetFluidGpuProducers(FluidStepProducer step, FluidDebugP
     m_waterDensityDebugValid = false;
     m_waterMeshDirty = true;
 }
+
+void RtPbrSurveyEngine::SetFluidDebugGlyphs(
+    const std::array<FluidDebugGlyph, FluidDebugGlyphCount>& glyphs, bool depthTest)
+{
+    bool waited = false;
+    for (UINT field = 0; field < glyphs.size(); ++field)
+    {
+        const auto& settings = glyphs[field];
+        auto& pass = m_fluidDebugPasses[field];
+        if (!settings.enabled || !pass.HasBuffers() || pass.Capacity() == settings.capacity)
+            continue;
+
+        if (!waited)
+        {
+            WaitForGpu();
+            waited = true;
+        }
+        pass.CreateBuffers(m_graphicsDevice.Device(), settings.capacity);
+        m_fluidDebugValid[field] = false;
+    }
+    m_fluidDebugGlyphs = glyphs;
+    m_fluidDebugDepthTest = depthTest;
+}
+
+std::optional<UINT> RtPbrSurveyEngine::ReadFluidDebugInstanceCount(UINT field)
+{
+    if (field >= m_fluidDebugPasses.size() || !m_fluidDebugValid[field])
+        return std::nullopt;
+    const auto& pass = m_fluidDebugPasses[field];
+    if (!pass.HasBuffers())
+        return std::nullopt;
+
+    auto* device = m_graphicsDevice.Device();
+    ComPtr<ID3D12CommandAllocator> allocator;
+    ComPtr<ID3D12GraphicsCommandList> commands;
+    ComPtr<ID3D12Resource> readback;
+    ThrowIfFailed(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator)));
+    ThrowIfFailed(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                           allocator.Get(), nullptr, IID_PPV_ARGS(&commands)));
+    const CD3DX12_HEAP_PROPERTIES heap(D3D12_HEAP_TYPE_READBACK);
+    const auto desc = CD3DX12_RESOURCE_DESC::Buffer(sizeof(D3D12_DRAW_ARGUMENTS));
+    ThrowIfFailed(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+        D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&readback)));
+    auto* args = pass.ArgsBuffer();
+    auto barrier = CD3DX12_RESOURCE_BARRIER::Transition(
+        args, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    commands->ResourceBarrier(1, &barrier);
+    commands->CopyResource(readback.Get(), args);
+    barrier = CD3DX12_RESOURCE_BARRIER::Transition(
+        args, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+    commands->ResourceBarrier(1, &barrier);
+    ThrowIfFailed(commands->Close());
+    ID3D12CommandList* lists[] = {commands.Get()};
+    m_graphicsDevice.ExecuteCommandLists(1, lists);
+    WaitForGpu();
+    const D3D12_RANGE range{0, sizeof(D3D12_DRAW_ARGUMENTS)};
+    void* mapped = nullptr;
+    ThrowIfFailed(readback->Map(0, &range, &mapped));
+    const UINT count = static_cast<const D3D12_DRAW_ARGUMENTS*>(mapped)->InstanceCount;
+    const D3D12_RANGE noWrites{0, 0};
+    readback->Unmap(0, &noWrites);
+    return count;
+}
 #endif
 
 void RtPbrSurveyEngine::ApplyPendingParticleSettings()

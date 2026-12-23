@@ -1649,6 +1649,30 @@ void RtPbrSurveyApp::OnIdle()
         }
         m_imguiSystem.Render(commandList, m_sceneRenderer.EngineForDebugTools().IsHdr10OutputActive());
     }, advanceFrame);
+#ifdef RTPBRSURVEY_WITH_RTFLUID
+    if (m_commandLineOptions.checkFluidDebugCounts &&
+        (m_automationFrameCounter == 4 || m_automationFrameCounter == 8 || m_automationFrameCounter == 22))
+    {
+        auto& engine = m_sceneRenderer.EngineForDebugTools();
+        const auto& settings = m_fluidParticleTest.Configuration();
+        bool match = true;
+        for (UINT field = 0; field < RtPbrSurveyEngine::FluidDebugGlyphCount; ++field)
+        {
+            const UINT expected = field == 0 || field == 5 ? settings.particleCount : settings.CellCount();
+            match &= engine.FluidDebugGlyphCapacity(field) == expected;
+        }
+        const auto count = engine.ReadFluidDebugInstanceCount(0);
+        if (m_logFile)
+        {
+            fprintf(m_logFile, "[FLUID_DEBUG_COUNT] frame=%llu expected=%u capacity=%u drawn=%u\n",
+                    static_cast<unsigned long long>(m_automationFrameCounter), settings.particleCount,
+                    engine.FluidDebugGlyphCapacity(0), count.value_or(0));
+            fflush(m_logFile);
+        }
+        if (!match || count != settings.particleCount)
+            FailAutomatedCapture("Fluid debug count or capacity mismatch.");
+    }
+#endif
     UpdateAutomatedBenchmark();
     if (!uiFrameFinalized)
     {
@@ -5017,6 +5041,11 @@ void RtPbrSurveyApp::UpdateUiFrame()
         applyCheckSettings.cellSpacing = 0.06f;
         applyCheckSettings.gravity = {0.0f, -6.0f, 0.0f};
         applyCheckSettings.timeStep = 1.0f / 180.0f;
+        if (m_commandLineOptions.checkFluidDebugCounts)
+        {
+            applyCheckSettings.particleCount = 12289;
+            applyCheckSettings.cells = {40, 30, 24};
+        }
         if (m_automationFrameCounter == 6)
         {
             auto& camera = LoadedScene().GetScene().camera;

@@ -558,11 +558,10 @@ public:
     using FluidStepProducer = std::function<bool(ID3D12GraphicsCommandList&)>;
     using FluidDebugProducer = std::function<void(UINT, ID3D12GraphicsCommandList&, ID3D12Resource&, ID3D12Resource&, UINT)>;
     void SetFluidGpuProducers(FluidStepProducer step, FluidDebugProducer debug);
-    void SetFluidDebugGlyphs(const std::array<FluidDebugGlyph, FluidDebugGlyphCount>& glyphs, bool depthTest)
-    {
-        m_fluidDebugGlyphs = glyphs;
-        m_fluidDebugDepthTest = depthTest;
-    }
+    void SetFluidDebugGlyphs(const std::array<FluidDebugGlyph, FluidDebugGlyphCount>& glyphs, bool depthTest);
+    // Blocking readback for CLI validation only. No readback in normal rendering.
+    std::optional<UINT> ReadFluidDebugInstanceCount(UINT field);
+    UINT FluidDebugGlyphCapacity(UINT field) const { return m_fluidDebugPasses.at(field).Capacity(); }
     bool SupportsFluidDebugPresentation() const;
     void SetWaterDensityDebug(const Engine::WaterDensityDebugDesc& desc, const Engine::ProceduralGridDesc& grid)
     {
