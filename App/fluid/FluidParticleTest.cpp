@@ -227,6 +227,10 @@ std::optional<RtFluid::PicSimulationSettings> FluidParticleTest::DrawConfigurati
         ImGui::Text("Initial water: %.3f x %.3f x %.3f m", water[0], water[1], water[2]);
         ImGui::Text("Initial spacing: %.4f m", settings.InitialParticleSpacing());
         ImGui::Text("Particles per liquid cell (avg): %.2f", settings.InitialParticlesPerCell());
+        ImGui::Text("Internal substeps: %u (%.6f s)", settings.SubstepCount(), settings.SubstepSeconds());
+        ImGui::Text("Pressure sweeps per substep: %u", RtFluid::PicSimulationSettings::PressureSweeps);
+        if (settings.SubstepCount() == RtFluid::PicSimulationSettings::MaxSubsteps)
+            ImGui::TextWrapped("Warning: internal substep limit reached. Consider reducing time step.");
         if (settings.InitialParticlesPerCell() < 1.0f)
             ImGui::TextWrapped("Warning: sparse initial particles may leave empty liquid cells.");
         const float gravity = std::sqrt(settings.gravity[0] * settings.gravity[0] +
