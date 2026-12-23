@@ -319,6 +319,20 @@ bool TryParseParticleTestOption(WCHAR* argv[], int argc, int& i, CommandLineOpti
         options.checkFluidSimulationControls = IsCommandLineArg(argv[i], L"-CheckFluidSimulationControls");
         options.checkFluidPlaybackSpeed = !options.checkFluidSimulationControls;
     }
+    else if (IsCommandLineArg(argv[i], L"-CheckFluidWaterMesh"))
+    {
+        options.autoSelectParticleTest = true;
+        options.checkFluidWaterMesh = true;
+        options.fluidWaterMode = 2;
+    }
+    else if (IsCommandLineArg(argv[i], L"-FluidMeshBudget"))
+    {
+        UINT value = 0;
+        if (i + 1 >= argc || !TryParseUint(argv[++i], true, value) || value < 80 || value > 65536)
+            throw std::invalid_argument("-FluidMeshBudget expects 80..65536 triangles per chunk.");
+        options.autoSelectParticleTest = true;
+        options.fluidMeshTriangleBudget = value;
+    }
     else if (IsCommandLineArg(argv[i], L"-CheckFluidWaterApply"))
     {
         options.autoSelectParticleTest = true;

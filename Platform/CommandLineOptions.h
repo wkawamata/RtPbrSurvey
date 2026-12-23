@@ -100,6 +100,8 @@ struct CommandLineOptions
     bool checkFluidApply = false;
     bool checkFluidDebugCounts = false;
     bool checkFluidWaterApply = false;
+    bool checkFluidWaterMesh = false;
+    UINT fluidMeshTriangleBudget = 0;
     int fluidPlaybackDivisor = 0;
     std::wstring evaluationCaseName;
     std::filesystem::path sceneFilePath;

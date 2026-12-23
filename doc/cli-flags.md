@@ -29,6 +29,13 @@ Flags are parsed in `RtPbrSurveyApp::ParseCommandLineArgs()`. All flags are opti
 | `-PathTracingClassifiedPathRays` | None | Enable opaque/alpha-masked geometry classification for primary and continuation PT rays. Enabled by default. Rays inside volumes use the standard traversal. |
 | `-DisablePathTracingClassifiedPathRays` | None | Disable classified primary and continuation PT rays for A/B comparisons. |
 
+## Fluid Water Mesh Validation
+
+| Flag | Argument | Description |
+|------|----------|-------------|
+| `-CheckFluidWaterMesh` | None | Select the fluid scene and PT. At automation frames 4, 40 and 100, inspect all triangle slots and chunk counters by blocking GPU readback. Errors fail the automated capture. Use `-CaptureAfterFrames 120` and `-LogToFile` to record all three checks. |
+| `-FluidMeshBudget` | 80..65536 | Reduce the PT triangle capacity per BLAS chunk for overflow tests (default 65536). Use with `-CheckFluidWaterMesh` to confirm the GPU fallback. |
+
 ## Hybrid Reflection Validation
 
 The reflection capture flags are documented separately in [hybrid-reflection-validation.md](hybrid-reflection-validation.md).

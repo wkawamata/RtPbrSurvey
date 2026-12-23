@@ -149,6 +149,7 @@ void WaterSurfacePass::Resize(ID3D12Resource* depth, ID3D12Resource* color)
 void WaterSurfacePass::Record(ID3D12GraphicsCommandList* commands, const ParticleDrawDesc& camera,
                               const DirectX::XMFLOAT4X4& inverseViewProjection,
                               const ParticleRenderPass& particles,
+                              float radius, const std::array<float, 3>& extent, const std::array<float, 3>& offset,
                               const std::function<void(const char*)>& checkpoint)
 {
     constexpr auto Read = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
@@ -168,8 +169,11 @@ void WaterSurfacePass::Record(ID3D12GraphicsCommandList* commands, const Particl
     ID3D12DescriptorHeap* heaps[] = {srvHeap_.Get()};
     commands->SetDescriptorHeaps(1, heaps);
     commands->SetGraphicsRootSignature(root_.Get());
-    Constants constants{camera.viewProjection, inverseViewProjection, camera.cameraPosition, 0.035f,
-                        camera.cameraRight, float(width_), camera.cameraUp, float(height_), 0};
+    Constants constants{camera.viewProjection, inverseViewProjection, camera.cameraPosition, radius,
+                        camera.cameraRight, float(width_), camera.cameraUp, float(height_), 0,
+                        {-offset[0], -offset[1], -offset[2]},
+                        {extent[0] - offset[0], extent[1] - offset[1], extent[2] - offset[2]}, 0};
+    static_assert(sizeof(Constants) == 52 * sizeof(UINT));
     commands->SetGraphicsRoot32BitConstants(0, sizeof(Constants) / sizeof(UINT), &constants, 0);
     commands->SetGraphicsRootShaderResourceView(1, particles.ParticleBuffer()->GetGPUVirtualAddress());
     commands->SetGraphicsRootDescriptorTable(2, Srv(5));

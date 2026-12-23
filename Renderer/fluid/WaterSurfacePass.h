@@ -16,6 +16,7 @@ public:
     void Resize(ID3D12Resource* depth, ID3D12Resource* color);
     void Record(ID3D12GraphicsCommandList* commands, const ParticleDrawDesc& camera,
                 const DirectX::XMFLOAT4X4& inverseViewProjection, const ParticleRenderPass& particles,
+                float radius, const std::array<float, 3>& extent, const std::array<float, 3>& offset,
                 const std::function<void(const char*)>& checkpoint);
 private:
     struct Constants
@@ -29,6 +30,9 @@ private:
         DirectX::XMFLOAT3 cameraUp;
         float height;
         UINT filterAxis;
+        DirectX::XMFLOAT3 boundsMinimum;
+        DirectX::XMFLOAT3 boundsMaximum;
+        float padding;
     };
     D3D12_CPU_DESCRIPTOR_HANDLE Rtv(UINT index) const;
     D3D12_GPU_DESCRIPTOR_HANDLE Srv(UINT index) const;

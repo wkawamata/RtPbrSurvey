@@ -561,6 +561,7 @@ public:
     void SetFluidDebugGlyphs(const std::array<FluidDebugGlyph, FluidDebugGlyphCount>& glyphs, bool depthTest);
     // Blocking readback for CLI validation only. No readback in normal rendering.
     std::optional<UINT> ReadFluidDebugInstanceCount(UINT field);
+    std::optional<Engine::WaterMeshValidation> ReadWaterMeshValidation();
     UINT FluidDebugGlyphCapacity(UINT field) const { return m_fluidDebugPasses.at(field).Capacity(); }
     bool SupportsFluidDebugPresentation() const;
     void SetWaterMeshSettings(const Engine::WaterMeshSettings& settings);

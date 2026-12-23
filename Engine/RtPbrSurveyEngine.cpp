@@ -6954,6 +6954,36 @@ std::optional<UINT> RtPbrSurveyEngine::ReadFluidDebugInstanceCount(UINT field)
     readback->Unmap(0, &noWrites);
     return count;
 }
+
+std::optional<Engine::WaterMeshValidation> RtPbrSurveyEngine::ReadWaterMeshValidation()
+{
+    if (!m_waterMesh.Ready())
+        return std::nullopt;
+    auto* device = m_graphicsDevice.Device();
+    ComPtr<ID3D12CommandAllocator> allocator;
+    ComPtr<ID3D12GraphicsCommandList> commands;
+    ComPtr<ID3D12Resource> readback;
+    ThrowIfFailed(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator)));
+    ThrowIfFailed(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                          allocator.Get(), nullptr, IID_PPV_ARGS(&commands)));
+    const UINT64 bytes = m_waterMesh.ValidationBytes();
+    const CD3DX12_HEAP_PROPERTIES heap(D3D12_HEAP_TYPE_READBACK);
+    const auto desc = CD3DX12_RESOURCE_DESC::Buffer(bytes);
+    ThrowIfFailed(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+        D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&readback)));
+    m_waterMesh.RecordValidationCopy(commands.Get(), readback.Get());
+    ThrowIfFailed(commands->Close());
+    ID3D12CommandList* lists[] = {commands.Get()};
+    m_graphicsDevice.ExecuteCommandLists(1, lists);
+    WaitForGpu();
+    const D3D12_RANGE range{0, static_cast<SIZE_T>(bytes)};
+    void* mapped = nullptr;
+    ThrowIfFailed(readback->Map(0, &range, &mapped));
+    const auto stats = m_waterMesh.ValidateReadback(mapped);
+    const D3D12_RANGE noWrites{0, 0};
+    readback->Unmap(0, &noWrites);
+    return stats;
+}
 #endif
 
 void RtPbrSurveyEngine::ApplyPendingParticleSettings()
@@ -9574,8 +9604,9 @@ void RtPbrSurveyEngine::ExecuteParticlePass(const RenderPass& pass)
             m_waterSurface.Resize(m_depthStencil.Get(), m_lightPassRenderTarget.Get());
         }
         m_particlePass.PrepareForIndirectDraw(m_commandList.Get());
+        const auto& water = m_waterMesh.Settings();
         m_waterSurface.Record(m_commandList.Get(), drawDesc, m_constantBufferData.invViewProjection,
-            m_particlePass, [this](const char* name) { m_gpuWorkMeter.SetCheckPoint(m_commandList.Get(), name); });
+            m_particlePass, water.splatRadius, water.extent, water.offset, [this](const char* name) { m_gpuWorkMeter.SetCheckPoint(m_commandList.Get(), name); });
     }
     else
 #endif

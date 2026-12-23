@@ -35,6 +35,7 @@ public:
     void UpdatePlaybackWait(bool recording, bool preparing, std::uint64_t acceptedFrames);
     void SetDisplay(int display);
     void SetWaterMode(int mode) { m_waterMode = mode; }
+    void SetWaterMeshBudget(UINT budget) { m_waterMeshBudget = budget; }
     int WaterMode() const { return m_waterMode; }
     void SetDebugMask(unsigned int mask);
     unsigned int DebugMask() const;
@@ -53,7 +54,14 @@ public:
                 float frameSeconds, bool scriptedCapture);
 
 private:
-    Engine::WaterMeshSettings WaterSettings() const;
+    static Engine::WaterMeshSettings WaterSettings(const RtFluid::PicSimulationSettings& configuration);
+    Engine::WaterMeshSettings WaterSettings() const
+    {
+        auto settings = WaterSettings(m_settings);
+        if (m_waterMeshBudget != 0)
+            settings.triangleBudget = m_waterMeshBudget;
+        return settings;
+    }
     void InitializePlayback(RtPbrSurveyEngine& renderer, bool paused);
     void TogglePlayback(const std::function<std::optional<std::uint64_t>()>& startCapture);
     void SetPaused(bool paused);
@@ -79,6 +87,7 @@ private:
     RtFluid::PicSimulationSettings m_draftSettings;
     RtFluid::PicSimulation m_simulation;
     int m_waterMode = 1;
+    UINT m_waterMeshBudget = 0;
     std::array<bool, 6> m_debugEnabled = {};
     bool m_debugDepthTest = true;
     bool m_overlaySupported = true;

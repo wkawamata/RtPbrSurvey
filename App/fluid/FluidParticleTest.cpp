@@ -97,18 +97,19 @@ void FluidParticleTest::BuildScene(Engine::SceneBuilder& builder, const RtFluid:
     }
 }
 
-Engine::WaterMeshSettings FluidParticleTest::WaterSettings() const
+Engine::WaterMeshSettings FluidParticleTest::WaterSettings(const RtFluid::PicSimulationSettings& configuration)
 {
     Engine::WaterMeshSettings settings;
-    settings.particleCount = m_settings.particleCount;
-    settings.spacing = m_settings.cellSpacing / 1.5f;
+    settings.particleCount = configuration.particleCount;
+    settings.splatRadius = configuration.InitialParticleSpacing() * 1.4f;
+    settings.spacing = configuration.cellSpacing / 1.5f;
     settings.support = settings.spacing * 2.25f;
-    settings.extent = m_settings.Extent();
+    settings.extent = configuration.Extent();
     for (unsigned int axis = 0; axis < 3; ++axis)
-        settings.nodes[axis] = (m_settings.cells[axis] * 3 + 1) / 2 + 3;
+        settings.nodes[axis] = (configuration.cells[axis] * 3 + 1) / 2 + 3;
     settings.offset = {settings.extent[0] / 2, 0, settings.extent[2] / 2};
     // Normalize the kernel sum to the reference water column's particle density.
-    const float volume = m_settings.InitialWaterVolume();
+    const float volume = configuration.InitialWaterVolume();
     const RtFluid::PicSimulationSettings reference;
     const float supportRatio = WATER_RECONSTRUCTION_SUPPORT / settings.support;
     settings.densityScale = (float(reference.particleCount) / settings.particleCount) *
@@ -122,9 +123,7 @@ std::string FluidParticleTest::CheckMemoryBudget(ID3D12Device* device, IDXGIFact
 {
     if (const char* error = settings.ValidationError())
         return error;
-    Engine::WaterMeshSettings water;
-    for (unsigned int axis = 0; axis < 3; ++axis)
-        water.nodes[axis] = (settings.cells[axis] * 3 + 1) / 2 + 3;
+    const auto water = WaterSettings(settings);
 
     // Include the worst-case debug displays and PT buffers even when SSFR is selected.
     const UINT64 particles = settings.particleCount;
@@ -133,7 +132,7 @@ std::string FluidParticleTest::CheckMemoryBudget(ID3D12Device* device, IDXGIFact
     const UINT64 nodes = water.NodeCount();
     UINT64 bytes = 36 * particles + 28 * cells + 48 * faces;
     bytes += sizeof(RtPbrSurvey::ParticleGpuData) * (3 * particles + 4 * cells + nodes);
-    bytes += 8 * nodes + 12ull * water.VertexCount();
+    bytes += 4 * (nodes + WATER_DENSITY_HEADER_UINTS) + water.CounterBytes();
     // Committed buffer alignment and miscellaneous small buffers.
     bytes += 64ull * D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
 
@@ -144,25 +143,10 @@ std::string FluidParticleTest::CheckMemoryBudget(ID3D12Device* device, IDXGIFact
         if (SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options, sizeof(options))) &&
             options.RaytracingTier != D3D12_RAYTRACING_TIER_NOT_SUPPORTED)
         {
-            D3D12_RAYTRACING_GEOMETRY_DESC geometry{};
-            geometry.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
-            geometry.Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
-            geometry.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
-            geometry.Triangles.VertexCount = water.VertexCount();
-            geometry.Triangles.VertexBuffer.StrideInBytes = 12;
-            D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS input{};
-            input.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
-            input.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD;
-            input.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
-            input.NumDescs = 1;
-            input.pGeometryDescs = &geometry;
-            D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO sizes{};
-            rayDevice->GetRaytracingAccelerationStructurePrebuildInfo(&input, &sizes);
-            bytes += sizes.ResultDataMaxSizeInBytes + sizes.ScratchDataSizeInBytes;
-            input.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;
-            input.InstanceDescs = 0;
-            rayDevice->GetRaytracingAccelerationStructurePrebuildInfo(&input, &sizes);
-            bytes += sizes.ResultDataMaxSizeInBytes + sizes.ScratchDataSizeInBytes;
+            const UINT64 geometryBytes = Engine::WaterMeshPass::GeometryMemoryBytes(rayDevice.Get(), water);
+            if (!geometryBytes)
+                return "Unable to estimate water acceleration structure memory.";
+            bytes += geometryBytes;
         }
     }
 
@@ -226,6 +210,12 @@ std::optional<RtFluid::PicSimulationSettings> FluidParticleTest::DrawConfigurati
         const auto water = settings.InitialWaterExtent();
         ImGui::Text("Initial water: %.3f x %.3f x %.3f m", water[0], water[1], water[2]);
         ImGui::Text("Initial spacing: %.4f m", settings.InitialParticleSpacing());
+        const auto reconstruction = WaterSettings(settings);
+        ImGui::Text("SSFR particle radius: %.4f m", reconstruction.splatRadius);
+        ImGui::Text("PT density grid: %u x %u x %u (%u BLAS)", reconstruction.nodes[0],
+                    reconstruction.nodes[1], reconstruction.nodes[2], reconstruction.ChunkCount());
+        ImGui::Text("PT triangle budget: %u (fallback stride %u)",
+                    reconstruction.VertexCount() / 3, reconstruction.FallbackStride());
         ImGui::Text("Particles per liquid cell (avg): %.2f", settings.InitialParticlesPerCell());
         ImGui::Text("Internal substeps: %u (%.6f s)", settings.SubstepCount(), settings.SubstepSeconds());
         ImGui::Text("Pressure sweeps per substep: %u", RtFluid::PicSimulationSettings::PressureSweeps);

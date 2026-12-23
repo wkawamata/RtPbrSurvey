@@ -10,6 +10,9 @@ cbuffer WaterConstants : register(b0)
     float3 cameraUp;
     float height;
     uint filterAxis;
+    float3 boundsMinimum;
+    float3 boundsMaximum;
+    float boundsPadding;
 };
 struct Particle
 {
@@ -47,6 +50,30 @@ float SceneDistance(int2 pixel)
         length(Unproject(float2(pixel) + 0.5, depth) - cameraPosition);
 }
 
+// Restrict the splat ray segment to the fluid domain. Handle parallel rays
+// explicitly to avoid NaNs when a ray lies on a box face.
+bool WaterBounds(float3 ray, out float nearDistance, out float farDistance)
+{
+    nearDistance = 0.001;
+    farDistance = InvalidDepth;
+    [unroll] for (uint axis = 0; axis < 3; ++axis)
+    {
+        if (abs(ray[axis]) < 1e-7)
+        {
+            if (cameraPosition[axis] < boundsMinimum[axis] || cameraPosition[axis] > boundsMaximum[axis])
+                return false;
+        }
+        else
+        {
+            const float a = (boundsMinimum[axis] - cameraPosition[axis]) / ray[axis];
+            const float b = (boundsMaximum[axis] - cameraPosition[axis]) / ray[axis];
+            nearDistance = max(nearDistance, min(a, b));
+            farDistance = min(farDistance, max(a, b));
+        }
+    }
+    return farDistance > nearDistance;
+}
+
 struct Splat
 {
     float4 position : SV_POSITION;
@@ -79,9 +106,12 @@ SplatOutput SplatPS(Splat input)
     float discriminant = b * b - dot(offset, offset) + radius * radius;
     if (discriminant <= 0)
         discard;
+    float domainNear, domainFar;
+    if (!WaterBounds(ray, domainNear, domainFar))
+        discard;
     float root = sqrt(discriminant);
-    float front = max(b - root, 0.001);
-    float back = min(b + root, SceneDistance(int2(input.position.xy)));
+    float front = max(b - root, domainNear);
+    float back = min(min(b + root, domainFar), SceneDistance(int2(input.position.xy)));
     if (back <= front)
         discard;
     SplatOutput output;
@@ -172,9 +202,15 @@ float4 CompositePS(float4 position : SV_POSITION) : SV_Target
 {
     int2 p = int2(position.xy);
     float depth = surfaceDepth.Load(int3(p, 0));
-    if (depth >= InvalidDepth || depth >= SceneDistance(p))
+    if (depth >= InvalidDepth)
         discard;
     float3 ray = Ray(position.xy);
+    float domainNear, domainFar;
+    if (!WaterBounds(ray, domainNear, domainFar) || depth >= domainFar)
+        discard;
+    depth = max(depth, domainNear);
+    if (depth >= InvalidDepth || depth >= SceneDistance(p))
+        discard;
     const int normalStep = int(clamp(round(PixelRadius(position.xy, depth) / 3.0), 1, 4));
     float3 dx = SurfacePoint(p + int2(normalStep, 0), depth) - SurfacePoint(p - int2(normalStep, 0), depth);
     float3 dy = SurfacePoint(p + int2(0, normalStep), depth) - SurfacePoint(p - int2(0, normalStep), depth);

@@ -838,7 +838,7 @@ float3 TracePath(uint2 pixel,
             if (waterHit)
             {
                 const float3 position = ray.Origin + ray.Direction * waterQuery.CommittedRayT();
-                const uint waterVertex = waterQuery.CommittedPrimitiveIndex() * 3;
+                const uint waterVertex = (waterQuery.CommittedInstanceID() + waterQuery.CommittedPrimitiveIndex()) * 3;
                 const float3 a = g_waterVertices[waterVertex];
                 const float3 b = g_waterVertices[waterVertex + 1];
                 const float3 c = g_waterVertices[waterVertex + 2];

@@ -1659,6 +1659,20 @@ void RtPbrSurveyApp::OnIdle()
         m_imguiSystem.Render(commandList, m_sceneRenderer.EngineForDebugTools().IsHdr10OutputActive());
     }, advanceFrame);
 #ifdef RTPBRSURVEY_WITH_RTFLUID
+    if (m_commandLineOptions.checkFluidWaterMesh &&
+        (m_automationFrameCounter == 4 || m_automationFrameCounter == 40 || m_automationFrameCounter == 100))
+    {
+        const auto stats = m_sceneRenderer.EngineForDebugTools().ReadWaterMeshValidation();
+        if (stats && m_logFile)
+        {
+            fprintf(m_logFile, "[FLUID_WATER_MESH] frame=%llu chunks=%u capacity=%u active=%u invalid=%u clearedTail=%u fallback=%u\n",
+                    static_cast<unsigned long long>(m_automationFrameCounter), stats->chunks, stats->capacity,
+                    stats->active, stats->invalid, stats->clearedTail, stats->fallback ? 1u : 0u);
+            fflush(m_logFile);
+        }
+        if (!stats || stats->invalid != 0)
+            FailAutomatedCapture("Water mesh chunk validation failed.");
+    }
     if (m_commandLineOptions.checkFluidDebugCounts &&
         (m_automationFrameCounter == 4 || m_automationFrameCounter == 8 || m_automationFrameCounter == 22))
     {
@@ -5250,6 +5264,8 @@ void RtPbrSurveyApp::UpdateUiFrame()
                 m_fluidParticleTest.SetDisplay(6);
             if (m_commandLineOptions.fluidWaterMode >= 0)
                 m_fluidParticleTest.SetWaterMode(m_commandLineOptions.fluidWaterMode);
+            if (m_commandLineOptions.fluidMeshTriangleBudget != 0)
+                m_fluidParticleTest.SetWaterMeshBudget(m_commandLineOptions.fluidMeshTriangleBudget);
             if (m_commandLineOptions.fluidDebugMask >= 0)
                 m_fluidParticleTest.SetDebugMask(m_commandLineOptions.fluidDebugMask);
             if (m_commandLineOptions.showFluidGrid)
