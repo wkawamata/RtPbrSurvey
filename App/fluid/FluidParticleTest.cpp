@@ -54,8 +54,12 @@ RtFluid::PicDebugRegion FluidParticleTest::RegionControls::Resolve(const std::ar
     return region;
 }
 
-void FluidParticleTest::BuildScene(Engine::SceneBuilder& builder)
+void FluidParticleTest::BuildScene(Engine::SceneBuilder& builder, const RtFluid::PicSimulationSettings& settings)
 {
+    const auto extent = settings.Extent();
+    const float width = extent[0];
+    const float height = extent[1];
+    const float depth = extent[2];
     const Engine::SceneMeshId cube = builder.AddCube(1.0f);
     const uint32_t floor = builder.AddSolidColorMaterial(70, 76, 86, 255);
     const uint32_t floorLight = builder.AddSolidColorMaterial(160, 165, 170, 255);
@@ -64,8 +68,8 @@ void FluidParticleTest::BuildScene(Engine::SceneBuilder& builder)
     {
         for (int x = 0; x < 8; ++x)
         {
-            builder.AddInstance(cube, DirectX::XMMatrixScaling(0.2f, 0.1f, 0.2f) *
-                DirectX::XMMatrixTranslation(-0.7f + x * 0.2f, -0.085f, -0.4f + z * 0.2f),
+            builder.AddInstance(cube, DirectX::XMMatrixScaling(width / 8, 0.1f, depth / 5) *
+                DirectX::XMMatrixTranslation((x + 0.5f) * width / 8 - width / 2, -0.085f, (z + 0.5f) * depth / 5 - depth / 2),
                 (x + z) % 2 == 0 ? floor : floorLight);
         }
     }
@@ -73,33 +77,88 @@ void FluidParticleTest::BuildScene(Engine::SceneBuilder& builder)
         DirectX::XMMatrixTranslation(0.0f, 0.0f, -4.0f), backdrop);
     const uint32_t frame = builder.AddSolidColorMaterial(100, 112, 132, 255);
     constexpr float lineWidth = 0.012f;
-    for (const float y : {0.0f, 1.2f})
+    for (const float y : {0.0f, height})
     {
-        for (const float x : {-0.8f, 0.8f})
+        for (const float x : {-width / 2, width / 2})
         {
-            builder.AddInstance(cube, DirectX::XMMatrixScaling(lineWidth, lineWidth, 1.0f) *
+            builder.AddInstance(cube, DirectX::XMMatrixScaling(lineWidth, lineWidth, depth) *
                 DirectX::XMMatrixTranslation(x, y, 0.0f), frame);
         }
-        for (const float z : {-0.5f, 0.5f})
+        for (const float z : {-depth / 2, depth / 2})
         {
-            builder.AddInstance(cube, DirectX::XMMatrixScaling(1.6f, lineWidth, lineWidth) *
+            builder.AddInstance(cube, DirectX::XMMatrixScaling(width, lineWidth, lineWidth) *
                 DirectX::XMMatrixTranslation(0.0f, y, z), frame);
         }
     }
-    for (const float x : {-0.8f, 0.8f})
+    for (const float x : {-width / 2, width / 2})
     {
-        for (const float z : {-0.5f, 0.5f})
+        for (const float z : {-depth / 2, depth / 2})
         {
-            builder.AddInstance(cube, DirectX::XMMatrixScaling(lineWidth, 1.2f, lineWidth) *
-                DirectX::XMMatrixTranslation(x, 0.6f, z), frame);
+            builder.AddInstance(cube, DirectX::XMMatrixScaling(lineWidth, height, lineWidth) *
+                DirectX::XMMatrixTranslation(x, height / 2, z), frame);
         }
     }
 }
 
+bool FluidParticleTest::SupportsWaterMesh() const
+{
+    const auto extent = m_settings.Extent();
+    return m_settings.particleCount == RtFluid::PicSimulation::ParticleCount &&
+           std::abs(extent[0] - 1.6f) < 0.0001f &&
+           std::abs(extent[1] - 1.2f) < 0.0001f &&
+           std::abs(extent[2] - 1.0f) < 0.0001f;
+}
+
+void FluidParticleTest::SetConfiguration(const RtFluid::PicSimulationSettings& settings)
+{
+    if (!settings.IsValid() || settings == m_settings)
+        return;
+    m_settings = settings;
+    for (unsigned int axis = 0; axis < 3; ++axis)
+    {
+        m_picRegion.first[axis] = 0;
+        m_picRegion.last[axis] = int(settings.cells[axis]) - 1;
+    }
+    m_liquidStyle.size = settings.cellSpacing;
+    if (!SupportsWaterMesh())
+    {
+        if (m_waterMode == 2)
+            m_waterMode = 1;
+        m_densityDebug.showNodes = false;
+        m_densityGridVisible = false;
+    }
+}
+
+void FluidParticleTest::DrawConfiguration()
+{
+    if (!ImGui::TreeNode("Simulation settings"))
+        return;
+    auto settings = m_settings;
+    int count = static_cast<int>(settings.particleCount);
+    int cells[] = {int(settings.cells[0]), int(settings.cells[1]), int(settings.cells[2])};
+    ImGui::DragInt("Particles", &count, 64, 1, 262144, "%d", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::DragInt3("Grid XYZ", cells, 1, 4, 64, "%d", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::DragFloat("Cell spacing (m)", &settings.cellSpacing, 0.001f, 0.005f, 0.25f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::DragFloat3("Gravity (m/s^2)", settings.gravity.data(), 0.1f, -100, 100, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::DragFloat("Time step (s)", &settings.timeStep, 0.0001f, 0.001f, 1.0f / 30.0f, "%.6f", ImGuiSliderFlags_AlwaysClamp);
+    settings.particleCount = static_cast<unsigned int>(count);
+    for (unsigned int axis = 0; axis < 3; ++axis)
+        settings.cells[axis] = static_cast<unsigned int>(cells[axis]);
+    if (ImGui::Button("Restore defaults"))
+        settings = {};
+    SetConfiguration(settings);
+    const auto extent = m_settings.Extent();
+    ImGui::Text("Domain: %.3f x %.3f x %.3f m", extent[0], extent[1], extent[2]);
+    ImGui::TextUnformatted("Applied when Dam Break opens.");
+    if (!SupportsWaterMesh())
+        ImGui::TextWrapped("Marching Cubes and density debug require the default particle count and domain.");
+    ImGui::TreePop();
+}
+
 void FluidParticleTest::DrawControls(const std::function<std::optional<std::uint64_t>()>& startCapture)
 {
-    ImGui::Text("GPU PIC: %u particles, %.0f steps/s", RtFluid::PicSimulation::ParticleCount,
-                1.0 / RtFluid::PicSimulation::FixedStepSeconds);
+    ImGui::Text("GPU PIC: %u particles, %.0f steps/s", m_settings.particleCount,
+                1.0 / m_settings.timeStep);
 
     const float playPauseWidth = ImGui::CalcTextSize("Wait for start").x + 2.0f * ImGui::GetStyle().FramePadding.x;
     const char* playbackLabel = m_waitingToStart ? "Wait for start###SimulationPlayback" :
@@ -113,7 +172,7 @@ void FluidParticleTest::DrawControls(const std::function<std::optional<std::uint
     ImGui::SameLine();
 
     ImGui::BeginDisabled(!m_paused || m_waitingToStart);
-    if (ImGui::Button("Step 1/120 s"))
+    if (ImGui::Button("Step"))
     {
         RequestStep();
     }
@@ -149,10 +208,10 @@ void FluidParticleTest::DrawControls(const std::function<std::optional<std::uint
     }
 
     ImGui::Text("Steps: %llu  |  Time: %.6f s", static_cast<unsigned long long>(m_completedSteps),
-                static_cast<double>(m_completedSteps) * RtFluid::PicSimulation::FixedStepSeconds);
+                static_cast<double>(m_completedSteps) * m_settings.timeStep);
 
     const char* waterModes[] = {"Off", "SSFR (Deferred)", "Marching Cubes (Path Tracing)"};
-    ImGui::Combo("Water surface", &m_waterMode, waterModes, IM_ARRAYSIZE(waterModes));
+    ImGui::Combo("Water surface", &m_waterMode, waterModes, SupportsWaterMesh() ? IM_ARRAYSIZE(waterModes) : 2);
 
     ImGui::SeparatorText("Debug visualization");
     ImGui::Checkbox("Depth test (opaque scene)", &m_debugDepthTest);
@@ -162,13 +221,15 @@ void FluidParticleTest::DrawControls(const std::function<std::optional<std::uint
     for (unsigned int index = 0; index < m_debugEnabled.size(); ++index)
         ImGui::Checkbox(names[index], &m_debugEnabled[index]);
     ImGui::Checkbox("PIC grid", &m_picGridVisible);
+    ImGui::BeginDisabled(!SupportsWaterMesh());
     ImGui::Checkbox("Density nodes", &m_densityDebug.showNodes);
     ImGui::Checkbox("Density grid", &m_densityGridVisible);
+    ImGui::EndDisabled();
 
     if (ImGui::CollapsingHeader("PIC display region", ImGuiTreeNodeFlags_DefaultOpen))
     {
         ImGui::PushID("picRegion");
-        m_picRegion.Draw(RtFluid::PicGridConfig::Cells);
+        m_picRegion.Draw(m_settings.cells);
         ImGui::PopID();
     }
 
@@ -228,13 +289,13 @@ void FluidParticleTest::DrawControls(const std::function<std::optional<std::uint
     if (m_debugEnabled[4] && ImGui::TreeNode("Liquid cell settings"))
     {
         ImGui::ColorEdit4("Liquid RGBA", m_liquidStyle.positive.data());
-        ImGui::SliderFloat("Cell size (m)", &m_liquidStyle.size, 0.005f, RtFluid::PicGridConfig::Spacing, "%.3f");
+        ImGui::SliderFloat("Cell size (m)", &m_liquidStyle.size, 0.005f, m_settings.cellSpacing, "%.3f");
         ImGui::TreePop();
     }
     if (m_picGridVisible && ImGui::TreeNode("PIC grid settings"))
     {
-        ImGui::Text("MAC grid: %u x %u x %u cells; spacing %.3f m", RtFluid::PicGridConfig::Cells[0],
-                    RtFluid::PicGridConfig::Cells[1], RtFluid::PicGridConfig::Cells[2], RtFluid::PicGridConfig::Spacing);
+        ImGui::Text("MAC grid: %u x %u x %u cells; spacing %.3f m", m_settings.cells[0],
+                    m_settings.cells[1], m_settings.cells[2], m_settings.cellSpacing);
         ImGui::ColorEdit4("Grid RGBA", m_picGridColor);
         ImGui::SliderFloat("Line width (pixels)", &m_picGridWidth, 0.5f, 5.0f);
         ImGui::TreePop();
@@ -306,7 +367,7 @@ unsigned int FluidParticleTest::DebugMask() const
 void FluidParticleTest::SetSliceRange(unsigned int axis, int first, int last)
 {
     m_densityRegion.SetRange(axis, first, last, DensityDimensions);
-    m_picRegion.SetRange(axis, first, last, RtFluid::PicGridConfig::Cells);
+    m_picRegion.SetRange(axis, first, last, m_settings.cells);
 }
 
 void FluidParticleTest::SetDisplayStride(int stride)
@@ -316,17 +377,22 @@ void FluidParticleTest::SetDisplayStride(int stride)
 
 void FluidParticleTest::ConfigurePicGrid(Engine::ProceduralGridDesc& grid) const
 {
-    const auto region = m_picRegion.Resolve(RtFluid::PicGridConfig::Cells);
+    const auto region = m_picRegion.Resolve(m_settings.cells);
     grid.enabled = m_active && m_picGridVisible;
     grid.explicitBounds = true;
-    grid.spacing = RtFluid::PicGridConfig::Spacing;
+    grid.spacing = m_settings.cellSpacing;
     grid.lineStride = region.stride;
-    grid.maxLineCount = RtFluid::PicGridConfig::LineCount;
+    const auto& cells = m_settings.cells;
+    grid.maxLineCount = (cells[1] + 1) * (cells[2] + 1) +
+                        (cells[0] + 1) * (cells[2] + 1) +
+                        (cells[0] + 1) * (cells[1] + 1);
+    const auto extent = m_settings.Extent();
+    const float origin[] = {-extent[0] / 2, 0, -extent[2] / 2};
     grid.lineWidthPixels = m_picGridWidth;
     std::copy_n(m_picGridColor, 4, grid.color);
     for (unsigned int axis = 0; axis < 3; ++axis)
     {
-        grid.origin[axis] = RtFluid::PicGridConfig::RenderOrigin[axis] + float(region.first[axis]) * grid.spacing;
+        grid.origin[axis] = origin[axis] + float(region.first[axis]) * grid.spacing;
         grid.cells[axis] = region.last[axis] - region.first[axis] + 1;
     }
 }
@@ -480,11 +546,15 @@ bool FluidParticleTest::Update(RtPbrSurveyEngine& renderer, ID3D12Device* device
     const bool activated = active && !m_active;
     if (activated)
     {
-        if (!m_simulation.ParticleBuffer())
+        if (!m_simulation.ParticleBuffer() || m_simulation.Settings() != m_settings)
         {
-            ThrowIfFailed(m_simulation.Initialize(device));
+            RtFluid::PicSimulation simulation;
+            ThrowIfFailed(simulation.Initialize(device, m_settings));
+            m_simulation = std::move(simulation);
         }
 
+        if (!SupportsWaterMesh() && m_waterMode == 2)
+            m_waterMode = 1;
         m_waitingToStart = false;
         m_paused = !scriptedCapture;
         m_playbackFrame = 0;
@@ -505,7 +575,7 @@ bool FluidParticleTest::Update(RtPbrSurveyEngine& renderer, ID3D12Device* device
 
         RtPbrSurvey::ParticleSystemSettings particles;
         particles.enabled = true;
-        particles.capacity = RtFluid::PicSimulation::ParticleCount;
+        particles.capacity = m_settings.particleCount;
         renderer.SetParticleSystem(particles);
     }
     else if (!active && m_active)
@@ -516,9 +586,9 @@ bool FluidParticleTest::Update(RtPbrSurveyEngine& renderer, ID3D12Device* device
     }
     m_active = active;
     renderer.SetWaterSurfaceEnabled(active && m_waterMode == 1);
-    renderer.SetWaterPathTracingEnabled(active && m_waterMode == 2, false);
+    renderer.SetWaterPathTracingEnabled(active && WaterMode() == 2, false);
     m_overlaySupported = renderer.SupportsFluidDebugPresentation();
-    m_densityDebug.enabled = active && (m_densityDebug.showNodes || m_densityGridVisible);
+    m_densityDebug.enabled = active && SupportsWaterMesh() && (m_densityDebug.showNodes || m_densityGridVisible);
     const auto densityRegion = m_densityRegion.Resolve(DensityDimensions);
     m_densityDebug.first = densityRegion.first;
     m_densityDebug.last = densityRegion.last;
@@ -537,7 +607,7 @@ bool FluidParticleTest::Update(RtPbrSurveyEngine& renderer, ID3D12Device* device
     densityGrid.lineWidthPixels = m_densityGridWidth;
     std::copy_n(m_densityGridColor, 4, densityGrid.color);
     renderer.SetWaterDensityDebug(m_densityDebug, densityGrid);
-    const auto region = m_picRegion.Resolve(RtFluid::PicGridConfig::Cells);
+    const auto region = m_picRegion.Resolve(m_settings.cells);
     const std::array<RtFluid::PicFieldStyle, 6> styles = {
         m_particleStyle, m_gridVelocityStyle, m_pressureStyle, m_divergenceStyle, m_liquidStyle, {}};
     if (region != m_renderRegion || styles != m_renderStyles || m_particleArrowColor != m_renderParticleArrowColor)
@@ -552,7 +622,7 @@ bool FluidParticleTest::Update(RtPbrSurveyEngine& renderer, ID3D12Device* device
     {
         auto& glyph = glyphs[field];
         glyph.enabled = active && m_debugEnabled[field];
-        glyph.capacity = field == 0 || field == 5 ? RtFluid::PicSimulation::ParticleCount : RtFluid::PicSimulation::CellCount;
+        glyph.capacity = field == 0 || field == 5 ? m_settings.particleCount : m_settings.CellCount();
         glyph.dataVersion = m_debugDataVersion;
         glyph.draw.cells = field == 4;
         glyph.draw.arrows = field == 1 || field == 5;
@@ -567,7 +637,7 @@ bool FluidParticleTest::Update(RtPbrSurveyEngine& renderer, ID3D12Device* device
     {
         if (m_playbackFrame == 0)
         {
-            const float elapsed = scriptedCapture ? RtFluid::PicSimulation::FixedStepSeconds : frameSeconds;
+            const float elapsed = scriptedCapture ? m_settings.timeStep : frameSeconds;
             m_elapsedSeconds = (std::min)(m_elapsedSeconds + elapsed, 0.1f);
         }
         m_playbackFrame = (m_playbackFrame + 1) % m_playbackDivisor;
@@ -599,10 +669,10 @@ bool FluidParticleTest::RecordSimulation(ID3D12GraphicsCommandList& commands)
     }
     else
     {
-        while (m_elapsedSeconds >= RtFluid::PicSimulation::FixedStepSeconds)
+        while (m_elapsedSeconds >= m_settings.timeStep)
         {
             m_simulation.RecordStep(commands, true);
-            m_elapsedSeconds -= RtFluid::PicSimulation::FixedStepSeconds;
+            m_elapsedSeconds -= m_settings.timeStep;
             ++m_completedSteps;
         }
     }

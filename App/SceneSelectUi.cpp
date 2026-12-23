@@ -212,6 +212,9 @@ void DrawSceneSelectUi(RtPbrSurveyApp& app, bool& evaluationCasesWindowOpen)
                 if (ImGui::TreeNodeEx("RtFluidSurvey", ImGuiTreeNodeFlags_DefaultOpen))
                 {
                     ImGui::RadioButton("Dam Break", &app.m_selectedSceneIndex, i);
+                    ImGui::BeginDisabled(app.m_menuSceneLoad.valid());
+                    app.m_fluidParticleTest.DrawConfiguration();
+                    ImGui::EndDisabled();
                     ImGui::TreePop();
                 }
                 continue;

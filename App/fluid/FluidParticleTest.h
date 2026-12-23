@@ -20,12 +20,16 @@ namespace App
 class FluidParticleTest
 {
 public:
-    static void BuildScene(Engine::SceneBuilder& builder);
+    static void BuildScene(Engine::SceneBuilder& builder, const RtFluid::PicSimulationSettings& settings);
+    void DrawConfiguration();
+    void SetConfiguration(const RtFluid::PicSimulationSettings& settings);
+    const RtFluid::PicSimulationSettings& Configuration() const { return m_settings; }
+    bool SupportsWaterMesh() const;
     void DrawControls(const std::function<std::optional<std::uint64_t>()>& startCapture);
     void UpdatePlaybackWait(bool recording, bool preparing, std::uint64_t acceptedFrames);
     void SetDisplay(int display);
-    void SetWaterMode(int mode) { m_waterMode = mode; }
-    int WaterMode() const { return m_waterMode; }
+    void SetWaterMode(int mode) { m_waterMode = mode == 2 && !SupportsWaterMesh() ? 1 : mode; }
+    int WaterMode() const { return m_waterMode == 2 && !SupportsWaterMesh() ? 1 : m_waterMode; }
     void SetDebugMask(unsigned int mask);
     unsigned int DebugMask() const;
     void SetPicGridVisible(bool visible) { m_picGridVisible = visible; }
@@ -63,6 +67,7 @@ private:
         RtFluid::PicDebugRegion Resolve(const std::array<std::uint32_t, 3>& dimensions) const;
     };
 
+    RtFluid::PicSimulationSettings m_settings;
     RtFluid::PicSimulation m_simulation;
     int m_waterMode = 1;
     std::array<bool, 6> m_debugEnabled = {};

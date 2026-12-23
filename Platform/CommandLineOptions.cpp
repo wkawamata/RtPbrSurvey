@@ -324,6 +324,24 @@ bool TryParseParticleTestOption(WCHAR* argv[], int argc, int& i, CommandLineOpti
         options.autoSelectParticleTest = true;
         options.checkFluidCaptureWait = true;
     }
+    else if (IsCommandLineArg(argv[i], L"-FluidConfig"))
+    {
+        if (i + 9 >= argc)
+            throw std::invalid_argument("-FluidConfig expects particle count, grid XYZ, spacing, gravity XYZ, and step seconds.");
+        std::array<float, 9> values{};
+        for (unsigned int field = 0; field < values.size(); ++field)
+        {
+            const std::wstring value = argv[++i];
+            size_t end = 0;
+            values[field] = std::stof(value, &end);
+            if (end != value.size() || !std::isfinite(values[field]))
+                throw std::invalid_argument("Invalid -FluidConfig value.");
+            if (field < 4 && (values[field] < 1 || values[field] > 262144 || std::floor(values[field]) != values[field]))
+                throw std::invalid_argument("-FluidConfig counts must be positive integers.");
+        }
+        options.fluidConfiguration = values;
+        options.autoSelectParticleTest = true;
+    }
     else if (IsCommandLineArg(argv[i], L"-ShowFluidGrid"))
     {
         options.showFluidGrid = true;

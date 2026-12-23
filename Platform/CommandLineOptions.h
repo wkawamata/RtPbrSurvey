@@ -85,6 +85,7 @@ struct CommandLineOptions
     std::wstring autoSelectGltfAssetName;
     bool autoSelectHybridReflectionEstimatorTest = false;
     bool autoSelectParticleTest = false;
+    std::optional<std::array<float, 9>> fluidConfiguration;
     int fluidField = -1;
     int fluidWaterMode = -1;
     int fluidDebugMask = -1;

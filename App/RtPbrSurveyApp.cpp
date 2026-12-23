@@ -51,6 +51,9 @@ class ParticleTestScene : public Engine::SampleScene
 {
 public:
     explicit ParticleTestScene(bool fluid = false) : m_fluid(fluid) {}
+#ifdef RTPBRSURVEY_WITH_RTFLUID
+    explicit ParticleTestScene(const RtFluid::PicSimulationSettings& settings) : m_fluid(true), m_settings(&settings) {}
+#endif
     const char* Name() const override { return m_fluid ? "Fluid Particle Test" : "Particle Test"; }
 
     void Load() override
@@ -59,7 +62,7 @@ public:
 #ifdef RTPBRSURVEY_WITH_RTFLUID
         if (m_fluid)
         {
-            App::FluidParticleTest::BuildScene(m_builder);
+            App::FluidParticleTest::BuildScene(m_builder, *m_settings);
             Reset();
             return;
         }
@@ -88,6 +91,13 @@ public:
             scene.camera.pos = {-0.030105235f, 1.064844251f, 4.180840969f};
             scene.camera.rot = {0.135436386f, -3.150922775f, -0.000000053274306f};
             scene.camera.up = {0.001259695f, 0.990842521f, -0.135016844f};
+#ifdef RTPBRSURVEY_WITH_RTFLUID
+            const auto extent = m_settings->Extent();
+            const float scale = (std::max)({extent[0] / 1.6f, extent[1] / 1.2f, extent[2] / 1.0f});
+            scene.camera.pos.x *= scale;
+            scene.camera.pos.y *= scale;
+            scene.camera.pos.z *= scale;
+#endif
             const auto rotation = DirectX::XMMatrixRotationRollPitchYaw(
                 scene.camera.rot.x, scene.camera.rot.y, scene.camera.rot.z);
             const auto forward = DirectX::XMVector3TransformNormal(
@@ -116,6 +126,9 @@ public:
 private:
     Engine::SceneBuilder m_builder;
     bool m_fluid;
+#ifdef RTPBRSURVEY_WITH_RTFLUID
+    const RtFluid::PicSimulationSettings* m_settings = nullptr;
+#endif
 };
 
 const char* RenderingPathMetadataName(RtPbrSurveyEngine::RenderingPath renderingPath)
@@ -3575,7 +3588,20 @@ void RtPbrSurveyApp::CreateSampleScenes()
     m_sampleScenes.push_back(std::make_unique<ParticleTestScene>());
     m_particleTestScene = m_sampleScenes.back().get();
 #ifdef RTPBRSURVEY_WITH_RTFLUID
-    m_sampleScenes.push_back(std::make_unique<ParticleTestScene>(true));
+    if (m_commandLineOptions.fluidConfiguration)
+    {
+        const auto& values = *m_commandLineOptions.fluidConfiguration;
+        RtFluid::PicSimulationSettings settings;
+        settings.particleCount = static_cast<unsigned int>(values[0]);
+        settings.cells = {static_cast<unsigned int>(values[1]), static_cast<unsigned int>(values[2]), static_cast<unsigned int>(values[3])};
+        settings.cellSpacing = values[4];
+        settings.gravity = {values[5], values[6], values[7]};
+        settings.timeStep = values[8];
+        if (!settings.IsValid())
+            throw std::invalid_argument("Invalid -FluidConfig settings.");
+        m_fluidParticleTest.SetConfiguration(settings);
+    }
+    m_sampleScenes.push_back(std::make_unique<ParticleTestScene>(m_fluidParticleTest.Configuration()));
     m_fluidParticleTestScene = m_sampleScenes.back().get();
 #endif
 }
