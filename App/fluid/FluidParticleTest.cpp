@@ -130,7 +130,7 @@ std::string FluidParticleTest::CheckMemoryBudget(ID3D12Device* device, IDXGIFact
     const UINT64 cells = settings.CellCount();
     const UINT64 faces = settings.FaceStride();
     const UINT64 nodes = water.NodeCount();
-    UINT64 bytes = 36 * particles + 28 * cells + 48 * faces + settings.FlipHistoryBytes() + settings.ApicAffineBytes();
+    UINT64 bytes = 36 * particles + 28 * cells + 48 * faces + settings.BoundaryBytes() + settings.FlipHistoryBytes() + settings.ApicAffineBytes();
     bytes += sizeof(RtPbrSurvey::ParticleGpuData) * (3 * particles + 4 * cells + nodes);
     bytes += 4 * (nodes + WATER_DENSITY_HEADER_UINTS) + water.CounterBytes();
     // Committed buffer alignment and miscellaneous small buffers.
