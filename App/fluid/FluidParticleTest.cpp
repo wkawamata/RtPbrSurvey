@@ -130,7 +130,7 @@ std::string FluidParticleTest::CheckMemoryBudget(ID3D12Device* device, IDXGIFact
     const UINT64 cells = settings.CellCount();
     const UINT64 faces = settings.FaceStride();
     const UINT64 nodes = water.NodeCount();
-    UINT64 bytes = 36 * particles + 28 * cells + 48 * faces + settings.FlipHistoryBytes();
+    UINT64 bytes = 36 * particles + 28 * cells + 48 * faces + settings.FlipHistoryBytes() + settings.ApicAffineBytes();
     bytes += sizeof(RtPbrSurvey::ParticleGpuData) * (3 * particles + 4 * cells + nodes);
     bytes += 4 * (nodes + WATER_DENSITY_HEADER_UINTS) + water.CounterBytes();
     // Committed buffer alignment and miscellaneous small buffers.
@@ -187,9 +187,19 @@ std::optional<RtFluid::PicSimulationSettings> FluidParticleTest::DrawConfigurati
     if (!ImGui::TreeNode("Simulation settings"))
         return std::nullopt;
     auto& settings = m_draftSettings;
-    int transfer = settings.transfer == RtFluid::PicTransfer::Flip ? 1 : 0;
-    if (ImGui::Combo("Velocity transfer", &transfer, "PIC\0FLIP\0"))
-        settings.transfer = transfer == 1 ? RtFluid::PicTransfer::Flip : RtFluid::PicTransfer::Pic;
+    const RtFluid::PicTransfer transfers[] = {RtFluid::PicTransfer::Pic, RtFluid::PicTransfer::Flip, RtFluid::PicTransfer::Apic};
+    if (ImGui::BeginCombo("Velocity transfer", RtFluid::PicTransferName(settings.transfer)))
+    {
+        for (const auto transfer : transfers)
+        {
+            const bool selected = settings.transfer == transfer;
+            if (ImGui::Selectable(RtFluid::PicTransferName(transfer), selected))
+                settings.transfer = transfer;
+            if (selected)
+                ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+    }
     if (settings.transfer == RtFluid::PicTransfer::Flip)
     {
         ImGui::SliderFloat("FLIP ratio", &settings.flipRatio, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
@@ -255,8 +265,8 @@ void FluidParticleTest::DrawControls(const std::function<std::optional<std::uint
         ImGui::Text("GPU FLIP (%.2f): %u particles, %.0f steps/s", m_settings.flipRatio,
                     m_settings.particleCount, 1.0 / m_settings.timeStep);
     else
-        ImGui::Text("GPU PIC: %u particles, %.0f steps/s", m_settings.particleCount,
-                    1.0 / m_settings.timeStep);
+        ImGui::Text("GPU %s: %u particles, %.0f steps/s", RtFluid::PicTransferName(m_settings.transfer),
+                    m_settings.particleCount, 1.0 / m_settings.timeStep);
 
     const float playPauseWidth = ImGui::CalcTextSize("Wait for start").x + 2.0f * ImGui::GetStyle().FramePadding.x;
     const char* playbackLabel = m_waitingToStart ? "Wait for start###SimulationPlayback" :

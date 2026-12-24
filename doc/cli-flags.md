@@ -33,10 +33,10 @@ Flags are parsed in `RtPbrSurveyApp::ParseCommandLineArgs()`. All flags are opti
 
 | Flag | Argument | Description |
 |------|----------|-------------|
-| `-FluidTransfer` | `pic` or `flip` | Open Dam Break with the selected velocity transfer in a fluid-enabled build. Defaults to PIC. |
+| `-FluidTransfer` | `pic`, `flip`, or `apic` | Open Dam Break with the selected velocity transfer in a fluid-enabled build. Defaults to PIC. |
 | `-FluidFlipRatio` | 0..1 | Blend PIC with FLIP when FLIP is selected. Default 0.95. Zero uses the PIC simulation path and one uses pure FLIP. |
 
-Add `-FluidTransfer pic` to `-CheckFluidWaterApply -CheckFluidDebugCounts` to exercise PIC → FLIP → PIC through the normal Apply path.
+Combine `-CheckFluidWaterApply -CheckFluidDebugCounts` with `-FluidTransfer pic`, `flip`, or `apic` to exercise PIC → FLIP → PIC, FLIP → APIC → PIC, or APIC → FLIP → PIC through the normal Apply path.
 
 
 ## Fluid Water Mesh Validation

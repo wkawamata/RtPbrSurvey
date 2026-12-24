@@ -360,13 +360,15 @@ bool TryParseParticleTestOption(WCHAR* argv[], int argc, int& i, CommandLineOpti
     else if (IsCommandLineArg(argv[i], L"-FluidTransfer"))
     {
         if (++i >= argc)
-            throw std::invalid_argument("-FluidTransfer expects pic or flip.");
+            throw std::invalid_argument("-FluidTransfer expects pic, flip, or apic.");
         if (IsCommandLineArg(argv[i], L"pic"))
-            options.fluidFlip = false;
+            options.fluidTransfer = CommandLineOptions::FluidTransferMode::Pic;
         else if (IsCommandLineArg(argv[i], L"flip"))
-            options.fluidFlip = true;
+            options.fluidTransfer = CommandLineOptions::FluidTransferMode::Flip;
+        else if (IsCommandLineArg(argv[i], L"apic"))
+            options.fluidTransfer = CommandLineOptions::FluidTransferMode::Apic;
         else
-            throw std::invalid_argument("-FluidTransfer expects pic or flip.");
+            throw std::invalid_argument("-FluidTransfer expects pic, flip, or apic.");
         options.autoSelectParticleTest = true;
     }
     else if (IsCommandLineArg(argv[i], L"-FluidFlipRatio"))
