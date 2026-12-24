@@ -357,6 +357,30 @@ bool TryParseParticleTestOption(WCHAR* argv[], int argc, int& i, CommandLineOpti
         options.autoSelectParticleTest = true;
         options.checkFluidCaptureWait = true;
     }
+    else if (IsCommandLineArg(argv[i], L"-FluidTransfer"))
+    {
+        if (++i >= argc)
+            throw std::invalid_argument("-FluidTransfer expects pic or flip.");
+        if (IsCommandLineArg(argv[i], L"pic"))
+            options.fluidFlip = false;
+        else if (IsCommandLineArg(argv[i], L"flip"))
+            options.fluidFlip = true;
+        else
+            throw std::invalid_argument("-FluidTransfer expects pic or flip.");
+        options.autoSelectParticleTest = true;
+    }
+    else if (IsCommandLineArg(argv[i], L"-FluidFlipRatio"))
+    {
+        if (++i >= argc)
+            throw std::invalid_argument("-FluidFlipRatio expects a number between 0 and 1.");
+        const std::wstring literal = argv[i];
+        size_t end = 0;
+        const float ratio = std::stof(literal, &end);
+        if (end != literal.size() || !std::isfinite(ratio) || ratio < 0 || ratio > 1)
+            throw std::invalid_argument("-FluidFlipRatio expects a finite number between 0 and 1.");
+        options.fluidFlipRatio = ratio;
+        options.autoSelectParticleTest = true;
+    }
     else if (IsCommandLineArg(argv[i], L"-FluidConfig"))
     {
         if (i + 9 >= argc)

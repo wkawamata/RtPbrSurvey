@@ -486,7 +486,7 @@ void RtPbrSurveyApp::OnInit()
     m_graphicsDevice.Initialize(deviceDesc);
     crashLog.Record("graphics.init.end");
 #ifdef RTPBRSURVEY_WITH_RTFLUID
-    if (m_commandLineOptions.fluidConfiguration)
+    if (m_commandLineOptions.fluidConfiguration || m_commandLineOptions.fluidFlip || m_commandLineOptions.fluidFlipRatio)
     {
         const std::string error = App::FluidParticleTest::CheckMemoryBudget(
             m_graphicsDevice.Device(), m_graphicsDevice.DxgiFactory(), m_fluidParticleTest.Configuration());
@@ -3388,6 +3388,8 @@ void RtPbrSurveyApp::LogFpsToFile(float cpuFrameTimeMs)
             const auto& settings = m_fluidParticleTest.Configuration();
             observation["fluidMemory"] = {
                 {"particles", settings.particleCount}, {"cells", settings.cells},
+                {"transfer", settings.transfer == RtFluid::PicTransfer::Flip ? "FLIP" : "PIC"},
+                {"flipRatio", settings.flipRatio}, {"flipHistoryBytes", settings.FlipHistoryBytes()},
                 {"localUsageBytes", local.CurrentUsage}, {"localBudgetBytes", local.Budget}};
         }
     }
@@ -3663,19 +3665,22 @@ void RtPbrSurveyApp::CreateSampleScenes()
     m_sampleScenes.push_back(std::make_unique<ParticleTestScene>());
     m_particleTestScene = m_sampleScenes.back().get();
 #ifdef RTPBRSURVEY_WITH_RTFLUID
+    RtFluid::PicSimulationSettings settings;
     if (m_commandLineOptions.fluidConfiguration)
     {
         const auto& values = *m_commandLineOptions.fluidConfiguration;
-        RtFluid::PicSimulationSettings settings;
         settings.particleCount = static_cast<unsigned int>(values[0]);
         settings.cells = {static_cast<unsigned int>(values[1]), static_cast<unsigned int>(values[2]), static_cast<unsigned int>(values[3])};
         settings.cellSpacing = values[4];
         settings.gravity = {values[5], values[6], values[7]};
         settings.timeStep = values[8];
-        if (!settings.IsValid())
-            throw std::invalid_argument(settings.ValidationError());
-        m_fluidParticleTest.SetConfiguration(settings);
     }
+    if (m_commandLineOptions.fluidFlip.value_or(false))
+        settings.transfer = RtFluid::PicTransfer::Flip;
+    settings.flipRatio = m_commandLineOptions.fluidFlipRatio.value_or(settings.flipRatio);
+    if (const char* error = settings.ValidationError())
+        throw std::invalid_argument(error);
+    m_fluidParticleTest.SetConfiguration(settings);
     m_sampleScenes.push_back(std::make_unique<ParticleTestScene>(m_fluidParticleTest.Configuration()));
     m_fluidParticleTestScene = m_sampleScenes.back().get();
 #endif
@@ -5090,6 +5095,9 @@ void RtPbrSurveyApp::UpdateUiFrame()
         applyCheckSettings.cellSpacing = 0.06f;
         applyCheckSettings.gravity = {0.0f, -6.0f, 0.0f};
         applyCheckSettings.timeStep = 1.0f / 180.0f;
+        // An explicit transfer flag exercises a PIC/FLIP replacement through the normal Apply path.
+        if (m_commandLineOptions.fluidFlip == false)
+            applyCheckSettings.transfer = RtFluid::PicTransfer::Flip;
         if (m_commandLineOptions.checkFluidDebugCounts || m_commandLineOptions.checkFluidWaterApply)
         {
             applyCheckSettings.particleCount = 12289;
