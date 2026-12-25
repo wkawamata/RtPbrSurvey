@@ -504,7 +504,7 @@ bool SceneRendererSettingsFromJson(const nlohmann::json& value,
                         ? false : parsed.pathTracing.russianRouletteLuminanceEarly);
             const int debugOutput = pathTracing.value("debugOutput", static_cast<int>(parsed.pathTracing.debugOutput));
             if (debugOutput >= static_cast<int>(RtPbrSurveyEngine::PathTracingDebugOutput::Albedo) &&
-                debugOutput <= static_cast<int>(RtPbrSurveyEngine::PathTracingDebugOutput::ThinShadowStatus))
+                debugOutput <= static_cast<int>(RtPbrSurveyEngine::PathTracingDebugOutput::OtherPrimaryPaths))
             {
                 parsed.pathTracing.debugOutput =
                     static_cast<RtPbrSurveyEngine::PathTracingDebugOutput>(debugOutput);

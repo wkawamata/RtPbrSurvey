@@ -617,7 +617,8 @@ namespace
             bool settingsChanged = false;
             static constexpr const char* kPathTracingDebugOutputs[] = {
                 "Albedo + Emissive", "World Normal", "Emissive", "Radiance", "Volume Boundaries", "Volume Status",
-                "Volume Outgoing Direction", "Volume Exit Position", "Volume Transmittance", "Thin Shadow Status"};
+                "Volume Outgoing Direction", "Volume Exit Position", "Volume Transmittance", "Thin Shadow Status",
+                "Thin Primary Reflection", "Thin Primary Transmission", "Other Primary Paths"};
             int debugOutput = static_cast<int>(pathTracingSettings.debugOutput);
             if (ImGui::Combo("Primary Hit Output",
                              &debugOutput,

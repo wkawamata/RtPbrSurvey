@@ -11,6 +11,7 @@
 #endif
 
 #include "Material.hlsli"
+#include "RayReconstructionInputConversion.hlsli"
 #include "fluid/WaterMeshConfig.h"
 
 RWTexture2D<float4> g_sceneColor : register(u0);
@@ -695,6 +696,254 @@ void TracePathCandidates(inout RayQuery<RAY_FLAG_NONE> query, RayDesc ray, uint 
     }
 }
 
+struct RrGlassEndpoint
+{
+    float3 position;
+    float3 normal;
+    float roughness;
+    float3 diffuse;
+    float3 specular;
+    float distance;
+    bool valid;
+};
+
+RrGlassEndpoint TraceRrGlassEndpoint(float3 position, float3 paneNormal, float3 direction, bool reflection)
+{
+    RrGlassEndpoint endpoint = (RrGlassEndpoint)0;
+    RayDesc ray;
+    ray.Origin = position + paneNormal * (reflection ? normalBias : -normalBias);
+    ray.Direction = direction;
+    ray.TMin = rayTMin;
+    ray.TMax = rayTMax;
+    // A window can have several thin sheets. Continue through them before
+    // choosing the opaque endpoint for the guide.
+    [loop] for (uint sheet = 0; sheet < 5; ++sheet)
+    {
+        RayQuery<RAY_FLAG_NONE> query;
+        TracePathCandidates(query, ray, RAY_FLAG_FORCE_NON_OPAQUE, 0xffffffffu, 0xffffffffu);
+        if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
+        {
+            return endpoint;
+        }
+
+        const uint instanceId = query.CommittedInstanceID();
+        const uint primitiveIndex =
+            ResolveMeshPrimitiveIndex(instanceId, query.CommittedGeometryIndex(), query.CommittedPrimitiveIndex());
+        uint i0, i1, i2;
+        LoadPrimitiveVertexIndices(primitiveIndex, instanceId, i0, i1, i2);
+        const float2 barycentrics = query.CommittedTriangleBarycentrics();
+        const HitMaterialSample material = LoadCommittedHitMaterialSample(i0, i1, i2, barycentrics, instanceId);
+        if ((material.flags & MaterialFlagVolumeTransmission) != 0)
+        {
+            return endpoint;
+        }
+        if ((material.flags & MaterialFlagThinTransmission) != 0 && material.transmissionFactor > 0.0)
+        {
+            if (material.roughness != 0.0 || material.transmissionFactor != 1.0 || material.metallic != 0.0)
+            {
+                return endpoint;
+            }
+            ray.Origin += direction * (query.CommittedRayT() + normalBias);
+            continue;
+        }
+
+        const float3x4 transform = query.CommittedObjectToWorld3x4();
+        const float3 vertexNormal = LoadCommittedHitVertexNormal(i0, i1, i2, barycentrics, transform);
+        float3 normal = LoadCommittedHitShadingNormal(i0, i1, i2, barycentrics, transform, vertexNormal, material);
+        normal = dot(normal, direction) > 0.0 ? -normal : normal;
+        const PathTracingBrdfMaterial brdf =
+            MakePathTracingMetallicRoughness(material.albedo, material.metallic, material.roughness);
+        endpoint.diffuse = material.albedo * (1.0 - material.metallic);
+        float3 f0 = brdf.f0;
+        endpoint.roughness = material.roughness;
+        if ((material.flags & MaterialFlagSpecularGlossiness) != 0)
+        {
+            const Material source = g_materialData[material.materialId];
+            float4 specularGlossiness = 1.0;
+            if (source.specularGlossinessTexIndex != 0xffffffffu)
+            {
+                specularGlossiness = g_texture[NonUniformResourceIndex(source.specularGlossinessTexIndex)]
+                    .SampleLevel(g_sampler, material.uv, 0);
+            }
+            f0 = source.specularFactor * SrgbToLinear(specularGlossiness.rgb);
+            endpoint.diffuse = material.albedo * (1.0 - max(f0.x, max(f0.y, f0.z)));
+            endpoint.roughness = 1.0 - source.glossinessFactor * specularGlossiness.a;
+        }
+        endpoint.specular = saturate(RrSpecularAlbedo(f0, endpoint.roughness * endpoint.roughness, dot(normal, -direction)));
+        endpoint.position = ray.Origin + direction * query.CommittedRayT();
+        endpoint.distance = length(endpoint.position - position);
+        endpoint.normal = reflection ? reflect(normal, paneNormal) : normal;
+        if (reflection)
+        {
+            endpoint.position = position + reflect(endpoint.position - position, paneNormal);
+        }
+        endpoint.valid = endpoint.distance > 0.0 && all(isfinite(endpoint.normal));
+        return endpoint;
+    }
+    return endpoint;
+}
+
+void MakeRrGlassGuides(float3 position, float3 paneNormal, float3 incident, float ior,
+                       float3 tint, uint mode, inout PrimarySurfaceData surface)
+{
+    const RrGlassEndpoint reflected = TraceRrGlassEndpoint(position, paneNormal, reflect(incident, paneNormal), true);
+    const RrGlassEndpoint transmitted = TraceRrGlassEndpoint(position, paneNormal, incident, false);
+    if (!reflected.valid && !transmitted.valid)
+    {
+        return;
+    }
+
+    // Keep these weights identical in both modes to isolate depth and motion.
+    const float fresnel = ThinTransmissionFresnel(dot(-incident, paneNormal), ior);
+    const float transmission = (1.0 - fresnel) * dot(saturate(tint), float3(0.2126, 0.7152, 0.0722));
+    const float reflectionWeight = !reflected.valid ? 0.0 : !transmitted.valid ? 1.0 :
+        (fresnel + 0.05) / (fresnel + transmission + 0.1);
+    const float3 normal = lerp(transmitted.normal, reflected.normal, reflectionWeight);
+    if (dot(normal, normal) < 1e-6)
+    {
+        return;
+    }
+
+    // Bistro's pane and its endpoints are stationary in world space.
+    const bool useReflection = reflected.valid && ((mode & 3u) == 1 || !transmitted.valid);
+    const float3 virtualPosition = useReflection ? reflected.position : transmitted.position;
+    const float4 currentClip = mul(float4(virtualPosition, 1.0), viewProj);
+    const float4 previousClip = mul(float4(virtualPosition, 1.0), prevViewProj);
+    const float depth = ComputePrimaryViewZ(virtualPosition);
+    if (!all(isfinite(currentClip)) || !all(isfinite(previousClip)) ||
+        currentClip.w <= 1e-6 || previousClip.w <= 1e-6 || !isfinite(depth) || depth <= 0.0)
+    {
+        return;
+    }
+
+    const float2 motion = previousClip.xy / previousClip.w - currentClip.xy / currentClip.w;
+    // The ablation keeps the same endpoints and reprojection guides.
+    if ((mode & 8u) == 0)
+    {
+        surface.normalRoughness.xyz = normalize(normal);
+    }
+    if ((mode & 16u) == 0)
+    {
+        surface.normalRoughness.w = saturate(lerp(transmitted.roughness, reflected.roughness, reflectionWeight));
+    }
+    if ((mode & 4u) != 0)
+    {
+        // Preserve the pane's base color. Pack its normal and scalar dielectric F0
+        // so RR conversion can evaluate its original albedo with the same view vector.
+        surface.materialF0Metallic = float4(saturate(paneNormal * 0.5 + 0.5),
+            0.5 + 0.25 * surface.materialF0Metallic.x);
+    }
+    else
+    {
+        surface.albedo = float4(saturate(lerp(transmitted.diffuse, reflected.diffuse, reflectionWeight)), 1.0);
+        surface.materialF0Metallic = float4(lerp(transmitted.specular, reflected.specular, reflectionWeight), 1.0);
+    }
+    surface.denoiserSpecularDistance = float4(depth, motion, reflected.valid ? -reflected.distance : -1e-6);
+}
+
+static const uint kRrGlassSplitProfile = 32u;
+static const uint kRrGlassMaxForks = 2u;
+
+struct RrGlassPath
+{
+    RayDesc ray;
+    float3 throughput;
+    float3x3 imageTransform;
+    float travel;
+    float probability;
+    uint nextBounce;
+    uint firstEvent;
+    uint rng;
+    bool cameraThroughSheets;
+};
+
+struct RrGlassLayer
+{
+    float3 position;
+    float3 normal;
+    float3 diffuse;
+    float3 specular;
+    float roughness;
+    float throughput;
+    float travel;
+    uint firstEvent;
+};
+
+float3x3 RrGlassMirrorTransform(float3 normal)
+{
+    return float3x3(reflect(float3(1, 0, 0), normal), reflect(float3(0, 1, 0), normal),
+                   reflect(float3(0, 0, 1), normal));
+}
+
+void BakeRrGlassSplitGuides(RrGlassLayer layers[3], uint count, bool preferReflection,
+                           inout PrimarySurfaceData surface)
+{
+    if (count == 0)
+    {
+        return;
+    }
+
+    const uint desiredEvent = preferReflection ? 1u : 2u;
+    uint dominant = 0;
+    uint reflected = 0;
+    bool hasReflection = false;
+    float totalThroughput = 0.0;
+    for (uint index = 0; index < count; ++index)
+    {
+        const RrGlassLayer layer = layers[index];
+        totalThroughput += layer.throughput;
+        const bool preferred = layer.firstEvent == desiredEvent;
+        const bool previousPreferred = layers[dominant].firstEvent == desiredEvent;
+        if ((preferred && !previousPreferred) ||
+            (preferred == previousPreferred && layer.throughput > layers[dominant].throughput))
+        {
+            dominant = index;
+        }
+        if (layer.firstEvent == 1 && (!hasReflection || layer.throughput > layers[reflected].throughput))
+        {
+            reflected = index;
+            hasReflection = true;
+        }
+    }
+
+    // RTXPT's guide baker weights the base plane by residual throughput,
+    // adds an equalization term, and biases toward the dominant layer.
+    const float paneWeight = saturate(1.0 - totalThroughput) * 0.20 + 0.01;
+    float3 normal = surface.normalRoughness.xyz * paneWeight;
+    float roughness = surface.normalRoughness.w * paneWeight;
+    float3 diffuse = 0.0;
+    float3 specular = 0.0;
+    float sumWeight = paneWeight;
+    for (uint index = 0; index < count; ++index)
+    {
+        const RrGlassLayer layer = layers[index];
+        const float weight = layer.throughput * 0.20 + 0.01 + (index == dominant ? 0.05 : 0.0);
+        normal += layer.normal * weight;
+        roughness += layer.roughness * weight;
+        diffuse += layer.diffuse * weight;
+        specular += layer.specular * weight;
+        sumWeight += weight;
+    }
+
+    const float3 position = layers[dominant].position;
+    const float4 currentClip = mul(float4(position, 1.0), viewProj);
+    const float4 previousClip = mul(float4(position, 1.0), prevViewProj);
+    const float depth = ComputePrimaryViewZ(position);
+    if (!all(isfinite(currentClip)) || !all(isfinite(previousClip)) ||
+        currentClip.w <= 1e-6 || previousClip.w <= 1e-6 || !isfinite(depth) || depth <= 0.0 ||
+        dot(normal, normal) < 1e-6)
+    {
+        return;
+    }
+
+    surface.normalRoughness = float4(normalize(normal), saturate(roughness / sumWeight));
+    surface.albedo = float4(saturate(diffuse / sumWeight), 1.0);
+    surface.materialF0Metallic = float4(saturate(specular / sumWeight), 1.0);
+    const float2 motion = previousClip.xy / previousClip.w - currentClip.xy / currentClip.w;
+    const float hitDistance = hasReflection ? max(layers[reflected].travel - surface.hitT, rayTMin) : 1e-6;
+    surface.denoiserSpecularDistance = float4(depth, motion, -hitDistance);
+}
+
 float WaterNode(int3 p)
 {
     const int3 dimensions = int3(g_waterDensity[0], g_waterDensity[1], g_waterDensity[2]);
@@ -751,10 +1000,12 @@ float3 TracePath(uint2 pixel,
     float3 primaryContinuationOriginOffset = 0.0;
     const float2 randomSubpixelPosition = float2(NextRandom(randomState), NextRandom(randomState));
     const float2 subpixelPosition = (primarySamplingFlags & 1u) != 0 ? float2(0.5, 0.5) : randomSubpixelPosition;
-    RayDesc ray = MakePrimaryRay(pixel, subpixelPosition, dimensions);
+    const RayDesc primaryRay = MakePrimaryRay(pixel, subpixelPosition, dimensions);
+    RayDesc ray = primaryRay;
     float3 radiance = 0.0;
     float3 throughput = 1.0;
     bool primarySpecularPath = false;
+    uint thinPrimaryEvent = 0;
     bool primaryTransmission = false;
     float primaryTransmissionFraction = 0.0;
     float previousBsdfPdf = 0.0;
@@ -787,754 +1038,947 @@ float3 TracePath(uint2 pixel,
         shadowEnabled != 0 && emissiveTriangleCount != 0;
     const bool environmentMisEnabled = environmentSamplingMode >= 5 && shadowEnabled != 0;
 
+    const uint rrGlassGuideMode = (primarySamplingFlags >> 17) & 127u;
+    const uint glassForkBudget = (rrGlassGuideMode & 64u) != 0 ? 1u : kRrGlassMaxForks;
+    const bool splitProfile = (rrGlassGuideMode & kRrGlassSplitProfile) != 0;
+    const bool splitColor = splitProfile && (primarySamplingFlags & (1u << 16)) == 0 &&
+        (debugOutput == 3 || (debugOutput >= 14 && debugOutput <= 16));
+    const bool bakeSplitGuides = splitColor && captureDenoiserDistances && (primarySamplingFlags & 64u) != 0;
+    RrGlassPath pendingPaths[kRrGlassMaxForks];
+    RrGlassLayer glassLayers[kRrGlassMaxForks + 1];
+    uint queuedPaths = 0;
+    uint forkCount = 0;
+    uint layerCount = 0;
+    uint startBounce = 0;
+    bool didSplitPrefix = false;
+    bool exploringDeltaPrefix = false;
+    float travel = 0.0;
+    float branchProbability = 1.0;
+    float3x3 imageTransform = float3x3(1, 0, 0, 0, 1, 0, 0, 0, 1);
+    float3 reflectionRadiance = 0.0;
+    float3 transmissionRadiance = 0.0;
+    float3 paneRadiance = 0.0;
+    float3 layerRadianceStart = 0.0;
+
     uint bounceLimit = max(maxBounces, 1u);
-    [loop] for (uint bounce = 0; bounce < bounceLimit; ++bounce)
+    [loop] for (;;)
     {
-        const bool thinScene = (primarySamplingFlags & 4u) != 0;
-        RayQuery<RAY_FLAG_NONE> query;
-        const uint defaultRayFlags = RequiresMaterialCandidates() ?
-            RAY_FLAG_FORCE_NON_OPAQUE : RAY_FLAG_CULL_BACK_FACING_TRIANGLES;
-#if RTPBRSURVEY_CLASSIFIED_PATH_RAYS
-        const bool useClassifiedPath = volumeInstance == 0xffffffffu && defaultRayFlags == RAY_FLAG_FORCE_NON_OPAQUE;
-        uint rayFlags = useClassifiedPath ? RAY_FLAG_NONE : defaultRayFlags;
-        [loop] for (uint attempt = 0; attempt < 2; ++attempt)
+        [loop] for (uint bounce = startBounce; bounce < bounceLimit; ++bounce)
         {
-            TracePathCandidates(query, ray, rayFlags, volumeInstance, volumePreviousPrimitive);
-            if (!useClassifiedPath || attempt != 0 || query.CommittedStatus() != COMMITTED_TRIANGLE_HIT ||
-                query.CommittedTriangleFrontFace())
+            const bool thinScene = (primarySamplingFlags & 4u) != 0;
+            RayQuery<RAY_FLAG_NONE> query;
+            const uint defaultRayFlags = RequiresMaterialCandidates() ?
+                RAY_FLAG_FORCE_NON_OPAQUE : RAY_FLAG_CULL_BACK_FACING_TRIANGLES;
+#if RTPBRSURVEY_CLASSIFIED_PATH_RAYS
+            const bool useClassifiedPath = volumeInstance == 0xffffffffu && defaultRayFlags == RAY_FLAG_FORCE_NON_OPAQUE;
+            uint rayFlags = useClassifiedPath ? RAY_FLAG_NONE : defaultRayFlags;
+            [loop] for (uint attempt = 0; attempt < 2; ++attempt)
             {
-                break;
-            }
+                TracePathCandidates(query, ray, rayFlags, volumeInstance, volumePreviousPrimitive);
+                if (!useClassifiedPath || attempt != 0 || query.CommittedStatus() != COMMITTED_TRIANGLE_HIT ||
+                    query.CommittedTriangleFrontFace())
+                {
+                    break;
+                }
 
-            // A committed opaque back face still needs the same material acceptance test.
-            const uint instanceId = query.CommittedInstanceID();
-            const uint primitiveIndex = ResolveMeshPrimitiveIndex(
-                instanceId, query.CommittedGeometryIndex(), query.CommittedPrimitiveIndex());
-            if (AcceptMaterialCandidate(instanceId, primitiveIndex, query.CommittedTriangleBarycentrics(),
-                    false, true, true))
-            {
-                break;
-            }
+                // A committed opaque back face still needs the same material acceptance test.
+                const uint instanceId = query.CommittedInstanceID();
+                const uint primitiveIndex = ResolveMeshPrimitiveIndex(
+                    instanceId, query.CommittedGeometryIndex(), query.CommittedPrimitiveIndex());
+                if (AcceptMaterialCandidate(instanceId, primitiveIndex, query.CommittedTriangleBarycentrics(),
+                        false, true, true))
+                {
+                    break;
+                }
 
-            // Re-run the full interval so the original candidate order and sidedness rules apply.
-            rayFlags = defaultRayFlags;
-        }
+                // Re-run the full interval so the original candidate order and sidedness rules apply.
+                rayFlags = defaultRayFlags;
+            }
 #else
-        TracePathCandidates(query, ray, defaultRayFlags, volumeInstance, volumePreviousPrimitive);
+            TracePathCandidates(query, ray, defaultRayFlags, volumeInstance, volumePreviousPrimitive);
 #endif
 
-        if ((primarySamplingFlags & (1u << 16)) != 0)
-        {
-            RayDesc waterRay = ray;
-            if (query.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
-                waterRay.TMax = min(waterRay.TMax, query.CommittedRayT());
-            RayQuery<RAY_FLAG_FORCE_OPAQUE> waterQuery;
-            waterQuery.TraceRayInline(g_waterTlas, RAY_FLAG_NONE, 255, waterRay);
-            while (waterQuery.Proceed()) {}
-            const bool waterHit = waterQuery.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
-            if (insideWater)
-                throughput *= exp(-float3(2.5, 0.7, 0.25) *
-                    (waterHit ? waterQuery.CommittedRayT() : waterRay.TMax));
-            if (waterHit)
+            if ((primarySamplingFlags & (1u << 16)) != 0)
             {
-                const float3 position = ray.Origin + ray.Direction * waterQuery.CommittedRayT();
-                const uint waterVertex = waterQuery.CommittedPrimitiveIndex() * 3;
-                const float3 a = g_waterVertices[waterVertex];
-                const float3 b = g_waterVertices[waterVertex + 1];
-                const float3 c = g_waterVertices[waterVertex + 2];
-                float3 normal = WaterNormal(position);
-                float3 geometric = cross(b - a, c - a);
-                geometric = dot(geometric, geometric) > 1e-16 ? normalize(geometric) : normal;
-                if (dot(geometric, ray.Direction) > 0)
-                    geometric = -geometric;
-                if (dot(normal, geometric) < 0)
-                    normal = -normal;
-                if (dot(normal, ray.Direction) >= 0)
-                    normal = geometric;
+                RayDesc waterRay = ray;
+                if (query.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+                    waterRay.TMax = min(waterRay.TMax, query.CommittedRayT());
+                RayQuery<RAY_FLAG_FORCE_OPAQUE> waterQuery;
+                waterQuery.TraceRayInline(g_waterTlas, RAY_FLAG_NONE, 255, waterRay);
+                while (waterQuery.Proceed()) {}
+                const bool waterHit = waterQuery.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+                if (insideWater)
+                    throughput *= exp(-float3(2.5, 0.7, 0.25) *
+                        (waterHit ? waterQuery.CommittedRayT() : waterRay.TMax));
+                if (waterHit)
+                {
+                    const float3 position = ray.Origin + ray.Direction * waterQuery.CommittedRayT();
+                    const uint waterVertex = waterQuery.CommittedPrimitiveIndex() * 3;
+                    const float3 a = g_waterVertices[waterVertex];
+                    const float3 b = g_waterVertices[waterVertex + 1];
+                    const float3 c = g_waterVertices[waterVertex + 2];
+                    float3 normal = WaterNormal(position);
+                    float3 geometric = cross(b - a, c - a);
+                    geometric = dot(geometric, geometric) > 1e-16 ? normalize(geometric) : normal;
+                    if (dot(geometric, ray.Direction) > 0)
+                        geometric = -geometric;
+                    if (dot(normal, geometric) < 0)
+                        normal = -normal;
+                    if (dot(normal, ray.Direction) >= 0)
+                        normal = geometric;
+                    if (bounce == 0)
+                    {
+                        primarySurface.normalRoughness = float4(normal, 0.0);
+                        primarySurface.viewZ = ComputePrimaryViewZ(position);
+                        primarySurface.albedo = float4(1, 1, 1, 1);
+                        primarySurface.materialF0Metallic = float4(0.0204, 0.0204, 0.0204, 0);
+                        primarySurface.hitT = waterQuery.CommittedRayT();
+                        primarySpecularPath = true;
+                        primarySpecularFraction = 1;
+                    }
+                    cameraThroughThinSheets = false;
+                    const float eta = insideWater ? 1.333 : 1.0 / 1.333;
+                    float3 transmitted = refract(ray.Direction, normal, eta);
+                    float3 reflected = reflect(ray.Direction, normal);
+                    // Shading normals may not send a ray through the wrong triangle side.
+                    if (dot(reflected, geometric) <= 0 ||
+                        (dot(transmitted, transmitted) > 1e-8 && dot(transmitted, geometric) >= 0))
+                    {
+                        normal = geometric;
+                        transmitted = refract(ray.Direction, normal, eta);
+                        reflected = reflect(ray.Direction, normal);
+                    }
+                    const float fresnel = 0.0204 + 0.9796 * pow(1 - saturate(dot(-ray.Direction, normal)), 5);
+                    const bool reflectPath = dot(transmitted, transmitted) < 1e-8 || NextRandom(randomState) < fresnel;
+                    if (reflectPath)
+                        ray.Direction = reflected;
+                    else
+                    {
+                        ray.Direction = normalize(transmitted);
+                        insideWater = !insideWater;
+                        primaryTransmission = true;
+                    }
+                    // Offset across the real triangle, with a small bias to retain thin films.
+                    ray.Origin = position + geometric * (reflectPath ? 0.00015 : -0.00015);
+                    ray.TMin = 0.00005;
+                    ray.TMax = rayTMax;
+                    previousEnvironmentNeeActive = false;
+                    previousEmissiveNeeActive = false;
+                    continue;
+                }
+            }
+
+            if (bounce == 1 && startBounce == 0)
+            {
+                const bool secondaryHit = query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+                primarySurface.secondaryRayData = float4(
+                    secondaryHit ? query.CommittedRayT() : ray.TMax,
+                    primaryTransmission ? 3.0 : (primarySpecularPath ? 2.0 : 1.0),
+                    secondaryHit ? 1.0 : 2.0,
+                    primaryTransmissionFraction);
+                const float surfaceDistance = secondaryHit ?
+                    length(primaryContinuationOriginOffset + ray.Direction * query.CommittedRayT()) : 0.0;
+                primarySurface.secondarySurfaceDistance = float4(surfaceDistance, secondaryHit ? 1.0 : 2.0, 0.0, 0.0);
+            }
+
+            if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
+            {
+                if (volumeInstance != 0xffffffffu)
+                {
+                    volumeError = 1;
+                    break;
+                }
+                float3 missRadiance = cameraThroughThinSheets ? SamplePrimaryMiss(ray.Direction) : SampleEnvironmentLighting(ray.Direction);
+                if (bounce > 0 && previousEnvironmentNeeActive && environmentSamplingMode >= 2)
+                {
+                    missRadiance *= environmentMisEnabled ?
+                        PathTracingPowerHeuristic(previousBsdfPdf, previousEnvironmentPdf) : 0.0;
+                }
+                const float3 contribution = throughput * missRadiance;
+                radiance += contribution;
+                physicalDiffuse += primaryDiffuseFraction * contribution;
+                physicalSpecular += primarySpecularFraction * contribution;
                 if (bounce == 0)
                 {
-                    primarySurface.normalRoughness = float4(normal, 0.0);
-                    primarySurface.viewZ = ComputePrimaryViewZ(position);
-                    primarySurface.albedo = float4(1, 1, 1, 1);
-                    primarySurface.materialF0Metallic = float4(0.0204, 0.0204, 0.0204, 0);
-                    primarySurface.hitT = waterQuery.CommittedRayT();
-                    primarySpecularPath = true;
-                    primarySpecularFraction = 1;
+                    backgroundRadiance = contribution;
                 }
-                cameraThroughThinSheets = false;
-                const float eta = insideWater ? 1.333 : 1.0 / 1.333;
-                float3 transmitted = refract(ray.Direction, normal, eta);
-                float3 reflected = reflect(ray.Direction, normal);
-                // Shading normals may not send a ray through the wrong triangle side.
-                if (dot(reflected, geometric) <= 0 ||
-                    (dot(transmitted, transmitted) > 1e-8 && dot(transmitted, geometric) >= 0))
+                if (bounce > 0)
                 {
-                    normal = geometric;
-                    transmitted = refract(ray.Direction, normal, eta);
-                    reflected = reflect(ray.Direction, normal);
+                    if (primarySpecularPath)
+                    {
+                        specularRadiance += contribution;
+                    }
+                    else
+                    {
+                        diffuseRadiance += contribution;
+                    }
                 }
-                const float fresnel = 0.0204 + 0.9796 * pow(1 - saturate(dot(-ray.Direction, normal)), 5);
-                const bool reflectPath = dot(transmitted, transmitted) < 1e-8 || NextRandom(randomState) < fresnel;
-                if (reflectPath)
-                    ray.Direction = reflected;
-                else
-                {
-                    ray.Direction = normalize(transmitted);
-                    insideWater = !insideWater;
-                    primaryTransmission = true;
-                }
-                // Offset across the real triangle, with a small bias to retain thin films.
-                ray.Origin = position + geometric * (reflectPath ? 0.00015 : -0.00015);
-                ray.TMin = 0.00005;
-                ray.TMax = rayTMax;
-                previousEnvironmentNeeActive = false;
-                previousEmissiveNeeActive = false;
-                continue;
+                break;
             }
-        }
-        if (bounce == 1)
-        {
-            const bool secondaryHit = query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
-            primarySurface.secondaryRayData = float4(
-                secondaryHit ? query.CommittedRayT() : ray.TMax,
-                primaryTransmission ? 3.0 : (primarySpecularPath ? 2.0 : 1.0),
-                secondaryHit ? 1.0 : 2.0,
-                primaryTransmissionFraction);
-            const float surfaceDistance = secondaryHit ?
-                length(primaryContinuationOriginOffset + ray.Direction * query.CommittedRayT()) : 0.0;
-            primarySurface.secondarySurfaceDistance = float4(surfaceDistance, secondaryHit ? 1.0 : 2.0, 0.0, 0.0);
-        }
 
-        if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
-        {
+            uint index0;
+            uint index1;
+            uint index2;
+            const uint instanceId = query.CommittedInstanceID();
+            const uint primitiveIndex =
+                ResolveMeshPrimitiveIndex(instanceId, query.CommittedGeometryIndex(), query.CommittedPrimitiveIndex());
+            const float2 barycentric = query.CommittedTriangleBarycentrics();
+            LoadPrimitiveVertexIndices(primitiveIndex, instanceId, index0, index1, index2);
+
+            const float3x4 objectToWorld = query.CommittedObjectToWorld3x4();
+            float3 geometryNormal = LoadCommittedHitGeometricNormal(index0, index1, index2, objectToWorld);
+            const bool volumeEntering = dot(geometryNormal, ray.Direction) < 0.0;
+            float3 vertexNormal =
+                LoadCommittedHitVertexNormal(index0, index1, index2, barycentric, objectToWorld);
+            HitMaterialSample hitMaterial =
+                LoadCommittedHitMaterialSample(index0, index1, index2, barycentric, instanceId);
+            PathTracingBrdfMaterial brdfMaterial =
+                MakePathTracingMetallicRoughness(hitMaterial.albedo, hitMaterial.metallic, hitMaterial.roughness);
+            if ((hitMaterial.flags & MaterialFlagSpecularGlossiness) != 0)
+            {
+                const Material source = g_materialData[hitMaterial.materialId];
+                float4 specularGlossiness = 1.0;
+                if (source.specularGlossinessTexIndex != 0xffffffffu)
+                {
+                    specularGlossiness = g_texture[NonUniformResourceIndex(source.specularGlossinessTexIndex)]
+                        .SampleLevel(g_sampler, hitMaterial.uv, 0);
+                }
+                brdfMaterial.specularGlossiness = true;
+                brdfMaterial.f0 = source.specularFactor * SrgbToLinear(specularGlossiness.rgb);
+                brdfMaterial.diffuseColor = hitMaterial.albedo *
+                    (1.0 - max(brdfMaterial.f0.r, max(brdfMaterial.f0.g, brdfMaterial.f0.b)));
+                hitMaterial.roughness = 1.0 - source.glossinessFactor * specularGlossiness.a;
+                brdfMaterial.roughness = hitMaterial.roughness;
+            }
+            if (dot(geometryNormal, ray.Direction) > 0.0)
+            {
+                geometryNormal = -geometryNormal;
+            }
+            if (dot(vertexNormal, geometryNormal) < 0.0)
+            {
+                vertexNormal = -vertexNormal;
+            }
+            float3 hitNormal = LoadCommittedHitShadingNormal(index0,
+                                                             index1,
+                                                             index2,
+                                                             barycentric,
+                                                             objectToWorld,
+                                                             vertexNormal,
+                                                             hitMaterial);
+            hitNormal = dot(hitNormal, geometryNormal) >= 0.0 ? hitNormal : -hitNormal;
+            const float3 hitPosition = ray.Origin + ray.Direction * query.CommittedRayT();
+            const bool volumeBoundary = (hitMaterial.flags & MaterialFlagVolumeTransmission) != 0;
             if (volumeInstance != 0xffffffffu)
             {
-                volumeError = 1;
-                break;
+                if (!volumeBoundary || instanceId != volumeInstance || volumeEntering)
+                {
+                    volumeError = 2;
+                    break;
+                }
+                const float segmentLength = length(hitPosition - volumeSegmentOrigin);
+                const VolumeAttenuation attenuation = EvaluateVolumeAttenuation(volumeAbsorption.attenuationColor,
+                    volumeAbsorption.attenuationDistance, segmentLength);
+                if (!attenuation.valid)
+                {
+                    volumeError = 6;
+                    break;
+                }
+                volumeDistance += segmentLength;
+                volumeTransmittance *= attenuation.transmittance;
+                throughput *= attenuation.transmittance;
             }
-            float3 missRadiance = cameraThroughThinSheets ? SamplePrimaryMiss(ray.Direction) : SampleEnvironmentLighting(ray.Direction);
-            if (bounce > 0 && previousEnvironmentNeeActive && environmentSamplingMode >= 2)
+
+            travel += query.CommittedRayT();
+            const bool unlit = (hitMaterial.flags & MaterialFlagUnlit) != 0;
+            const bool canSplitDelta = splitColor && (bounce == 0 || exploringDeltaPrefix) &&
+                !unlit && !volumeBoundary && volumeInstance == 0xffffffffu &&
+                (hitMaterial.flags & MaterialFlagThinTransmission) != 0 &&
+                hitMaterial.transmissionFactor == 1.0 && hitMaterial.metallic == 0.0 &&
+                (hitMaterial.roughness == 0.0 || hitMaterial.transmissionIor == 1.0);
+            const float splitFresnel = canSplitDelta ?
+                ThinTransmissionFresnel(dot(-ray.Direction, geometryNormal), hitMaterial.transmissionIor) : 0.0;
+            // One continuation can advance in-place. Only two-way splits consume a queue slot.
+            const bool forkBoth = splitFresnel > 0.0 && splitFresnel < 1.0;
+            const bool followDelta = canSplitDelta && (!forkBoth || forkCount < glassForkBudget);
+
+            if (exploringDeltaPrefix && !followDelta)
             {
-                missRadiance *= environmentMisEnabled ?
-                    PathTracingPowerHeuristic(previousBsdfPdf, previousEnvironmentPdf) : 0.0;
+                if (bakeSplitGuides)
+                {
+                    RrGlassLayer layer;
+                    layer.position = primaryRay.Origin + primaryRay.Direction * travel;
+                    layer.normal = normalize(mul(imageTransform, hitNormal));
+                    layer.roughness = hitMaterial.roughness;
+                    layer.diffuse = brdfMaterial.specularGlossiness ? brdfMaterial.diffuseColor :
+                        hitMaterial.albedo * (1.0 - hitMaterial.metallic);
+                    layer.specular = RrSpecularAlbedo(brdfMaterial.f0, layer.roughness * layer.roughness,
+                        dot(hitNormal, -ray.Direction));
+                    layer.throughput = saturate(dot(throughput, float3(0.2126, 0.7152, 0.0722)));
+                    layer.travel = travel;
+                    layer.firstEvent = thinPrimaryEvent;
+                    glassLayers[layerCount++] = layer;
+                }
+                exploringDeltaPrefix = false;
             }
-            const float3 contribution = throughput * missRadiance;
-            radiance += contribution;
-            physicalDiffuse += primaryDiffuseFraction * contribution;
-            physicalSpecular += primarySpecularFraction * contribution;
+
             if (bounce == 0)
             {
-                backgroundRadiance = contribution;
-            }
-            if (bounce > 0)
-            {
-                if (primarySpecularPath)
+                const float barycentric0 = 1.0 - barycentric.x - barycentric.y;
+                const float3 objectPosition =
+                    LoadSceneVertexPosition(index0) * barycentric0 +
+                    LoadSceneVertexPosition(index1) * barycentric.x +
+                    LoadSceneVertexPosition(index2) * barycentric.y;
+                const bool pureGlass = (primarySamplingFlags & 64u) != 0 && hitMaterial.metallic == 0.0 &&
+                    (volumeBoundary || ((hitMaterial.flags & MaterialFlagThinTransmission) != 0 &&
+                                        hitMaterial.transmissionFactor == 1.0));
+                const uint primaryGlassMaxBounces = (primarySamplingFlags >> 8) & 31u;
+                if (primaryGlassMaxBounces > bounceLimit && hitMaterial.metallic == 0.0 &&
+                    (volumeBoundary || ((hitMaterial.flags & MaterialFlagThinTransmission) != 0 &&
+                                        hitMaterial.transmissionFactor > 0.0)))
                 {
-                    specularRadiance += contribution;
+                    bounceLimit = primaryGlassMaxBounces;
                 }
-                else
+                // Glass transport samples the geometric normal, including at the rim.
+                // The RR guide must describe that same lobe, not an interpolated normal.
+                primarySurface.normalRoughness = float4(pureGlass ? geometryNormal : hitNormal, hitMaterial.roughness);
+                if ((primarySamplingFlags & 64u) != 0)
+                    primaryTransmissionFraction = volumeBoundary ? 1.0 :
+                        ((hitMaterial.flags & MaterialFlagThinTransmission) != 0 ? saturate(hitMaterial.transmissionFactor) : 0.0);
+                primarySurface.viewZ = ComputePrimaryViewZ(hitPosition);
+                primarySurface.motionVector = ComputePrimaryMotionVector(hitPosition, objectPosition, instanceId);
+                primarySurface.albedo = float4(
+                    brdfMaterial.specularGlossiness ? brdfMaterial.diffuseColor : hitMaterial.albedo, 1.0);
+                primarySurface.materialF0Metallic = float4(brdfMaterial.f0, hitMaterial.metallic);
+                if (pureGlass)
                 {
-                    diffuseRadiance += contribution;
+                    const float reflectance = (hitMaterial.transmissionIor - 1.0) / (hitMaterial.transmissionIor + 1.0);
+                    primarySurface.materialF0Metallic.xyz = (reflectance * reflectance).xxx;
                 }
-            }
-            break;
-        }
-
-        uint index0;
-        uint index1;
-        uint index2;
-        const uint instanceId = query.CommittedInstanceID();
-        const uint primitiveIndex =
-            ResolveMeshPrimitiveIndex(instanceId, query.CommittedGeometryIndex(), query.CommittedPrimitiveIndex());
-        const float2 barycentric = query.CommittedTriangleBarycentrics();
-        LoadPrimitiveVertexIndices(primitiveIndex, instanceId, index0, index1, index2);
-
-        const float3x4 objectToWorld = query.CommittedObjectToWorld3x4();
-        float3 geometryNormal = LoadCommittedHitGeometricNormal(index0, index1, index2, objectToWorld);
-        const bool volumeEntering = dot(geometryNormal, ray.Direction) < 0.0;
-        float3 vertexNormal =
-            LoadCommittedHitVertexNormal(index0, index1, index2, barycentric, objectToWorld);
-        HitMaterialSample hitMaterial =
-            LoadCommittedHitMaterialSample(index0, index1, index2, barycentric, instanceId);
-        PathTracingBrdfMaterial brdfMaterial =
-            MakePathTracingMetallicRoughness(hitMaterial.albedo, hitMaterial.metallic, hitMaterial.roughness);
-        if ((hitMaterial.flags & MaterialFlagSpecularGlossiness) != 0)
-        {
-            const Material source = g_materialData[hitMaterial.materialId];
-            float4 specularGlossiness = 1.0;
-            if (source.specularGlossinessTexIndex != 0xffffffffu)
-            {
-                specularGlossiness = g_texture[NonUniformResourceIndex(source.specularGlossinessTexIndex)]
-                    .SampleLevel(g_sampler, hitMaterial.uv, 0);
-            }
-            brdfMaterial.specularGlossiness = true;
-            brdfMaterial.f0 = source.specularFactor * SrgbToLinear(specularGlossiness.rgb);
-            brdfMaterial.diffuseColor = hitMaterial.albedo *
-                (1.0 - max(brdfMaterial.f0.r, max(brdfMaterial.f0.g, brdfMaterial.f0.b)));
-            hitMaterial.roughness = 1.0 - source.glossinessFactor * specularGlossiness.a;
-            brdfMaterial.roughness = hitMaterial.roughness;
-        }
-        if (dot(geometryNormal, ray.Direction) > 0.0)
-        {
-            geometryNormal = -geometryNormal;
-        }
-        if (dot(vertexNormal, geometryNormal) < 0.0)
-        {
-            vertexNormal = -vertexNormal;
-        }
-        float3 hitNormal = LoadCommittedHitShadingNormal(index0,
-                                                         index1,
-                                                         index2,
-                                                         barycentric,
-                                                         objectToWorld,
-                                                         vertexNormal,
-                                                         hitMaterial);
-        hitNormal = dot(hitNormal, geometryNormal) >= 0.0 ? hitNormal : -hitNormal;
-        const float3 hitPosition = ray.Origin + ray.Direction * query.CommittedRayT();
-        const bool volumeBoundary = (hitMaterial.flags & MaterialFlagVolumeTransmission) != 0;
-        if (volumeInstance != 0xffffffffu)
-        {
-            if (!volumeBoundary || instanceId != volumeInstance || volumeEntering)
-            {
-                volumeError = 2;
-                break;
-            }
-            const float segmentLength = length(hitPosition - volumeSegmentOrigin);
-            const VolumeAttenuation attenuation = EvaluateVolumeAttenuation(volumeAbsorption.attenuationColor,
-                volumeAbsorption.attenuationDistance, segmentLength);
-            if (!attenuation.valid)
-            {
-                volumeError = 6;
-                break;
-            }
-            volumeDistance += segmentLength;
-            volumeTransmittance *= attenuation.transmittance;
-            throughput *= attenuation.transmittance;
-        }
-
-        if (bounce == 0)
-        {
-            const float barycentric0 = 1.0 - barycentric.x - barycentric.y;
-            const float3 objectPosition =
-                LoadSceneVertexPosition(index0) * barycentric0 +
-                LoadSceneVertexPosition(index1) * barycentric.x +
-                LoadSceneVertexPosition(index2) * barycentric.y;
-            const bool pureGlass = (primarySamplingFlags & 64u) != 0 && hitMaterial.metallic == 0.0 &&
-                (volumeBoundary || ((hitMaterial.flags & MaterialFlagThinTransmission) != 0 &&
-                                    hitMaterial.transmissionFactor == 1.0));
-            const uint primaryGlassMaxBounces = (primarySamplingFlags >> 8) & 31u;
-            if (primaryGlassMaxBounces > bounceLimit && hitMaterial.metallic == 0.0 &&
-                (volumeBoundary || ((hitMaterial.flags & MaterialFlagThinTransmission) != 0 &&
-                                    hitMaterial.transmissionFactor > 0.0)))
-            {
-                bounceLimit = primaryGlassMaxBounces;
-            }
-            // Glass transport samples the geometric normal, including at the rim.
-            // The RR guide must describe that same lobe, not an interpolated normal.
-            primarySurface.normalRoughness = float4(pureGlass ? geometryNormal : hitNormal, hitMaterial.roughness);
-            if ((primarySamplingFlags & 64u) != 0)
-                primaryTransmissionFraction = volumeBoundary ? 1.0 :
-                    ((hitMaterial.flags & MaterialFlagThinTransmission) != 0 ? saturate(hitMaterial.transmissionFactor) : 0.0);
-            primarySurface.viewZ = ComputePrimaryViewZ(hitPosition);
-            primarySurface.motionVector = ComputePrimaryMotionVector(hitPosition, objectPosition, instanceId);
-            primarySurface.albedo = float4(
-                brdfMaterial.specularGlossiness ? brdfMaterial.diffuseColor : hitMaterial.albedo, 1.0);
-            primarySurface.materialF0Metallic = float4(brdfMaterial.f0, hitMaterial.metallic);
-            if (pureGlass)
-            {
-                const float reflectance = (hitMaterial.transmissionIor - 1.0) / (hitMaterial.transmissionIor + 1.0);
-                primarySurface.materialF0Metallic.xyz = (reflectance * reflectance).xxx;
-            }
-            primarySurface.hitT = query.CommittedRayT();
-            const bool rrDistanceGuides = (primarySamplingFlags & (1u << 13)) != 0;
-            const bool writeNrdOnlyGuides = (primarySamplingFlags & (1u << 14)) == 0;
-            if (captureDenoiserDistances && (rrDistanceGuides || (primarySamplingFlags & 64u) != 0))
-            {
-                primarySurface.denoiserPrimaryPosition = float4(hitPosition, 1.0);
-            }
-            const bool primaryThinTransmission = (hitMaterial.flags & MaterialFlagThinTransmission) != 0 &&
-                hitMaterial.transmissionFactor > 0.0 && hitMaterial.metallic < 1.0;
-            // Leave NRD guides invalid on transmissive primary hits so composition keeps Native PT.
-            const bool nrdDistanceGuides = writeNrdOnlyGuides && (primarySamplingFlags & 2u) != 0 &&
-                !primaryThinTransmission;
-            if (captureDenoiserDistances && writeNrdOnlyGuides && primaryThinTransmission)
-                primarySurface.denoiserPrimaryPosition = float4(hitPosition, 2.0);
-            if (captureDenoiserDistances && ((rrDistanceGuides && !thinScene) || nrdDistanceGuides) &&
-                (primarySamplingFlags & 32u) == 0)
-            {
-                if ((hitMaterial.flags & MaterialFlagUnlit) != 0)
+                primarySurface.hitT = query.CommittedRayT();
+                const bool rrDistanceGuides = (primarySamplingFlags & (1u << 13)) != 0;
+                const bool writeNrdOnlyGuides = (primarySamplingFlags & (1u << 14)) == 0;
+                if (captureDenoiserDistances && (rrDistanceGuides || (primarySamplingFlags & 64u) != 0))
                 {
                     primarySurface.denoiserPrimaryPosition = float4(hitPosition, 1.0);
                 }
-                else
+                const bool primaryThinTransmission = (hitMaterial.flags & MaterialFlagThinTransmission) != 0 &&
+                    hitMaterial.transmissionFactor > 0.0 && hitMaterial.metallic < 1.0;
+                // Leave NRD guides invalid on transmissive primary hits so composition keeps Native PT.
+                // Trace the mirror guide independently of the sampled Fresnel branch.
+                // The fourth component distinguishes this guide from ordinary distance diagnostics.
+                if (!splitProfile && captureDenoiserDistances && !writeNrdOnlyGuides && pureGlass && primaryThinTransmission &&
+                    !volumeBoundary && hitMaterial.roughness == 0.0 && hitMaterial.transmissionIor != 1.0)
                 {
-                    MakeDenoiserDistanceInputs(pixel, distanceSampleIndex, hitPosition, hitNormal,
-                        geometryNormal, -ray.Direction, hitMaterial, writeNrdOnlyGuides, primarySurface);
-                }
-            }
-        }
-
-        if (bounce == 0 && debugOutput < 3)
-        {
-            if (debugOutput == 1)
-            {
-                return hitNormal * 0.5 + 0.5;
-            }
-            if (debugOutput == 2)
-            {
-                return hitMaterial.emissive;
-            }
-            return hitMaterial.albedo + (emissiveEnabled != 0 ? hitMaterial.emissive : 0.0);
-        }
-
-        if (volumeBoundary)
-        {
-            const bool inside = volumeInstance != 0xffffffffu;
-            if (!inside && !volumeEntering)
-            {
-                volumeError = 5;
-                break;
-            }
-            if (bounce + 1 >= bounceLimit)
-            {
-                volumeError = 3;
-                break;
-            }
-            VolumeBoundarySample boundary = SampleSmoothVolumeBoundary(ray.Direction, geometryNormal,
-                inside ? volumeIor : 1.0, inside ? 1.0 : hitMaterial.transmissionIor, NextRandom(randomState));
-            if (hitMaterial.roughness > 0.0)
-            {
-                float3 tangent, bitangent;
-                BuildPathTracingTangentFrame(geometryNormal, tangent, bitangent);
-                const float3 localIncident = float3(dot(ray.Direction, tangent), dot(ray.Direction, bitangent),
-                    dot(ray.Direction, geometryNormal));
-                const float eventRandom = NextRandom(randomState);
-                const float directionRandomX = NextRandom(randomState);
-                const float directionRandomY = NextRandom(randomState);
-                const RoughVolumeBoundarySample roughBoundary = SampleRoughVolumeBoundary(localIncident,
-                    hitMaterial.roughness, inside ? volumeIor : 1.0, inside ? 1.0 : hitMaterial.transmissionIor,
-                    eventRandom, float2(directionRandomX, directionRandomY));
-                if (!roughBoundary.valid)
-                {
-                    // VNDF samples outside the macro hemisphere are zero-contribution events.
-                    volumeError = 7;
-                    break;
-                }
-                boundary.direction = normalize(tangent * roughBoundary.direction.x +
-                    bitangent * roughBoundary.direction.y + geometryNormal * roughBoundary.direction.z);
-                boundary.weight = roughBoundary.weight;
-                boundary.reflected = roughBoundary.reflected;
-                boundary.valid = true;
-            }
-            if (!boundary.valid)
-            {
-                volumeError = 4;
-                break;
-            }
-            if (!boundary.reflected)
-            {
-                if (inside)
-                {
-                    volumeExits += 1.0;
-                    volumeExitPosition = hitPosition;
-                    volumeInstance = 0xffffffffu;
-                    volumeIor = 1.0;
-                }
-                else
-                {
-                    volumeEntries += 1.0;
-                    volumeInstance = instanceId;
-                    volumeIor = hitMaterial.transmissionIor;
-                    volumeAbsorption = g_materialData[hitMaterial.materialId].volumeAbsorption;
-                }
-            }
-            else if (inside)
-            {
-                volumeInternalReflections += 1.0;
-            }
-            volumeSegmentOrigin = hitPosition;
-            if (volumeInstance == 0xffffffffu)
-            {
-                volumeOutgoingDirection = boundary.direction;
-            }
-            throughput *= boundary.weight;
-            previousEnvironmentNeeActive = false;
-            previousEmissiveNeeActive = false;
-            previousBsdfPdf = 0.0;
-            cameraThroughThinSheets = cameraThroughThinSheets && !boundary.reflected;
-            if (bounce == 0)
-            {
-                primarySpecularPath = true;
-                primaryDiffuseFraction = 0.0;
-                primarySpecularFraction = 1.0;
-                primaryTransmission = !boundary.reflected && (primarySamplingFlags & 64u) != 0;
-                primarySurface.primaryContinuation = float4(boundary.direction, 0.0);
-            }
-            ray.Direction = boundary.direction;
-            // Inside a qualified convex solid, reject the previous boundary instead of stepping past a thin exit.
-            const bool continuingInsideVolume = volumeInstance != 0xffffffffu;
-            volumePreviousPrimitive = primitiveIndex;
-            ray.Origin = continuingInsideVolume ? hitPosition : hitPosition + ray.Direction * normalBias;
-            if (bounce == 0)
-            {
-                primaryContinuationOriginOffset = ray.Origin - hitPosition;
-            }
-            ray.TMin = continuingInsideVolume ? 0.0 : rayTMin;
-            ray.TMax = rayTMax;
-            continue;
-        }
-
-        const bool unlit = (hitMaterial.flags & MaterialFlagUnlit) != 0;
-        if (unlit)
-        {
-            const float3 contribution = throughput *
-                (hitMaterial.albedo + (emissiveEnabled != 0 ? hitMaterial.emissive : 0.0));
-            radiance += contribution;
-            physicalDiffuse += primaryDiffuseFraction * contribution;
-            physicalSpecular += primarySpecularFraction * contribution;
-            if (bounce == 0)
-            {
-                stableRadiance += contribution;
-            }
-            if (bounce == 0 || !primarySpecularPath)
-            {
-                diffuseRadiance += contribution;
-            }
-            else
-            {
-                specularRadiance += contribution;
-            }
-            break;
-        }
-
-        if (emissiveEnabled != 0)
-        {
-            float emissionWeight = 1.0;
-            if (bounce > 0 && previousEmissiveNeeActive && any(hitMaterial.emissive > 0.0))
-            {
-                const uint emitterIndex = FindSampledEmitter(instanceId, primitiveIndex);
-                if (emitterIndex < emissiveTriangleCount)
-                {
-                    const float lightPdf = EmissiveTriangleSolidAnglePdf(
-                        g_emissiveTriangles[emitterIndex], ray.Origin, hitPosition,
-                        (hitMaterial.flags & MaterialFlagDoubleSided) != 0);
-                    if (lightPdf > 0.0)
+                    primarySurface.denoiserSpecularDistance = TraceDenoiserDistance(
+                        hitPosition, geometryNormal, reflect(ray.Direction, geometryNormal), 1.0, true);
+                    primarySurface.denoiserSpecularDistance.w = 1.0;
+                    const float hitDistance = primarySurface.denoiserSpecularDistance.x;
+                    if ((primarySamplingFlags & (1u << 24)) != 0 && primarySurface.denoiserSpecularDistance.y == 1 &&
+                        hitDistance > 0.0)
                     {
-                        emissionWeight = emissiveSamplingMode == 2 ?
-                            PathTracingPowerHeuristic(previousBsdfPdf, lightPdf) : 0.0;
+                        // Reflect the hit through the tangent plane. The virtual hit continues along the
+                        // incident ray. This experiment assumes a stationary planar pane and reflected scene.
+                        const float3 virtualPosition = hitPosition + ray.Direction * hitDistance;
+                        const float4 currentClip = mul(float4(virtualPosition, 1.0), viewProj);
+                        const float4 previousClip = mul(float4(virtualPosition, 1.0), prevViewProj);
+                        const float virtualDepth = ComputePrimaryViewZ(virtualPosition);
+                        if (all(isfinite(currentClip)) && all(isfinite(previousClip)) &&
+                            currentClip.w > 1e-6 && previousClip.w > 1e-6 &&
+                            isfinite(virtualDepth) && virtualDepth > 0.0)
+                        {
+                            const float2 virtualMotion = previousClip.xy / previousClip.w - currentClip.xy / currentClip.w;
+                            // Negative w marks PSR depth/motion and carries the glass-to-hit distance.
+                            primarySurface.denoiserSpecularDistance = float4(virtualDepth, virtualMotion, -hitDistance);
+                        }
+                    }
+                }
+                if (rrGlassGuideMode != 0 && !splitProfile && captureDenoiserDistances && !writeNrdOnlyGuides &&
+                    pureGlass && primaryThinTransmission && !volumeBoundary && hitMaterial.roughness == 0.0 &&
+                    hitMaterial.transmissionIor != 1.0)
+                {
+                    MakeRrGlassGuides(hitPosition, geometryNormal, ray.Direction, hitMaterial.transmissionIor,
+                        hitMaterial.albedo, rrGlassGuideMode, primarySurface);
+                }
+                const bool nrdDistanceGuides = writeNrdOnlyGuides && (primarySamplingFlags & 2u) != 0 &&
+                    !primaryThinTransmission;
+                if (captureDenoiserDistances && writeNrdOnlyGuides && primaryThinTransmission)
+                    primarySurface.denoiserPrimaryPosition = float4(hitPosition, 2.0);
+                if (captureDenoiserDistances && ((rrDistanceGuides && !thinScene) || nrdDistanceGuides) &&
+                    (primarySamplingFlags & 32u) == 0)
+                {
+                    if ((hitMaterial.flags & MaterialFlagUnlit) != 0)
+                    {
+                        primarySurface.denoiserPrimaryPosition = float4(hitPosition, 1.0);
+                    }
+                    else
+                    {
+                        MakeDenoiserDistanceInputs(pixel, distanceSampleIndex, hitPosition, hitNormal,
+                            geometryNormal, -ray.Direction, hitMaterial, writeNrdOnlyGuides, primarySurface);
                     }
                 }
             }
-            const float3 contribution = throughput * hitMaterial.emissive * emissionWeight;
-            radiance += contribution;
-            physicalDiffuse += primaryDiffuseFraction * contribution;
-            physicalSpecular += primarySpecularFraction * contribution;
-            if (bounce == 0)
-            {
-                stableRadiance += contribution;
-            }
-            if (bounce == 0 || !primarySpecularPath)
-            {
-                diffuseRadiance += contribution;
-            }
-            else
-            {
-                specularRadiance += contribution;
-            }
-        }
 
-        // Select the mixture before NEE so both estimators retain the opaque component's conditional PDF.
-        bool sampleThin = false;
-        if (hitMaterial.transmissionFactor > 0.0 && hitMaterial.metallic < 1.0)
-        {
-            const ThinMetallicMixtureSample mixture = SampleThinMetallicMixture(
-                hitMaterial.transmissionFactor, hitMaterial.metallic, NextRandom(randomState));
-            sampleThin = mixture.thin;
-            hitMaterial.metallic = mixture.opaqueMetallic;
-        }
-        if (sampleThin)
-        {
-            if (bounce + 1 >= bounceLimit)
+            if (bounce == 0 && debugOutput < 3)
             {
-                break;
+                if (debugOutput == 1)
+                {
+                    return hitNormal * 0.5 + 0.5;
+                }
+                if (debugOutput == 2)
+                {
+                    return hitMaterial.emissive;
+                }
+                return hitMaterial.albedo + (emissiveEnabled != 0 ? hitMaterial.emissive : 0.0);
             }
-            const float branchRandom = NextRandom(randomState);
-            ThinTransmissionSample thin;
-            if (hitMaterial.roughness > 0.0 && hitMaterial.transmissionIor != 1.0)
-            {
-                const float2 directionRandom = float2(NextRandom(randomState), NextRandom(randomState));
-                thin = SampleRoughThinTransmission(ray.Direction, geometryNormal, hitMaterial.roughness,
-                    hitMaterial.transmissionIor, hitMaterial.transmissionTint, branchRandom, directionRandom);
-            }
-            else
-            {
-                thin = SampleThinTransmission(ray.Direction, geometryNormal, hitMaterial.transmissionIor,
-                    hitMaterial.transmissionTint, branchRandom);
-            }
-            if (!thin.valid || (dot(thin.direction, geometryNormal) > 0.0) != thin.reflected)
-            {
-                break;
-            }
-            throughput *= thin.weight;
-            previousEnvironmentNeeActive = false;
-            previousEmissiveNeeActive = false;
-            previousBsdfPdf = thin.pdf;
-            cameraThroughThinSheets = cameraThroughThinSheets && !thin.reflected;
-            if (bounce == 0)
-            {
-                primarySpecularPath = true;
-                primaryDiffuseFraction = 0.0;
-                primarySpecularFraction = 1.0;
-                primaryTransmission = !thin.reflected && (primarySamplingFlags & 64u) != 0;
-                primarySurface.primaryContinuation = float4(thin.direction, thin.pdf);
-            }
-            ray.Origin = hitPosition + geometryNormal * (thin.reflected ? normalBias : -normalBias);
-            if (bounce == 0)
-            {
-                primaryContinuationOriginOffset = ray.Origin - hitPosition;
-            }
-            ray.Direction = thin.direction;
-            ray.TMin = rayTMin;
-            ray.TMax = rayTMax;
-            continue;
-        }
-        previousEnvironmentNeeActive = true;
-        cameraThroughThinSheets = false;
 
-        if (directLightingEnabled != 0)
-        {
-            // One deterministic candidate per enabled light: each source has selection probability 1.
-            [loop] for (uint lightIndex = 0; lightIndex < min(ptLightCount, 16u); ++lightIndex)
+            if (volumeBoundary)
             {
-                float2 diskSample = 0.0;
-                if (ptLights[lightIndex].enabled != 0u && ptLights[lightIndex].type == 0u &&
-                    ptLights[lightIndex].angularRadiusTangent > 0.0)
+                const bool inside = volumeInstance != 0xffffffffu;
+                if (!inside && !volumeEntering)
                 {
-                    diskSample.x = NextRandom(randomState);
-                    diskSample.y = NextRandom(randomState);
+                    volumeError = 5;
+                    break;
                 }
-                const PathTracingLightSample lightSample = MakePathTracingSceneLightSample(
-                    lightIndex, hitPosition, rayTMin, rayTMax, diskSample);
-                const PathTracingDirectLightCandidate candidate = MakePathTracingDirectLightCandidate(
-                    lightSample, brdfMaterial,
-                    hitNormal, geometryNormal, -ray.Direction);
-                if (candidate.valid == 0)
+                if (bounce + 1 >= bounceLimit)
                 {
-                    continue;
+                    volumeError = 3;
+                    break;
                 }
-#if RTPBRSURVEY_THIN_DIRECT_SHADOWS
-                const ThinShadowResult shadow = TraceThinDirectShadow(hitPosition, geometryNormal, candidate.lightSample);
-                thinShadowStatus |= shadow.status;
-                thinShadowInterfaces = max(thinShadowInterfaces, shadow.interfaces);
-                thinShadowQueries += shadow.queries;
-                const float3 visibility = shadow.transmittance;
-#else
-                const float visibility = TraceShadow(hitPosition, geometryNormal, candidate.lightSample, 0);
-#endif
-                const float3 brdf = candidate.diffuseBrdf + candidate.specularBrdf;
-                const float3 lighting = candidate.lightSample.radiance *
-                    (candidate.normalDotLight * visibility / candidate.lightSample.selectionPdf);
-                const float3 contribution = throughput * brdf * lighting;
+                VolumeBoundarySample boundary = SampleSmoothVolumeBoundary(ray.Direction, geometryNormal,
+                    inside ? volumeIor : 1.0, inside ? 1.0 : hitMaterial.transmissionIor, NextRandom(randomState));
+                if (hitMaterial.roughness > 0.0)
+                {
+                    float3 tangent, bitangent;
+                    BuildPathTracingTangentFrame(geometryNormal, tangent, bitangent);
+                    const float3 localIncident = float3(dot(ray.Direction, tangent), dot(ray.Direction, bitangent),
+                        dot(ray.Direction, geometryNormal));
+                    const float eventRandom = NextRandom(randomState);
+                    const float directionRandomX = NextRandom(randomState);
+                    const float directionRandomY = NextRandom(randomState);
+                    const RoughVolumeBoundarySample roughBoundary = SampleRoughVolumeBoundary(localIncident,
+                        hitMaterial.roughness, inside ? volumeIor : 1.0, inside ? 1.0 : hitMaterial.transmissionIor,
+                        eventRandom, float2(directionRandomX, directionRandomY));
+                    if (!roughBoundary.valid)
+                    {
+                        // VNDF samples outside the macro hemisphere are zero-contribution events.
+                        volumeError = 7;
+                        break;
+                    }
+                    boundary.direction = normalize(tangent * roughBoundary.direction.x +
+                        bitangent * roughBoundary.direction.y + geometryNormal * roughBoundary.direction.z);
+                    boundary.weight = roughBoundary.weight;
+                    boundary.reflected = roughBoundary.reflected;
+                    boundary.valid = true;
+                }
+                if (!boundary.valid)
+                {
+                    volumeError = 4;
+                    break;
+                }
+                if (!boundary.reflected)
+                {
+                    if (inside)
+                    {
+                        volumeExits += 1.0;
+                        volumeExitPosition = hitPosition;
+                        volumeInstance = 0xffffffffu;
+                        volumeIor = 1.0;
+                    }
+                    else
+                    {
+                        volumeEntries += 1.0;
+                        volumeInstance = instanceId;
+                        volumeIor = hitMaterial.transmissionIor;
+                        volumeAbsorption = g_materialData[hitMaterial.materialId].volumeAbsorption;
+                    }
+                }
+                else if (inside)
+                {
+                    volumeInternalReflections += 1.0;
+                }
+                volumeSegmentOrigin = hitPosition;
+                if (volumeInstance == 0xffffffffu)
+                {
+                    volumeOutgoingDirection = boundary.direction;
+                }
+                throughput *= boundary.weight;
+                previousEnvironmentNeeActive = false;
+                previousEmissiveNeeActive = false;
+                previousBsdfPdf = 0.0;
+                cameraThroughThinSheets = cameraThroughThinSheets && !boundary.reflected;
+                if (bounce == 0)
+                {
+                    primarySpecularPath = true;
+                    primaryDiffuseFraction = 0.0;
+                    primarySpecularFraction = 1.0;
+                    primaryTransmission = !boundary.reflected && (primarySamplingFlags & 64u) != 0;
+                    primarySurface.primaryContinuation = float4(boundary.direction, 0.0);
+                }
+                ray.Direction = boundary.direction;
+                // Inside a qualified convex solid, reject the previous boundary instead of stepping past a thin exit.
+                const bool continuingInsideVolume = volumeInstance != 0xffffffffu;
+                volumePreviousPrimitive = primitiveIndex;
+                ray.Origin = continuingInsideVolume ? hitPosition : hitPosition + ray.Direction * normalBias;
+                if (bounce == 0)
+                {
+                    primaryContinuationOriginOffset = ray.Origin - hitPosition;
+                }
+                ray.TMin = continuingInsideVolume ? 0.0 : rayTMin;
+                ray.TMax = rayTMax;
+                continue;
+            }
+
+            if (unlit)
+            {
+                const float3 contribution = throughput *
+                    (hitMaterial.albedo + (emissiveEnabled != 0 ? hitMaterial.emissive : 0.0));
                 radiance += contribution;
                 physicalDiffuse += primaryDiffuseFraction * contribution;
                 physicalSpecular += primarySpecularFraction * contribution;
                 if (bounce == 0)
                 {
-                    diffuseRadiance += throughput * candidate.diffuseBrdf * lighting;
-                    specularRadiance += throughput * candidate.specularBrdf * lighting;
-                    physicalDiffuse += throughput * candidate.diffuseBrdf * lighting;
-                    physicalSpecular += throughput * candidate.specularBrdf * lighting;
+                    stableRadiance += contribution;
                 }
-                else if (primarySpecularPath)
-                {
-                    specularRadiance += contribution;
-                }
-                else
+                if (bounce == 0 || !primarySpecularPath)
                 {
                     diffuseRadiance += contribution;
                 }
-            }
-        }
-
-        const bool emissiveNeeActive = emissiveNeeEnabled && bounce + 1 < bounceLimit;
-        if (emissiveNeeActive)
-        {
-            const uint emitterIndex = SelectEmissiveTriangle(g_emissiveTriangles, emissiveTriangleCount,
-                NextRandom(randomState));
-            if (emitterIndex < emissiveTriangleCount)
-            {
-                const EmissiveTriangleGpu emitter = g_emissiveTriangles[emitterIndex];
-                const float3 bary = EmissiveTriangleBarycentrics(
-                    float2(NextRandom(randomState), NextRandom(randomState)));
-                const float3 samplePosition = emitter.position0 * bary.x + emitter.position1 * bary.y +
-                    emitter.position2 * bary.z;
-                const float3 origin = hitPosition + geometryNormal * normalBias;
-                const float3 delta = samplePosition - origin;
-                const float distance = length(delta);
-                const Material material = g_materialData[emitter.materialId];
-                const float lightPdf = EmissiveTriangleSolidAnglePdf(emitter, origin, samplePosition,
-                    (material.flags & MaterialFlagDoubleSided) != 0);
-                if (lightPdf > 0.0 && distance > rayTMin && distance <= rayTMax)
+                else
                 {
-                    const float2 uv = (emitter.uv0 * bary.x + emitter.uv1 * bary.y + emitter.uv2 * bary.z) *
-                        material.uvScale + material.uvOffset;
-                    const float3 emission = PassMaterialAlphaMask(material, uv) ?
-                        SrgbToLinear(g_texture[NonUniformResourceIndex(material.emissiveTexIndex)].
-                            SampleLevel(g_sampler, uv, 0).rgb) * material.emissiveScale * material.emissiveFactor : 0.0;
-                    const PathTracingLightSample lightSample = MakePathTracingDirectionalLightSample(
-                        delta / distance, emission, distance, 1.0, 0u);
+                    specularRadiance += contribution;
+                }
+                break;
+            }
+
+            if (emissiveEnabled != 0)
+            {
+                float emissionWeight = 1.0;
+                if (bounce > 0 && previousEmissiveNeeActive && any(hitMaterial.emissive > 0.0))
+                {
+                    const uint emitterIndex = FindSampledEmitter(instanceId, primitiveIndex);
+                    if (emitterIndex < emissiveTriangleCount)
+                    {
+                        const float lightPdf = EmissiveTriangleSolidAnglePdf(
+                            g_emissiveTriangles[emitterIndex], ray.Origin, hitPosition,
+                            (hitMaterial.flags & MaterialFlagDoubleSided) != 0);
+                        if (lightPdf > 0.0)
+                        {
+                            emissionWeight = emissiveSamplingMode == 2 ?
+                                PathTracingPowerHeuristic(previousBsdfPdf, lightPdf) : 0.0;
+                        }
+                    }
+                }
+                const float3 contribution = throughput * hitMaterial.emissive * emissionWeight;
+                radiance += contribution;
+                physicalDiffuse += primaryDiffuseFraction * contribution;
+                physicalSpecular += primarySpecularFraction * contribution;
+                if (bounce == 0)
+                {
+                    stableRadiance += contribution;
+                }
+                if (bounce == 0 || !primarySpecularPath)
+                {
+                    diffuseRadiance += contribution;
+                }
+                else
+                {
+                    specularRadiance += contribution;
+                }
+            }
+
+            if (followDelta && bounce + 1 < bounceLimit)
+            {
+                if (bounce == 0)
+                {
+                    didSplitPrefix = true;
+                    paneRadiance = radiance;
+                    layerRadianceStart = radiance;
+                    primarySpecularPath = true;
+                    primarySpecularFraction = 1.0;
+                }
+
+                const float3x3 reflectedTransform = mul(imageTransform, RrGlassMirrorTransform(geometryNormal));
+                const float3 reflectedDirection = reflect(ray.Direction, geometryNormal);
+                if (forkBoth)
+                {
+                    // The prefix has already been shaded. Resume this queued reflection
+                    // with the above hit, transform and throughput as its provenance.
+                    RrGlassPath reflected;
+                    reflected.ray = ray;
+                    reflected.ray.Origin = hitPosition + geometryNormal * normalBias;
+                    reflected.ray.Direction = reflectedDirection;
+                    reflected.ray.TMin = rayTMin;
+                    reflected.ray.TMax = rayTMax;
+                    reflected.throughput = throughput * splitFresnel;
+                    reflected.imageTransform = reflectedTransform;
+                    reflected.travel = travel;
+                    reflected.probability = branchProbability * splitFresnel;
+                    reflected.nextBounce = bounce + 1;
+                    reflected.firstEvent = bounce == 0 ? 1u : thinPrimaryEvent;
+                    reflected.rng = HashUint(randomState ^ (0x63d83595u + forkCount));
+                    reflected.cameraThroughSheets = false;
+                    pendingPaths[queuedPaths++] = reflected;
+                    ++forkCount;
+                }
+
+                const bool onlyReflection = splitFresnel == 1.0;
+                const float continuation = onlyReflection ? 1.0 : 1.0 - splitFresnel;
+                throughput *= onlyReflection ? 1.0.xxx : continuation * hitMaterial.transmissionTint;
+                branchProbability *= continuation;
+                ray.Origin = hitPosition + geometryNormal * (onlyReflection ? normalBias : -normalBias);
+                ray.Direction = onlyReflection ? reflectedDirection : ray.Direction;
+                ray.TMin = rayTMin;
+                ray.TMax = rayTMax;
+                if (onlyReflection)
+                {
+                    imageTransform = reflectedTransform;
+                    cameraThroughThinSheets = false;
+                }
+                if (bounce == 0)
+                {
+                    primaryContinuationOriginOffset = ray.Origin - hitPosition;
+                    primaryTransmission = !onlyReflection && (primarySamplingFlags & 64u) != 0;
+                    thinPrimaryEvent = onlyReflection ? 1u : 2u;
+                    primarySurface.primaryContinuation = float4(ray.Direction, 0.0);
+                }
+                exploringDeltaPrefix = true;
+                previousEnvironmentNeeActive = false;
+                previousEmissiveNeeActive = false;
+                previousBsdfPdf = 0.0;
+                continue;
+            }
+
+            // Select the mixture before NEE so both estimators retain the opaque component's conditional PDF.
+            bool sampleThin = false;
+            if (hitMaterial.transmissionFactor > 0.0 && hitMaterial.metallic < 1.0)
+            {
+                const ThinMetallicMixtureSample mixture = SampleThinMetallicMixture(
+                    hitMaterial.transmissionFactor, hitMaterial.metallic, NextRandom(randomState));
+                sampleThin = mixture.thin;
+                hitMaterial.metallic = mixture.opaqueMetallic;
+            }
+            if (sampleThin)
+            {
+                if (bounce + 1 >= bounceLimit)
+                {
+                    break;
+                }
+                const float branchRandom = NextRandom(randomState);
+                ThinTransmissionSample thin;
+                if (hitMaterial.roughness > 0.0 && hitMaterial.transmissionIor != 1.0)
+                {
+                    const float2 directionRandom = float2(NextRandom(randomState), NextRandom(randomState));
+                    thin = SampleRoughThinTransmission(ray.Direction, geometryNormal, hitMaterial.roughness,
+                        hitMaterial.transmissionIor, hitMaterial.transmissionTint, branchRandom, directionRandom);
+                }
+                else
+                {
+                    thin = SampleThinTransmission(ray.Direction, geometryNormal, hitMaterial.transmissionIor,
+                        hitMaterial.transmissionTint, branchRandom);
+                }
+                if (!thin.valid || (dot(thin.direction, geometryNormal) > 0.0) != thin.reflected)
+                {
+                    break;
+                }
+                throughput *= thin.weight;
+                previousEnvironmentNeeActive = false;
+                previousEmissiveNeeActive = false;
+                previousBsdfPdf = thin.pdf;
+                cameraThroughThinSheets = cameraThroughThinSheets && !thin.reflected;
+                if (bounce == 0)
+                {
+                    primarySpecularPath = true;
+                    primaryDiffuseFraction = 0.0;
+                    primarySpecularFraction = 1.0;
+                    primaryTransmission = !thin.reflected && (primarySamplingFlags & 64u) != 0;
+                    thinPrimaryEvent = thin.reflected ? 1u : 2u;
+                    primarySurface.primaryContinuation = float4(thin.direction, thin.pdf);
+                }
+                ray.Origin = hitPosition + geometryNormal * (thin.reflected ? normalBias : -normalBias);
+                if (bounce == 0)
+                {
+                    primaryContinuationOriginOffset = ray.Origin - hitPosition;
+                }
+                ray.Direction = thin.direction;
+                ray.TMin = rayTMin;
+                ray.TMax = rayTMax;
+                continue;
+            }
+            previousEnvironmentNeeActive = true;
+            cameraThroughThinSheets = false;
+
+            if (directLightingEnabled != 0)
+            {
+                // One deterministic candidate per enabled light: each source has selection probability 1.
+                [loop] for (uint lightIndex = 0; lightIndex < min(ptLightCount, 16u); ++lightIndex)
+                {
+                    float2 diskSample = 0.0;
+                    if (ptLights[lightIndex].enabled != 0u && ptLights[lightIndex].type == 0u &&
+                        ptLights[lightIndex].angularRadiusTangent > 0.0)
+                    {
+                        diskSample.x = NextRandom(randomState);
+                        diskSample.y = NextRandom(randomState);
+                    }
+                    const PathTracingLightSample lightSample = MakePathTracingSceneLightSample(
+                        lightIndex, hitPosition, rayTMin, rayTMax, diskSample);
                     const PathTracingDirectLightCandidate candidate = MakePathTracingDirectLightCandidate(
                         lightSample, brdfMaterial,
                         hitNormal, geometryNormal, -ray.Direction);
-                    // Alpha cutouts and black emitter texels have no direct contribution.
-                    if (candidate.valid != 0 && any(emission != 0.0))
+                    if (candidate.valid == 0)
                     {
-                        const float visibility = TraceEmitterVisibility(origin, lightSample.direction, distance, emitter);
-                        const float bsdfPdf = EvaluatePathTracingBsdfPdf(brdfMaterial, hitNormal, -ray.Direction, lightSample.direction);
-                        const float misWeight = emissiveSamplingMode == 2 ?
-                            PathTracingPowerHeuristic(lightPdf, bsdfPdf) : 1.0;
-                        const float3 lighting = emission * (candidate.normalDotLight * visibility * misWeight / lightPdf);
-                        const float3 diffuseContribution = throughput * candidate.diffuseBrdf * lighting;
-                        const float3 specularContribution = throughput * candidate.specularBrdf * lighting;
-                        const float3 contribution = diffuseContribution + specularContribution;
-                        radiance += contribution;
-                        physicalDiffuse += primaryDiffuseFraction * contribution;
-                        physicalSpecular += primarySpecularFraction * contribution;
-                        if (bounce == 0)
+                        continue;
+                    }
+#if RTPBRSURVEY_THIN_DIRECT_SHADOWS
+                    const ThinShadowResult shadow = TraceThinDirectShadow(hitPosition, geometryNormal, candidate.lightSample);
+                    thinShadowStatus |= shadow.status;
+                    thinShadowInterfaces = max(thinShadowInterfaces, shadow.interfaces);
+                    thinShadowQueries += shadow.queries;
+                    const float3 visibility = shadow.transmittance;
+#else
+                    const float visibility = TraceShadow(hitPosition, geometryNormal, candidate.lightSample, 0);
+#endif
+                    const float3 brdf = candidate.diffuseBrdf + candidate.specularBrdf;
+                    const float3 lighting = candidate.lightSample.radiance *
+                        (candidate.normalDotLight * visibility / candidate.lightSample.selectionPdf);
+                    const float3 contribution = throughput * brdf * lighting;
+                    radiance += contribution;
+                    physicalDiffuse += primaryDiffuseFraction * contribution;
+                    physicalSpecular += primarySpecularFraction * contribution;
+                    if (bounce == 0)
+                    {
+                        diffuseRadiance += throughput * candidate.diffuseBrdf * lighting;
+                        specularRadiance += throughput * candidate.specularBrdf * lighting;
+                        physicalDiffuse += throughput * candidate.diffuseBrdf * lighting;
+                        physicalSpecular += throughput * candidate.specularBrdf * lighting;
+                    }
+                    else if (primarySpecularPath)
+                    {
+                        specularRadiance += contribution;
+                    }
+                    else
+                    {
+                        diffuseRadiance += contribution;
+                    }
+                }
+            }
+
+            const bool emissiveNeeActive = emissiveNeeEnabled && bounce + 1 < bounceLimit;
+            if (emissiveNeeActive)
+            {
+                const uint emitterIndex = SelectEmissiveTriangle(g_emissiveTriangles, emissiveTriangleCount,
+                    NextRandom(randomState));
+                if (emitterIndex < emissiveTriangleCount)
+                {
+                    const EmissiveTriangleGpu emitter = g_emissiveTriangles[emitterIndex];
+                    const float3 bary = EmissiveTriangleBarycentrics(
+                        float2(NextRandom(randomState), NextRandom(randomState)));
+                    const float3 samplePosition = emitter.position0 * bary.x + emitter.position1 * bary.y +
+                        emitter.position2 * bary.z;
+                    const float3 origin = hitPosition + geometryNormal * normalBias;
+                    const float3 delta = samplePosition - origin;
+                    const float distance = length(delta);
+                    const Material material = g_materialData[emitter.materialId];
+                    const float lightPdf = EmissiveTriangleSolidAnglePdf(emitter, origin, samplePosition,
+                        (material.flags & MaterialFlagDoubleSided) != 0);
+                    if (lightPdf > 0.0 && distance > rayTMin && distance <= rayTMax)
+                    {
+                        const float2 uv = (emitter.uv0 * bary.x + emitter.uv1 * bary.y + emitter.uv2 * bary.z) *
+                            material.uvScale + material.uvOffset;
+                        const float3 emission = PassMaterialAlphaMask(material, uv) ?
+                            SrgbToLinear(g_texture[NonUniformResourceIndex(material.emissiveTexIndex)].
+                                SampleLevel(g_sampler, uv, 0).rgb) * material.emissiveScale * material.emissiveFactor : 0.0;
+                        const PathTracingLightSample lightSample = MakePathTracingDirectionalLightSample(
+                            delta / distance, emission, distance, 1.0, 0u);
+                        const PathTracingDirectLightCandidate candidate = MakePathTracingDirectLightCandidate(
+                            lightSample, brdfMaterial,
+                            hitNormal, geometryNormal, -ray.Direction);
+                        // Alpha cutouts and black emitter texels have no direct contribution.
+                        if (candidate.valid != 0 && any(emission != 0.0))
                         {
-                            diffuseRadiance += diffuseContribution;
-                            specularRadiance += specularContribution;
-                            physicalDiffuse += diffuseContribution;
-                            physicalSpecular += specularContribution;
-                        }
-                        else if (primarySpecularPath)
-                        {
-                            specularRadiance += contribution;
-                        }
-                        else
-                        {
-                            diffuseRadiance += contribution;
+                            const float visibility = TraceEmitterVisibility(origin, lightSample.direction, distance, emitter);
+                            const float bsdfPdf = EvaluatePathTracingBsdfPdf(brdfMaterial, hitNormal, -ray.Direction, lightSample.direction);
+                            const float misWeight = emissiveSamplingMode == 2 ?
+                                PathTracingPowerHeuristic(lightPdf, bsdfPdf) : 1.0;
+                            const float3 lighting = emission * (candidate.normalDotLight * visibility * misWeight / lightPdf);
+                            const float3 diffuseContribution = throughput * candidate.diffuseBrdf * lighting;
+                            const float3 specularContribution = throughput * candidate.specularBrdf * lighting;
+                            const float3 contribution = diffuseContribution + specularContribution;
+                            radiance += contribution;
+                            physicalDiffuse += primaryDiffuseFraction * contribution;
+                            physicalSpecular += primarySpecularFraction * contribution;
+                            if (bounce == 0)
+                            {
+                                diffuseRadiance += diffuseContribution;
+                                specularRadiance += specularContribution;
+                                physicalDiffuse += diffuseContribution;
+                                physicalSpecular += specularContribution;
+                            }
+                            else if (primarySpecularPath)
+                            {
+                                specularRadiance += contribution;
+                            }
+                            else
+                            {
+                                diffuseRadiance += contribution;
+                            }
                         }
                     }
                 }
             }
-        }
 
-        if (environmentEnabled != 0 && environmentSamplingMode >= 2 && bounce + 1 < bounceLimit)
-        {
-            const float2 environmentRandom = float2(NextRandom(randomState), NextRandom(randomState));
-            PathTracingLightSample environmentSample = MakePathTracingConstantEnvironmentSample(
-                environmentRandom, environmentIntensity.xxx, rayTMax);
-            if (environmentSamplingMode == 3 || environmentSamplingMode == 6)
+            if (environmentEnabled != 0 && environmentSamplingMode >= 2 && bounce + 1 < bounceLimit)
             {
-                environmentSample.radiance = SampleEnvironmentLighting(environmentSample.direction);
-            }
-            else if (environmentSamplingMode == 4 || environmentSamplingMode == 7)
-            {
-                environmentSample = SampleEnvironmentImportance(float3(environmentRandom, NextRandom(randomState)));
-            }
-            const PathTracingDirectLightCandidate environmentCandidate = MakePathTracingDirectLightCandidate(
-                environmentSample, brdfMaterial,
-                hitNormal, geometryNormal, -ray.Direction);
-            if (environmentCandidate.valid != 0)
-            {
-                const float visibility = TraceShadow(hitPosition, geometryNormal, environmentSample,
-                    RAY_FLAG_CULL_BACK_FACING_TRIANGLES);
-                const float lightPdf = environmentSample.selectionPdf * environmentSample.directionPdf;
-                const float bsdfPdf = EvaluatePathTracingBsdfPdf(brdfMaterial, hitNormal, -ray.Direction, environmentSample.direction);
-                const float misWeight = environmentMisEnabled ? PathTracingPowerHeuristic(lightPdf, bsdfPdf) : 1.0;
-                const float3 lighting = environmentSample.radiance * (environmentCandidate.normalDotLight *
-                    visibility * misWeight / lightPdf);
-                const float3 diffuseContribution = throughput * environmentCandidate.diffuseBrdf * lighting;
-                const float3 specularContribution = throughput * environmentCandidate.specularBrdf * lighting;
-                const float3 contribution = diffuseContribution + specularContribution;
-                radiance += contribution;
-                physicalDiffuse += primaryDiffuseFraction * contribution;
-                physicalSpecular += primarySpecularFraction * contribution;
-                if (bounce == 0)
+                const float2 environmentRandom = float2(NextRandom(randomState), NextRandom(randomState));
+                PathTracingLightSample environmentSample = MakePathTracingConstantEnvironmentSample(
+                    environmentRandom, environmentIntensity.xxx, rayTMax);
+                if (environmentSamplingMode == 3 || environmentSamplingMode == 6)
                 {
-                    diffuseRadiance += diffuseContribution;
-                    specularRadiance += specularContribution;
-                    physicalDiffuse += diffuseContribution;
-                    physicalSpecular += specularContribution;
+                    environmentSample.radiance = SampleEnvironmentLighting(environmentSample.direction);
                 }
-                else if (primarySpecularPath)
+                else if (environmentSamplingMode == 4 || environmentSamplingMode == 7)
                 {
-                    specularRadiance += contribution;
+                    environmentSample = SampleEnvironmentImportance(float3(environmentRandom, NextRandom(randomState)));
                 }
-                else
+                const PathTracingDirectLightCandidate environmentCandidate = MakePathTracingDirectLightCandidate(
+                    environmentSample, brdfMaterial,
+                    hitNormal, geometryNormal, -ray.Direction);
+                if (environmentCandidate.valid != 0)
                 {
-                    diffuseRadiance += contribution;
+                    const float visibility = TraceShadow(hitPosition, geometryNormal, environmentSample,
+                        RAY_FLAG_CULL_BACK_FACING_TRIANGLES);
+                    const float lightPdf = environmentSample.selectionPdf * environmentSample.directionPdf;
+                    const float bsdfPdf = EvaluatePathTracingBsdfPdf(brdfMaterial, hitNormal, -ray.Direction, environmentSample.direction);
+                    const float misWeight = environmentMisEnabled ? PathTracingPowerHeuristic(lightPdf, bsdfPdf) : 1.0;
+                    const float3 lighting = environmentSample.radiance * (environmentCandidate.normalDotLight *
+                        visibility * misWeight / lightPdf);
+                    const float3 diffuseContribution = throughput * environmentCandidate.diffuseBrdf * lighting;
+                    const float3 specularContribution = throughput * environmentCandidate.specularBrdf * lighting;
+                    const float3 contribution = diffuseContribution + specularContribution;
+                    radiance += contribution;
+                    physicalDiffuse += primaryDiffuseFraction * contribution;
+                    physicalSpecular += primarySpecularFraction * contribution;
+                    if (bounce == 0)
+                    {
+                        diffuseRadiance += diffuseContribution;
+                        specularRadiance += specularContribution;
+                        physicalDiffuse += diffuseContribution;
+                        physicalSpecular += specularContribution;
+                    }
+                    else if (primarySpecularPath)
+                    {
+                        specularRadiance += contribution;
+                    }
+                    else
+                    {
+                        diffuseRadiance += contribution;
+                    }
                 }
             }
-        }
 
-        if (bounce + 1 >= bounceLimit)
-        {
-            break;
-        }
-
-        if ((russianRouletteMode == 2 && bounce > 3) || (russianRouletteMode == 3 && bounce >= 2))
-        {
-            const float continuationProbability = min(0.95, PathTracingLuminance(throughput));
-            if (NextRandom(randomState) >= continuationProbability)
+            if (bounce + 1 >= bounceLimit)
             {
                 break;
             }
-            throughput /= continuationProbability;
-        }
 
-        const float lobeSample = NextRandom(randomState);
-        const float2 directionSample = float2(NextRandom(randomState), NextRandom(randomState));
-        const PathTracingBsdfSample bsdfSample = SamplePathTracingBsdf(
-            brdfMaterial, hitNormal, -ray.Direction, lobeSample, directionSample);
-        if (bsdfSample.valid == 0 || dot(bsdfSample.direction, geometryNormal) <= 0.0)
-        {
-            break;
-        }
+            if ((russianRouletteMode == 2 && bounce > 3) || (russianRouletteMode == 3 && bounce >= 2))
+            {
+                const float continuationProbability = min(0.95, PathTracingLuminance(throughput) / branchProbability);
+                if (NextRandom(randomState) >= continuationProbability)
+                {
+                    break;
+                }
+                throughput /= continuationProbability;
+            }
 
-        if (bounce == 0)
-        {
-            primarySpecularPath = bsdfSample.sampledSpecular != 0;
-            float3 diffuseBrdf, specularBrdf;
-            EvaluatePathTracingBrdfComponents(brdfMaterial, hitNormal, -ray.Direction, bsdfSample.direction,
-                diffuseBrdf, specularBrdf);
-            const float3 totalBrdf = diffuseBrdf + specularBrdf;
-            const float3 denominator = float3(totalBrdf.x > 0.0 ? totalBrdf.x : 1.0,
-                totalBrdf.y > 0.0 ? totalBrdf.y : 1.0, totalBrdf.z > 0.0 ? totalBrdf.z : 1.0);
-            primaryDiffuseFraction = diffuseBrdf / denominator;
-            primarySpecularFraction = specularBrdf / denominator;
-            primarySurface.primaryContinuation = float4(bsdfSample.direction, bsdfSample.pdf);
-        }
-
-        throughput *= bsdfSample.weight;
-        if (throughputThreshold > 0.0 && PathTracingLuminance(throughput) < throughputThreshold)
-        {
-            break;
-        }
-        previousEmissiveNeeActive = emissiveNeeActive;
-        previousBsdfPdf = bsdfSample.pdf;
-        previousEnvironmentPdf = environmentEnabled != 0 && environmentMisEnabled && environmentSamplingMode == 7 ?
-            EnvironmentImportancePdf(bsdfSample.direction) : 1.0 / (4.0 * kPathTracingPi);
-        if (russianRouletteMode == 1 && bounce >= 2)
-        {
-            const float continuationProbability =
-                clamp(max(throughput.x, max(throughput.y, throughput.z)), 0.05, 0.95);
-            if (NextRandom(randomState) >= continuationProbability)
+            const float lobeSample = NextRandom(randomState);
+            const float2 directionSample = float2(NextRandom(randomState), NextRandom(randomState));
+            const PathTracingBsdfSample bsdfSample = SamplePathTracingBsdf(
+                brdfMaterial, hitNormal, -ray.Direction, lobeSample, directionSample);
+            if (bsdfSample.valid == 0 || dot(bsdfSample.direction, geometryNormal) <= 0.0)
             {
                 break;
             }
-            throughput /= continuationProbability;
+
+            if (bounce == 0)
+            {
+                primarySpecularPath = bsdfSample.sampledSpecular != 0;
+                float3 diffuseBrdf, specularBrdf;
+                EvaluatePathTracingBrdfComponents(brdfMaterial, hitNormal, -ray.Direction, bsdfSample.direction,
+                    diffuseBrdf, specularBrdf);
+                const float3 totalBrdf = diffuseBrdf + specularBrdf;
+                const float3 denominator = float3(totalBrdf.x > 0.0 ? totalBrdf.x : 1.0,
+                    totalBrdf.y > 0.0 ? totalBrdf.y : 1.0, totalBrdf.z > 0.0 ? totalBrdf.z : 1.0);
+                primaryDiffuseFraction = diffuseBrdf / denominator;
+                primarySpecularFraction = specularBrdf / denominator;
+                primarySurface.primaryContinuation = float4(bsdfSample.direction, bsdfSample.pdf);
+            }
+
+            throughput *= bsdfSample.weight;
+            if (throughputThreshold > 0.0 && PathTracingLuminance(throughput) / branchProbability < throughputThreshold)
+            {
+                break;
+            }
+            previousEmissiveNeeActive = emissiveNeeActive;
+            previousBsdfPdf = bsdfSample.pdf;
+            previousEnvironmentPdf = environmentEnabled != 0 && environmentMisEnabled && environmentSamplingMode == 7 ?
+                EnvironmentImportancePdf(bsdfSample.direction) : 1.0 / (4.0 * kPathTracingPi);
+            if (russianRouletteMode == 1 && bounce >= 2)
+            {
+                const float continuationProbability =
+                    clamp(max(throughput.x, max(throughput.y, throughput.z)) / branchProbability, 0.05, 0.95);
+                if (NextRandom(randomState) >= continuationProbability)
+                {
+                    break;
+                }
+                throughput /= continuationProbability;
+            }
+
+            ray.Origin = hitPosition + geometryNormal * normalBias;
+            if (bounce == 0)
+            {
+                primaryContinuationOriginOffset = ray.Origin - hitPosition;
+            }
+            ray.Direction = bsdfSample.direction;
+            ray.TMin = rayTMin;
+            ray.TMax = rayTMax;
+        }
+        if (didSplitPrefix)
+        {
+            if (thinPrimaryEvent == 1)
+            {
+                reflectionRadiance += radiance - layerRadianceStart;
+            }
+            else if (thinPrimaryEvent == 2)
+            {
+                transmissionRadiance += radiance - layerRadianceStart;
+            }
+        }
+        if (queuedPaths == 0)
+        {
+            break;
         }
 
-        ray.Origin = hitPosition + geometryNormal * normalBias;
-        if (bounce == 0)
-        {
-            primaryContinuationOriginOffset = ray.Origin - hitPosition;
-        }
-        ray.Direction = bsdfSample.direction;
-        ray.TMin = rayTMin;
-        ray.TMax = rayTMax;
+        const RrGlassPath next = pendingPaths[--queuedPaths];
+        ray = next.ray;
+        throughput = next.throughput;
+        imageTransform = next.imageTransform;
+        travel = next.travel;
+        branchProbability = next.probability;
+        startBounce = next.nextBounce;
+        thinPrimaryEvent = next.firstEvent;
+        randomState = next.rng;
+        cameraThroughThinSheets = next.cameraThroughSheets;
+        previousEnvironmentNeeActive = false;
+        previousEmissiveNeeActive = false;
+        previousBsdfPdf = 0.0;
+        volumeInstance = 0xffffffffu;
+        volumePreviousPrimitive = 0xffffffffu;
+        exploringDeltaPrefix = true;
+        layerRadianceStart = radiance;
+    }
+    if (bakeSplitGuides)
+    {
+        BakeRrGlassSplitGuides(glassLayers, layerCount, (rrGlassGuideMode & 3u) == 1, primarySurface);
     }
     if (volumeInstance != 0xffffffffu && volumeError == 0)
     {
@@ -1566,6 +2010,15 @@ float3 TracePath(uint2 pixel,
         return float3(thinShadowStatus, thinShadowInterfaces, thinShadowQueries);
     }
 #endif
+    if (debugOutput >= 14 && debugOutput <= 16)
+    {
+        const uint selectedEvent = debugOutput == 16 ? 0u : debugOutput - 13u;
+        if (didSplitPrefix)
+        {
+            return selectedEvent == 1 ? reflectionRadiance : selectedEvent == 2 ? transmissionRadiance : paneRadiance;
+        }
+        return thinPrimaryEvent == selectedEvent ? radiance : 0.0;
+    }
     return radiance;
 }
 

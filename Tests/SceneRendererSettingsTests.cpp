@@ -397,6 +397,11 @@ int main()
                            settings.pathTracing.debugOutput == RtPbrSurveyEngine::PathTracingDebugOutput::ThinShadowStatus &&
                            RtPbrSurvey::SceneRendererSettingsToJson(settings)["pathTracing"]["debugOutput"] == 9,
                        "Thin shadow status selection persists");
+        valid &= Check(RtPbrSurvey::DeserializeSceneRendererSettings(
+                           R"({"pathTracing":{"debugOutput":12}})", settings) &&
+                           settings.pathTracing.debugOutput == RtPbrSurveyEngine::PathTracingDebugOutput::OtherPrimaryPaths &&
+                           RtPbrSurvey::SceneRendererSettingsToJson(settings)["pathTracing"]["debugOutput"] == 12,
+                       "Thin primary path selection persists");
         const auto previous = settings.pathTracing.reconstructionBackend;
         valid &= Check(!RtPbrSurvey::DeserializeSceneRendererSettings(
                            R"({"pathTracing":{"reconstructionBackend":"typo"}})", settings) &&
