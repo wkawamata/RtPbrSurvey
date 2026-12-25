@@ -51,6 +51,7 @@ namespace RtPbrSurvey
 
         void SetScene(const Scene& scene);
         void SetParticleSystem(const ParticleSystemSettings& settings);
+        void SetProceduralGridSettings(const Engine::ProceduralGridDesc& settings);
         void SetCamera(const CameraState& camera);
         const CameraState& GetCamera() const;
         // Rebuilds GPU resources for the scene and keeps a visible instance count clamped to the scene.

@@ -310,6 +310,125 @@ bool ParseCapturePath(const std::filesystem::path& planDirectory,
     return true;
 }
 
+bool TryParseParticleTestOption(WCHAR* argv[], int argc, int& i, CommandLineOptions& options)
+{
+    if (IsCommandLineArg(argv[i], L"-CheckFluidSimulationControls") ||
+             IsCommandLineArg(argv[i], L"-CheckFluidPlaybackSpeed"))
+    {
+        options.autoSelectParticleTest = true;
+        options.checkFluidSimulationControls = IsCommandLineArg(argv[i], L"-CheckFluidSimulationControls");
+        options.checkFluidPlaybackSpeed = !options.checkFluidSimulationControls;
+    }
+    else if (IsCommandLineArg(argv[i], L"-CheckFluidWaterApply"))
+    {
+        options.autoSelectParticleTest = true;
+        options.checkFluidApply = true;
+        options.checkFluidWaterApply = true;
+        options.fluidWaterMode = 2;
+    }
+    else if (IsCommandLineArg(argv[i], L"-CheckFluidDebugCounts"))
+    {
+        options.autoSelectParticleTest = true;
+        options.checkFluidApply = true;
+        options.checkFluidDebugCounts = true;
+        options.fluidDebugMask = 63;
+    }
+    else if (IsCommandLineArg(argv[i], L"-CheckFluidApply"))
+    {
+        options.autoSelectParticleTest = true;
+        options.checkFluidApply = true;
+    }
+    else if (IsCommandLineArg(argv[i], L"-CheckFluidCaptureWait"))
+    {
+        options.autoSelectParticleTest = true;
+        options.checkFluidCaptureWait = true;
+    }
+    else if (IsCommandLineArg(argv[i], L"-FluidConfig"))
+    {
+        if (i + 9 >= argc)
+            throw std::invalid_argument("-FluidConfig expects particle count, grid XYZ, spacing, gravity XYZ, and step seconds.");
+        std::array<float, 9> values{};
+        for (unsigned int field = 0; field < values.size(); ++field)
+        {
+            const std::wstring value = argv[++i];
+            size_t end = 0;
+            values[field] = std::stof(value, &end);
+            if (end != value.size() || !std::isfinite(values[field]))
+                throw std::invalid_argument("Invalid -FluidConfig value.");
+            if (field < 4 && (values[field] < 1 || values[field] > 262144 || std::floor(values[field]) != values[field]))
+                throw std::invalid_argument("-FluidConfig counts must be positive integers.");
+        }
+        options.fluidConfiguration = values;
+        options.autoSelectParticleTest = true;
+    }
+    else if (IsCommandLineArg(argv[i], L"-ShowFluidGrid"))
+    {
+        options.showFluidGrid = true;
+        options.autoSelectParticleTest = true;
+    }
+    else if (IsCommandLineArg(argv[i], L"-FluidField") || IsCommandLineArg(argv[i], L"-FluidWater") ||
+             IsCommandLineArg(argv[i], L"-FluidDebugMask") || IsCommandLineArg(argv[i], L"-FluidPlaybackDivisor"))
+    {
+        const bool field = IsCommandLineArg(argv[i], L"-FluidField");
+        const bool water = IsCommandLineArg(argv[i], L"-FluidWater");
+        const bool playback = IsCommandLineArg(argv[i], L"-FluidPlaybackDivisor");
+        UINT value = 0;
+        if (i + 1 >= argc || !TryParseUint(argv[++i], true, value) ||
+            value > (field ? 8u : water ? 2u : playback ? 16u : 511u) || (playback && value == 0))
+            throw std::invalid_argument("Invalid fluid field, water mode, debug mask, or playback divisor (1..16).");
+        if (field)
+            options.fluidField = static_cast<int>(value);
+        else if (water)
+            options.fluidWaterMode = static_cast<int>(value);
+        else
+            (playback ? options.fluidPlaybackDivisor : options.fluidDebugMask) = static_cast<int>(value);
+        options.autoSelectParticleTest = true;
+    }
+    else if (IsCommandLineArg(argv[i], L"-ShowWaterDensityGrid"))
+    {
+        options.showWaterDensityGrid = true;
+        options.autoSelectParticleTest = true;
+    }
+    else if (IsCommandLineArg(argv[i], L"-FluidSlice") || IsCommandLineArg(argv[i], L"-FluidSliceX") ||
+             IsCommandLineArg(argv[i], L"-FluidSliceY") || IsCommandLineArg(argv[i], L"-FluidSliceZ"))
+    {
+        const unsigned int axis = IsCommandLineArg(argv[i], L"-FluidSliceX") ? 0 :
+            IsCommandLineArg(argv[i], L"-FluidSliceY") ? 1 : 2;
+        if (i + 2 >= argc)
+            throw std::invalid_argument("-FluidSlice expects two layer indices.");
+        auto parseSlice = [](const std::wstring& value)
+        {
+            size_t end = 0;
+            const int slice = std::stoi(value, &end);
+            if (end != value.size() || slice < 0)
+                throw std::invalid_argument("-FluidSlice expects nonnegative indices.");
+            return slice;
+        };
+        options.fluidSliceFirst[axis] = parseSlice(argv[++i]);
+        options.fluidSliceLast[axis] = parseSlice(argv[++i]);
+        options.autoSelectParticleTest = true;
+    }
+    else if (IsCommandLineArg(argv[i], L"-FluidStride"))
+    {
+        if (i + 1 >= argc)
+            throw std::invalid_argument("-FluidStride expects 1..8.");
+        const std::wstring value = argv[++i];
+        if (value.size() != 1 || value[0] < L'1' || value[0] > L'8')
+            throw std::invalid_argument("-FluidStride expects 1..8.");
+        options.fluidStride = value[0] - L'0';
+        options.autoSelectParticleTest = true;
+    }
+    else if (IsCommandLineArg(argv[i], L"-AutoSelectParticleTest"))
+    {
+        options.autoSelectParticleTest = true;
+    }
+    else
+    {
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 _Use_decl_annotations_ CommandLineOptions ParseCommandLineOptions(WCHAR* argv[], int argc)
@@ -318,6 +437,11 @@ _Use_decl_annotations_ CommandLineOptions ParseCommandLineOptions(WCHAR* argv[],
 
     for (int i = 1; i < argc; ++i)
     {
+        if (TryParseParticleTestOption(argv, argc, i, options))
+        {
+            continue;
+        }
+
         if (IsCommandLineArg(argv[i], L"-warp") || IsCommandLineArg(argv[i], L"/warp"))
         {
             options.useWarpDevice = true;

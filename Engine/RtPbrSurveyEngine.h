@@ -68,6 +68,11 @@
 #include "Shared/DiffuseEnvironmentVisibility.h"
 #include "Renderer/DebugLinePass.h"
 #include "Renderer/ParticleRenderPass.h"
+#ifdef RTPBRSURVEY_WATER_SURFACE
+#include "Renderer/fluid/WaterSurfacePass.h"
+#include "Renderer/fluid/WaterMeshPass.h"
+#endif
+#include "Renderer/ProceduralGridPass.h"
 #include "Shared/ParticleData.h"
 #include "Renderer/SvgfDenoiserPass.h"
 #include "Runtime/DebugLine.h"
@@ -534,6 +539,49 @@ public:
     // upload is recorded on an internal command list and waited on, so
     // this is a scene-load-time call, not a per-frame one.
     void SetParticleSystem(const RtPbrSurvey::ParticleSystemSettings& settings);
+    using ParticleGpuProducer = std::function<void(ID3D12GraphicsCommandList&, ID3D12Resource&, ID3D12Resource&, UINT)>;
+    void SetParticleGpuProducer(ParticleGpuProducer producer);
+    void SetParticleCells(bool enabled) { m_particleCells = enabled; }
+    void SetParticleArrows(bool enabled, float width = 2.0f, bool depthTest = true,
+                           float lengthScale = 1.0f, float maxLength = 0.0f)
+    {
+        m_particleArrows = enabled;
+        m_particleArrowWidth = width;
+        m_particleArrowDepthTest = depthTest;
+        m_particleArrowLengthScale = lengthScale;
+        m_particleArrowMaxLength = maxLength;
+    }
+#ifdef RTPBRSURVEY_WATER_SURFACE
+    struct FluidDebugGlyph
+    {
+        bool enabled = false;
+        UINT capacity = 0;
+        std::uint64_t dataVersion = 0;
+        Engine::ParticleDrawDesc draw;
+    };
+    static constexpr UINT FluidDebugGlyphCount = 6;
+    using FluidStepProducer = std::function<bool(ID3D12GraphicsCommandList&)>;
+    using FluidDebugProducer = std::function<void(UINT, ID3D12GraphicsCommandList&, ID3D12Resource&, ID3D12Resource&, UINT)>;
+    void SetFluidGpuProducers(FluidStepProducer step, FluidDebugProducer debug);
+    void SetFluidDebugGlyphs(const std::array<FluidDebugGlyph, FluidDebugGlyphCount>& glyphs, bool depthTest);
+    // Blocking readback for CLI validation only. No readback in normal rendering.
+    std::optional<UINT> ReadFluidDebugInstanceCount(UINT field);
+    UINT FluidDebugGlyphCapacity(UINT field) const { return m_fluidDebugPasses.at(field).Capacity(); }
+    bool SupportsFluidDebugPresentation() const;
+    void SetWaterMeshSettings(const Engine::WaterMeshSettings& settings);
+    void SetWaterDensityDebug(const Engine::WaterDensityDebugDesc& desc, const Engine::ProceduralGridDesc& grid)
+    {
+        m_waterDensityDebug = desc;
+        m_waterDensityGrid = grid;
+    }
+    void SetWaterSurfaceEnabled(bool enabled) { m_waterSurfaceEnabled = enabled; }
+    void SetWaterPathTracingEnabled(bool enabled, bool dirty)
+    {
+        m_waterMeshDirty |= dirty || enabled != m_waterPathTracingEnabled;
+        m_waterPathTracingEnabled = enabled;
+    }
+#endif
+    void SetProceduralGridSettings(const Engine::ProceduralGridDesc& settings) { m_proceduralGridSettings = settings; }
     void SetCamera(const CameraState& camera);
 #ifdef RTPBRSURVEY_NRD_SDK_DIAGNOSTICS
     void SetNrdContinuousCameraHistory(bool enabled);
@@ -683,6 +731,7 @@ public:
     const SpecularDebugLineSettings& GetSpecularDebugLineSettings() const { return m_specularDebugLineSettings; }
     RtPbrSurvey::DebugLineHandle AddDebugLine(const RtPbrSurvey::DebugLineDesc& desc);
     bool UpdateDebugLine(RtPbrSurvey::DebugLineHandle handle, const RtPbrSurvey::DebugLineDesc& desc);
+    void SetCompositeDebugLinesAfterToneMap(bool enabled) { m_compositeDebugLinesAfterToneMap = enabled; }
     void RemoveDebugLine(RtPbrSurvey::DebugLineHandle handle);
     void ClearDebugLines();
 
@@ -850,6 +899,9 @@ private:
             static constexpr const char* ShadowMaskDebug = "ShadowMaskDebug";
             static constexpr const char* DebugLine = "DebugLine";
             static constexpr const char* Particle = "Particle";
+            static constexpr const char* FluidSimulation = "FluidSimulation";
+            static constexpr const char* FluidDebugPresentation = "FluidDebugPresentation";
+            static constexpr const char* ProceduralGrid = "ProceduralGrid";
             static constexpr const char* HybridReflection = "HybridReflection";
             static constexpr const char* ReflectionRayHitDebug = "ReflectionRayHitDebug";
             static constexpr const char* RayQueryShadow = "RayQueryShadow";
@@ -1510,8 +1562,37 @@ private:
     Engine::ToneMapPass m_toneMapPass;
     Engine::DebugLinePass m_debugLinePass;
     Engine::ParticleRenderPass m_particlePass;
+#ifdef RTPBRSURVEY_WATER_SURFACE
+    Engine::WaterSurfacePass m_waterSurface;
+    bool m_waterSurfaceEnabled = false;
+    Engine::WaterMeshPass m_waterMesh;
+    Engine::ParticleRenderPass m_waterDensityPass;
+    Engine::WaterDensityDebugDesc m_waterDensityDebug;
+    Engine::WaterDensityDebugDesc m_waterDensityCache;
+    FluidStepProducer m_fluidStepProducer;
+    FluidDebugProducer m_fluidDebugProducer;
+    std::array<FluidDebugGlyph, FluidDebugGlyphCount> m_fluidDebugGlyphs;
+    std::array<Engine::ParticleRenderPass, FluidDebugGlyphCount> m_fluidDebugPasses;
+    std::array<std::uint64_t, FluidDebugGlyphCount> m_fluidDebugVersions{};
+    std::array<bool, FluidDebugGlyphCount> m_fluidDebugValid{};
+    bool m_fluidDebugDepthTest = true;
+    bool m_fluidSnapshotValid = false;
+    bool m_waterDensityDebugValid = false;
+    Engine::ProceduralGridDesc m_waterDensityGrid;
+    bool m_waterPathTracingEnabled = false;
+    bool m_waterMeshDirty = true;
+#endif
+    ParticleGpuProducer m_particleGpuProducer;
     RtPbrSurvey::ParticleSystemSettings m_particleSettings;
     bool m_particleSettingsDirty = false;
+    bool m_particleArrows = false;
+    bool m_particleCells = false;
+    bool m_particleArrowDepthTest = true;
+    float m_particleArrowWidth = 2.0f;
+    float m_particleArrowLengthScale = 1.0f;
+    float m_particleArrowMaxLength = 0.0f;
+    Engine::ProceduralGridPass m_proceduralGridPass;
+    Engine::ProceduralGridDesc m_proceduralGridSettings;
     Engine::SvgfDenoiserPass m_svgfDenoiser;
     bool m_svgfOutputValid = false;
     uint64_t m_svgfHistoryFrameCount = 0;
@@ -2208,8 +2289,16 @@ private:
     RenderPass MakeGBufferDebugPass();
     RenderPass MakeReflectionRayHitDebugPass();
     RenderPass MakeShadowMaskDebugPass();
-    RenderPass MakeDebugLinePass();
+    RenderPass MakeDebugLinePass(bool presentation = false);
+    bool CanCompositeDebugLinesAfterToneMap() const;
+    bool m_compositeDebugLinesAfterToneMap = false;
     RenderPass MakeParticlePass();
+#ifdef RTPBRSURVEY_WATER_SURFACE
+    bool HasFluidDebugDisplay() const;
+    RenderPass MakeFluidSimulationPass();
+    RenderPass MakeFluidDebugPresentationPass();
+#endif
+    RenderPass MakeProceduralGridPass();
     RenderPass MakeImGuiPass();
     RenderPass MakeScreenshotPass();
     void BuildRenderPasses(FramePasses passes);
@@ -2332,6 +2421,11 @@ private:
     void ExecuteShadowMaskDebugPass(const RenderPass& pass);
     void ExecuteDebugLinePass(const RenderPass& pass);
     void ExecuteParticlePass(const RenderPass& pass);
+#ifdef RTPBRSURVEY_WATER_SURFACE
+    void ExecuteFluidSimulationPass(const RenderPass& pass);
+    void ExecuteFluidDebugPresentationPass(const RenderPass& pass);
+#endif
+    void ExecuteProceduralGridPass(const RenderPass& pass);
     void ExecuteImGuiPass(const RenderPass& pass);
     void ExecuteScreenshotPass(const RenderPass& pass);
     void RecordDebugDumpPass();

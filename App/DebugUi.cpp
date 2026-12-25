@@ -547,6 +547,11 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
 
     ImGui::SetNextWindowSize(ImVec2(400, 140), ImGuiCond_FirstUseEver);
     ImGui::Begin("Debug", nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    bool vsync = app.m_sceneRenderer.EngineForDebugTools().VSyncEnabled();
+    if (ImGui::Checkbox("VSync", &vsync))
+    {
+        app.m_sceneRenderer.EngineForDebugTools().SetVSyncEnabled(vsync);
+    }
     Engine::SampleScene& loadedScene = app.LoadedScene();
     Engine::SceneMesh& sceneMesh = loadedScene.GetMesh();
 
@@ -1121,12 +1126,6 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
 
     if (ImGui::CollapsingHeader("Basic Settings###Scene"))
     {
-        bool vsync = app.m_sceneRenderer.EngineForDebugTools().VSyncEnabled();
-        if (ImGui::Checkbox("VSync##BasicSettings", &vsync))
-        {
-            app.m_sceneRenderer.EngineForDebugTools().SetVSyncEnabled(vsync);
-        }
-
         if (dynamic_cast<const Engine::GltfGridBenchmarkScene*>(&loadedScene) != nullptr)
         {
             bool instancing = app.m_sceneRenderer.EngineForDebugTools().GeometryInstancingEnabled();

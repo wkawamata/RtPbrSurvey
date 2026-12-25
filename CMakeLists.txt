@@ -3,6 +3,12 @@ cmake_minimum_required(VERSION 3.23)
 project(RtPbrSurvey LANGUAGES CXX)
 
 option(RTPBRSURVEY_BUILD_APP "Build the standalone RtPbrSurvey executable." OFF)
+option(RTPBRSURVEY_ENABLE_FLUID "Enable the RtFluidEngine Particle Test in the standalone application." OFF)
+set(RTPBRSURVEY_RTFLUID_ROOT "" CACHE PATH "Path to the RtFluidSurvey source directory.")
+if(RTPBRSURVEY_ENABLE_FLUID AND NOT RTPBRSURVEY_BUILD_APP)
+    message(FATAL_ERROR "RTPBRSURVEY_ENABLE_FLUID requires RTPBRSURVEY_BUILD_APP.")
+endif()
+
 option(RTPBRSURVEY_BUILD_SHADERS "Build RtPbrSurvey runtime shaders." ON)
 option(RTPBRSURVEY_BUILD_TESTS "Build RtPbrSurvey runtime tests." OFF)
 option(RTPBRSURVEY_RR_CONVERSION_DIAGNOSTICS "Run experimental live PT-to-RR input conversion diagnostics." OFF)
@@ -101,6 +107,7 @@ set(RTPBRSURVEY_RENDERER_SOURCES
     Renderer/DebugDumpReport.cpp
     Renderer/DebugLinePass.cpp
     Renderer/ParticleRenderPass.cpp
+    Renderer/ProceduralGridPass.cpp
     Renderer/DebugResourceViewRegistry.cpp
     Renderer/DebugTexturePreviewPass.cpp
     Renderer/EdgeAwareSpatialReflectionPass.cpp
@@ -194,6 +201,10 @@ set_source_files_properties(third_party/mikktspace/mikktspace.c PROPERTIES LANGU
 
 add_library(RtPbrSurvey.SceneRenderer STATIC ${RTPBRSURVEY_RENDERER_SOURCES})
 add_library(RtPbrSurvey::SceneRenderer ALIAS RtPbrSurvey.SceneRenderer)
+if(RTPBRSURVEY_ENABLE_FLUID)
+    target_sources(RtPbrSurvey.SceneRenderer PRIVATE Renderer/fluid/WaterSurfacePass.cpp Renderer/fluid/WaterMeshPass.cpp)
+    target_compile_definitions(RtPbrSurvey.SceneRenderer PUBLIC RTPBRSURVEY_WATER_SURFACE)
+endif()
 
 target_compile_features(RtPbrSurvey.SceneRenderer PUBLIC cxx_std_20)
 target_compile_definitions(RtPbrSurvey.SceneRenderer
@@ -279,6 +290,9 @@ function(rtpbrsurvey_add_shader output_var shader_file stage entry_point)
         list(APPEND shader_include_args "-D${definition}")
     endforeach()
     get_filename_component(shader_name "${shader_file}" NAME_WE)
+    if(shader_name STREQUAL "shaders_PathTracing" OR shader_name STREQUAL "shaders_WaterMesh")
+        list(APPEND SHADER_DEPENDS "${RTPBRSURVEY_ROOT}/Shaders/fluid/WaterMeshConfig.h")
+    endif()
     set(output_file "${RTPBRSURVEY_SHADER_OUTPUT_DIR}/${shader_name}${SHADER_OUTPUT_SUFFIX}_${entry_point}.cso")
     add_custom_command(
         OUTPUT "${output_file}"
@@ -350,8 +364,27 @@ if(RTPBRSURVEY_BUILD_SHADERS)
     rtpbrsurvey_add_shader(RTPBRSURVEY_SHADER_OUTPUTS Shaders/shaders_ToneMap.hlsl ps_6_0 PSMain)
     rtpbrsurvey_add_shader(RTPBRSURVEY_SHADER_OUTPUTS Shaders/shaders_DebugLine.hlsl vs_6_0 VSMain)
     rtpbrsurvey_add_shader(RTPBRSURVEY_SHADER_OUTPUTS Shaders/shaders_DebugLine.hlsl ps_6_0 PSMain)
+    if(RTPBRSURVEY_ENABLE_FLUID)
+        if(TARGET RtFluid::Engine)
+            get_target_property(water_engine_dir RtFluid::Engine SOURCE_DIR)
+        else()
+            set(water_engine_dir "${RTPBRSURVEY_RTFLUID_ROOT}/RtFluidEngine")
+        endif()
+        foreach(water_entry IN ITEMS Clear Deposit ClearVertices MarchingCubes SmoothDensityPass DebugNodes)
+            rtpbrsurvey_add_shader(RTPBRSURVEY_SHADER_OUTPUTS Shaders/fluid/shaders_WaterMesh.hlsl cs_6_0 ${water_entry}
+                INCLUDE_DIRS "${water_engine_dir}/Shaders"
+                DEPENDS "${water_engine_dir}/Shaders/WaterReconstruction.hlsli")
+        endforeach()
+        rtpbrsurvey_add_shader(RTPBRSURVEY_SHADER_OUTPUTS Shaders/fluid/shaders_WaterSurface.hlsl vs_6_0 SplatVS)
+        rtpbrsurvey_add_shader(RTPBRSURVEY_SHADER_OUTPUTS Shaders/fluid/shaders_WaterSurface.hlsl ps_6_0 SplatPS)
+        rtpbrsurvey_add_shader(RTPBRSURVEY_SHADER_OUTPUTS Shaders/fluid/shaders_WaterSurface.hlsl vs_6_0 FullscreenVS)
+        rtpbrsurvey_add_shader(RTPBRSURVEY_SHADER_OUTPUTS Shaders/fluid/shaders_WaterSurface.hlsl ps_6_0 FilterPS)
+        rtpbrsurvey_add_shader(RTPBRSURVEY_SHADER_OUTPUTS Shaders/fluid/shaders_WaterSurface.hlsl ps_6_0 CompositePS)
+    endif()
     rtpbrsurvey_add_shader(RTPBRSURVEY_SHADER_OUTPUTS Shaders/shaders_Particle.hlsl vs_6_0 VSMain)
     rtpbrsurvey_add_shader(RTPBRSURVEY_SHADER_OUTPUTS Shaders/shaders_Particle.hlsl ps_6_0 PSMain)
+    rtpbrsurvey_add_shader(RTPBRSURVEY_SHADER_OUTPUTS Shaders/shaders_ProceduralGrid.hlsl vs_6_0 VSMain)
+    rtpbrsurvey_add_shader(RTPBRSURVEY_SHADER_OUTPUTS Shaders/shaders_ProceduralGrid.hlsl ps_6_0 PSMain)
     rtpbrsurvey_add_shader(RTPBRSURVEY_SHADER_OUTPUTS Shaders/shaders_SvgfDenoiser.hlsl cs_6_0 TemporalMain)
     rtpbrsurvey_add_shader(RTPBRSURVEY_SHADER_OUTPUTS Shaders/shaders_SvgfDenoiser.hlsl cs_6_0 AtrousMain)
     rtpbrsurvey_add_shader(RTPBRSURVEY_SHADER_OUTPUTS Shaders/shaders_DebugTexturePreview.hlsl vs_6_0 VSMain)
@@ -476,6 +509,17 @@ if(RTPBRSURVEY_BUILD_APP)
         App/SceneEditorUi.cpp
         App/SceneSelectUi.cpp)
     target_link_libraries(RtPbrSurvey PRIVATE RtPbrSurvey::SceneRenderer)
+    if(RTPBRSURVEY_ENABLE_FLUID)
+        if(NOT TARGET RtFluid::Engine)
+            if(NOT EXISTS "${RTPBRSURVEY_RTFLUID_ROOT}/RtFluidEngine/CMakeLists.txt")
+                message(FATAL_ERROR "Set RTPBRSURVEY_RTFLUID_ROOT to the RtFluidSurvey source directory.")
+            endif()
+            add_subdirectory("${RTPBRSURVEY_RTFLUID_ROOT}/RtFluidEngine" "${CMAKE_CURRENT_BINARY_DIR}/RtFluidEngine")
+        endif()
+        target_sources(RtPbrSurvey PRIVATE App/fluid/FluidParticleTest.cpp)
+        target_compile_definitions(RtPbrSurvey PRIVATE RTPBRSURVEY_WITH_RTFLUID)
+        target_link_libraries(RtPbrSurvey PRIVATE RtFluid::Engine)
+    endif()
     if(MSVC)
         target_compile_options(RtPbrSurvey PRIVATE /permissive)
     endif()

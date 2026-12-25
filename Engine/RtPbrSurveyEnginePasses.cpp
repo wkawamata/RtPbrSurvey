@@ -67,6 +67,10 @@ void RtPbrSurveyEngine::BuildRenderPasses(FramePasses passes)
 
 void RtPbrSurveyEngine::AddFrameScenePasses(const Engine::PathTracingReconstructionPlan& reconstruction)
 {
+#ifdef RTPBRSURVEY_WATER_SURFACE
+    if (m_fluidStepProducer)
+        AddPass(MakeFluidSimulationPass());
+#endif
     // PT and Forward do not normally produce a material-ID buffer.
     // Generate a current-camera surface mask only while the overlay is active.
     if (m_toneMapPass.settings.highlight.enabled && m_renderingPath == RenderingPath::PathTracing)
@@ -160,8 +164,23 @@ void RtPbrSurveyEngine::AddFrameScenePasses(const Engine::PathTracingReconstruct
         }
         if (!m_rasterBenchmarkMode)
         {
-            AddPass(MakeDebugLinePass());
-            if (m_particleSettings.enabled)
+            if (!CanCompositeDebugLinesAfterToneMap())
+            {
+                AddPass(MakeDebugLinePass());
+            }
+            if (m_proceduralGridSettings.enabled && m_renderingPath != RenderingPath::PathTracing
+#ifdef RTPBRSURVEY_WATER_SURFACE
+                && !m_fluidStepProducer
+#endif
+                )
+            {
+                AddPass(MakeProceduralGridPass());
+            }
+            if (m_particleSettings.enabled
+#ifdef RTPBRSURVEY_WATER_SURFACE
+                && (!m_fluidStepProducer || m_waterSurfaceEnabled)
+#endif
+                )
             {
                 AddPass(MakeParticlePass());
             }
@@ -173,11 +192,39 @@ void RtPbrSurveyEngine::AddFrameScenePasses(const Engine::PathTracingReconstruct
     }
 }
 
+bool RtPbrSurveyEngine::CanCompositeDebugLinesAfterToneMap() const
+{
+    const Engine::SceneViewport viewport = ResolvedSceneViewport();
+    return m_compositeDebugLinesAfterToneMap && m_sceneResourcesAvailable && !m_rasterBenchmarkMode &&
+           viewport.x == 0 && viewport.y == 0 &&
+           m_renderWidth == m_width && m_renderHeight == m_height &&
+           viewport.width == m_width && viewport.height == m_height &&
+           (m_renderingPath != RenderingPath::PathTracing ||
+            MakePathTracingReconstructionPlan().backend == Engine::PathTracingReconstructionBackend::Native);
+}
+
 void RtPbrSurveyEngine::AddFramePresentationPasses()
 {
     if (m_sceneResourcesAvailable)
     {
+        const bool compositeDebugLines = CanCompositeDebugLinesAfterToneMap();
+        bool fluidDebug = false;
+#ifdef RTPBRSURVEY_WATER_SURFACE
+        fluidDebug = HasFluidDebugDisplay() && SupportsFluidDebugPresentation();
+#endif
+        if ((compositeDebugLines || fluidDebug) && m_renderingPath == RenderingPath::PathTracing)
+        {
+            AddPass(MakeDepthPrePass());
+        }
         AddPass(MakeToneMapPass());
+        if (compositeDebugLines)
+        {
+            AddPass(MakeDebugLinePass(true));
+        }
+#ifdef RTPBRSURVEY_WATER_SURFACE
+        if (fluidDebug)
+            AddPass(MakeFluidDebugPresentationPass());
+#endif
         for (UINT i = 0; i < kMaxDebugTextureOutputCount; ++i)
         {
             if ((m_debugTexturePreviewUpdateSlotMask & (1u << i)) != 0)
@@ -380,7 +427,12 @@ DescriptorKey RtPbrSurveyEngine::DescriptorId(const std::string& name)
 
 auto RtPbrSurveyEngine::MakeClearPass() -> RenderPass
 {
-    if (m_renderingPath == RenderingPath::PathTracing && !m_toneMapPass.settings.highlight.enabled)
+    if (m_renderingPath == RenderingPath::PathTracing && !m_toneMapPass.settings.highlight.enabled &&
+        !CanCompositeDebugLinesAfterToneMap()
+#ifdef RTPBRSURVEY_WATER_SURFACE
+        && !(HasFluidDebugDisplay() && SupportsFluidDebugPresentation())
+#endif
+        )
     {
         return m_renderGraphRuntime.Authoring()
             .CreatePass(L"Clear")
@@ -1607,17 +1659,57 @@ auto RtPbrSurveyEngine::MakeReflectionRayHitDebugPass() -> RenderPass
     return builder.Build();
 }
 
-auto RtPbrSurveyEngine::MakeDebugLinePass() -> RenderPass
+auto RtPbrSurveyEngine::MakeDebugLinePass(bool presentation) -> RenderPass
 {
     return m_renderGraphRuntime.Authoring()
-        .CreatePass(L"DebugLinePass")
+        .CreatePass(presentation ? L"DebugLinePresentationPass" : L"DebugLinePass")
         .Reads({{kDepthStencilResourceName, D3D12_RESOURCE_STATE_DEPTH_READ}})
-        .Writes({{kLightPassRenderTargetResourceName, D3D12_RESOURCE_STATE_RENDER_TARGET}})
-        .Rtv(RtvName::LightPass)
+        .Writes({{presentation ? kBackBufferResourceName : kLightPassRenderTargetResourceName,
+                  D3D12_RESOURCE_STATE_RENDER_TARGET}})
+        .Rtv(presentation ? RtvName::BackBuffer : RtvName::LightPass)
         .Dsv(DsvName::Depth)
         .Operation(Op::DebugLine, &RtPbrSurveyEngine::ExecuteDebugLinePass)
         .Build();
 }
+
+#ifdef RTPBRSURVEY_WATER_SURFACE
+bool RtPbrSurveyEngine::SupportsFluidDebugPresentation() const
+{
+    const auto viewport = ResolvedSceneViewport();
+    return !m_rasterBenchmarkMode && viewport.x == 0 && viewport.y == 0 &&
+        m_renderWidth == m_width && m_renderHeight == m_height &&
+        viewport.width == m_width && viewport.height == m_height &&
+        (m_renderingPath != RenderingPath::PathTracing ||
+         MakePathTracingReconstructionPlan().backend == Engine::PathTracingReconstructionBackend::Native);
+}
+
+bool RtPbrSurveyEngine::HasFluidDebugDisplay() const
+{
+    return m_fluidStepProducer && (m_proceduralGridSettings.enabled || m_waterDensityDebug.enabled ||
+        std::any_of(m_fluidDebugGlyphs.begin(), m_fluidDebugGlyphs.end(),
+            [](const FluidDebugGlyph& glyph) { return glyph.enabled; }));
+}
+
+auto RtPbrSurveyEngine::MakeFluidSimulationPass() -> RenderPass
+{
+    return m_renderGraphRuntime.Authoring()
+        .CreatePass(L"FluidSimulationPass")
+        .Operation(Op::FluidSimulation, &RtPbrSurveyEngine::ExecuteFluidSimulationPass)
+        .Build();
+}
+
+auto RtPbrSurveyEngine::MakeFluidDebugPresentationPass() -> RenderPass
+{
+    return m_renderGraphRuntime.Authoring()
+        .CreatePass(L"FluidDebugPresentationPass")
+        .Reads({{kDepthStencilResourceName, D3D12_RESOURCE_STATE_DEPTH_READ}})
+        .Writes({{kBackBufferResourceName, D3D12_RESOURCE_STATE_RENDER_TARGET}})
+        .Rtv(RtvName::BackBuffer)
+        .Dsv(DsvName::Depth)
+        .Operation(Op::FluidDebugPresentation, &RtPbrSurveyEngine::ExecuteFluidDebugPresentationPass)
+        .Build();
+}
+#endif
 
 auto RtPbrSurveyEngine::MakeParticlePass() -> RenderPass
 {
@@ -1628,6 +1720,18 @@ auto RtPbrSurveyEngine::MakeParticlePass() -> RenderPass
         .Rtv(RtvName::LightPass)
         .Dsv(DsvName::Depth)
         .Operation(Op::Particle, &RtPbrSurveyEngine::ExecuteParticlePass)
+        .Build();
+}
+
+auto RtPbrSurveyEngine::MakeProceduralGridPass() -> RenderPass
+{
+    return m_renderGraphRuntime.Authoring()
+        .CreatePass(L"ProceduralGridPass")
+        .Reads({{kDepthStencilResourceName, D3D12_RESOURCE_STATE_DEPTH_READ}})
+        .Writes({{kLightPassRenderTargetResourceName, D3D12_RESOURCE_STATE_RENDER_TARGET}})
+        .Rtv(RtvName::LightPass)
+        .Dsv(DsvName::Depth)
+        .Operation(Op::ProceduralGrid, &RtPbrSurveyEngine::ExecuteProceduralGridPass)
         .Build();
 }
 

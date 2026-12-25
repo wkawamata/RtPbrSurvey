@@ -28,19 +28,16 @@ struct PathTracingShaderConstants
     UINT directLightingEnabled;
     UINT shadowEnabled;
     float normalBias;
-    std::array<float, 3> lightDirection;
     float environmentIntensity;
-    std::array<float, 3> lightColor;
-    float diffuseIntensity;
     UINT russianRouletteMode;
     UINT skyboxEnabled;
     UINT environmentSamplingMode;
-    std::array<float, 4> backgroundColor;
+    std::array<float, 3> backgroundColor;
     UINT emissiveTriangleCount;
     UINT emissiveSamplingMode;
 };
 
-static_assert(sizeof(PathTracingShaderConstants) == 34 * sizeof(UINT));
+static_assert(sizeof(PathTracingShaderConstants) == 26 * sizeof(UINT));
 
 } // namespace
 
@@ -110,8 +107,9 @@ void RecordPathTracingPass(ID3D12GraphicsCommandList* commandList, const PathTra
             (desc.rrDistanceGuides ? (1u << 13) : 0u) |
             (desc.writeNrdOnlyGuides ? 0u : (1u << 14)) |
             (desc.classifiedBinaryShadows ? (1u << 15) : 0u) |
-            (desc.rrPlanarReflectionPsr ? (1u << 16) : 0u) |
-            ((desc.rrGlassGuideMode & 127u) << 17),
+            (desc.waterEnabled ? (1u << 16) : 0u) |
+            ((desc.rrGlassGuideMode & 127u) << 17) |
+            (desc.rrPlanarReflectionPsr ? (1u << 24) : 0u),
         desc.debugOutput,
         desc.environmentEnabled,
         desc.emissiveEnabled,
@@ -125,18 +123,18 @@ void RecordPathTracingPass(ID3D12GraphicsCommandList* commandList, const PathTra
         desc.directLightingEnabled,
         desc.shadowEnabled,
         desc.normalBias,
-        desc.lightDirection,
         desc.environmentIntensity,
-        desc.lightColor,
-        desc.diffuseIntensity,
         desc.russianRouletteMode,
         desc.skyboxEnabled,
         desc.environmentSamplingMode,
-        desc.backgroundColor,
+        {desc.backgroundColor[0], desc.backgroundColor[1], desc.backgroundColor[2]},
         desc.emissiveTriangleCount,
         desc.emissiveSamplingMode,
     };
-    commandList->SetComputeRoot32BitConstants(17, 34, &constants, 0);
+    commandList->SetComputeRoot32BitConstants(17, 26, &constants, 0);
+    commandList->SetComputeRootShaderResourceView(26, desc.waterTlas);
+    commandList->SetComputeRootShaderResourceView(27, desc.waterDensity);
+    commandList->SetComputeRootShaderResourceView(28, desc.waterVertices);
 
     constexpr UINT kThreadGroupSize = 8;
     const UINT dispatchX = (desc.width + kThreadGroupSize - 1) / kThreadGroupSize;

@@ -76,6 +76,11 @@ namespace RtPbrSurvey
         m_engine.SetParticleSystem(settings);
     }
 
+    void SceneRenderer::SetProceduralGridSettings(const Engine::ProceduralGridDesc& settings)
+    {
+        m_engine.SetProceduralGridSettings(settings);
+    }
+
     void SceneRenderer::SetCamera(const CameraState& camera)
     {
         m_engine.SetCamera(camera);
