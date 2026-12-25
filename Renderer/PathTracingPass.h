@@ -66,6 +66,8 @@ struct PathTracingPassDesc
     bool writeNrdOnlyGuides = true;
     bool thinTransmissionActive = false;
     bool rrTransmissionPrimaryGuide = false;
+    bool rrPlanarReflectionPsr = false;
+    UINT rrGlassGuideMode = 0;
     UINT primaryGlassMaxBounces = 0;
     bool alphaMaskActive = false;
     bool classifiedBinaryShadows = false;

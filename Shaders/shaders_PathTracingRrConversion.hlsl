@@ -102,6 +102,39 @@ cbuffer ConversionFrame : register(b0)
                                         ray,
                                         surface,
                                         view);
+        if (converted.diagnostics.x == kRrConversionCandidate && all(isfinite(distance)) &&
+            distance.w < 0 && distance.x > 0)
+        {
+            // The virtual primary already represents the reflection hit. Use the reflection
+            // distance as the SDK guide, while replacing the primary reprojection guides.
+            converted.depthMotionHit = float4(distance.x, (distance.yz + jitterNdc) * float2(.5, -.5),
+                                              -distance.w);
+            const float4 material = g_f0Metallic[pixel];
+            if (material.w == 1.0)
+            {
+                converted.diffuseAlbedo = float4(g_baseColor[pixel].xyz, 1.0);
+                converted.specularAlbedo = float4(material.xyz, 1.0);
+            }
+            else if (material.w >= 0.5 && material.w <= 0.75)
+            {
+                const float3 paneNormal = normalize(material.xyz * 2.0 - 1.0);
+                const float f0 = (material.w - 0.5) * 4.0;
+                converted.diffuseAlbedo = float4(g_baseColor[pixel].xyz * (1.0 - ray.w), 1.0);
+                converted.specularAlbedo = float4(RrSpecularAlbedo(f0.xxx, 0.0, dot(paneNormal, normalize(view))), 1.0);
+            }
+            if (distance.w == -1e-6)
+            {
+                converted.depthMotionHit.w = 0.0;
+            }
+        }
+        else if (converted.diagnostics.x == kRrConversionCandidate && distance.w == 1 &&
+            all(isfinite(distance)) && distance.z > 0)
+        {
+            if (distance.y == 1 && distance.x > 0)
+                converted.depthMotionHit.w = distance.x;
+            else if (distance.y == 2 && distance.x == 0)
+                converted.depthMotionHit.w = kRrSpecularEnvironmentDistance;
+        }
     }
     else
     {

@@ -109,7 +109,9 @@ void RecordPathTracingPass(ID3D12GraphicsCommandList* commandList, const PathTra
             ((desc.primaryGlassMaxBounces & 31u) << 8) |
             (desc.rrDistanceGuides ? (1u << 13) : 0u) |
             (desc.writeNrdOnlyGuides ? 0u : (1u << 14)) |
-            (desc.classifiedBinaryShadows ? (1u << 15) : 0u),
+            (desc.classifiedBinaryShadows ? (1u << 15) : 0u) |
+            (desc.rrPlanarReflectionPsr ? (1u << 16) : 0u) |
+            ((desc.rrGlassGuideMode & 127u) << 17),
         desc.debugOutput,
         desc.environmentEnabled,
         desc.emissiveEnabled,

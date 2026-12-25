@@ -615,6 +615,62 @@ _Use_decl_annotations_ CommandLineOptions ParseCommandLineOptions(WCHAR* argv[],
             options.pathTracingRrContinuous = true;
             options.pathTracingRrRoughVolumeExperiment = true;
         }
+        else if (IsCommandLineArg(argv[i], L"-PathTracingRrGlassGuides"))
+        {
+            if (i + 1 >= argc)
+            {
+                throw std::invalid_argument("-PathTracingRrGlassGuides expects reflection or transmission.");
+            }
+            ++i;
+            if (IsCommandLineArg(argv[i], L"reflection"))
+            {
+                options.pathTracingRrGlassGuideMode = 1;
+            }
+            else if (IsCommandLineArg(argv[i], L"transmission"))
+            {
+                options.pathTracingRrGlassGuideMode = 2;
+            }
+            else if (IsCommandLineArg(argv[i], L"reflection-native-albedo"))
+            {
+                options.pathTracingRrGlassGuideMode = 5;
+            }
+            else if (IsCommandLineArg(argv[i], L"transmission-native-albedo"))
+            {
+                options.pathTracingRrGlassGuideMode = 6;
+            }
+            else if (IsCommandLineArg(argv[i], L"reflection-native-albedo-normal"))
+            {
+                options.pathTracingRrGlassGuideMode = 13;
+            }
+            else if (IsCommandLineArg(argv[i], L"reflection-native-albedo-roughness"))
+            {
+                options.pathTracingRrGlassGuideMode = 21;
+            }
+            else if (IsCommandLineArg(argv[i], L"reflection-native-material-guides"))
+            {
+                options.pathTracingRrGlassGuideMode = 29;
+            }
+            else if (IsCommandLineArg(argv[i], L"split-reflection"))
+            {
+                options.pathTracingRrGlassGuideMode = 33;
+            }
+            else if (IsCommandLineArg(argv[i], L"split-transmission"))
+            {
+                options.pathTracingRrGlassGuideMode = 34;
+            }
+            else if (IsCommandLineArg(argv[i], L"split-transmission-one-fork"))
+            {
+                options.pathTracingRrGlassGuideMode = 98;
+            }
+            else
+            {
+                throw std::invalid_argument("-PathTracingRrGlassGuides received an unknown profile.");
+            }
+        }
+        else if (IsCommandLineArg(argv[i], L"-PathTracingRrPlanarReflectionPsr"))
+        {
+            options.pathTracingRrPlanarReflectionPsr = true;
+        }
         else if (IsCommandLineArg(argv[i], L"-PathTracingRrTransmissionMotionExperiment"))
         {
             options.pathTracingRrTransmissionMotionExperiment = true;

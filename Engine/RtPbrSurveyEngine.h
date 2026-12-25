@@ -323,6 +323,9 @@ public:
         VolumeExitPosition,
         VolumeTransmittance,
         ThinShadowStatus,
+        ThinPrimaryReflection,
+        ThinPrimaryTransmission,
+        OtherPrimaryPaths,
     };
 
     struct PathTracingSettings
@@ -346,6 +349,8 @@ public:
         bool rrSmoothVolumeExperiment = false;
         bool rrRoughVolumeExperiment = false;
         bool rrTransmissionMotionExperiment = false;
+        bool rrPlanarReflectionPsr = false;
+        UINT rrGlassGuideMode = 0;
         UINT maxBounces = 8;
         bool primaryGlassBounceOverride = false;
         UINT primaryGlassMaxBounces = 16;

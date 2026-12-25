@@ -4562,6 +4562,8 @@ void RtPbrSurveyApp::ApplyPathTracingCommandLineOptions()
         settings.rrSmoothVolumeExperiment = true;
     if (m_commandLineOptions.pathTracingRrRoughVolumeExperiment)
         settings.rrRoughVolumeExperiment = true;
+    settings.rrGlassGuideMode = m_commandLineOptions.pathTracingRrGlassGuideMode;
+    settings.rrPlanarReflectionPsr = m_commandLineOptions.pathTracingRrPlanarReflectionPsr;
     if (m_commandLineOptions.pathTracingRrTransmissionMotionExperiment)
         settings.rrTransmissionMotionExperiment = true;
     m_sceneRenderer.SetPathTracingSettings(settings);

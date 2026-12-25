@@ -877,7 +877,9 @@ void RtPbrSurveyEngine::SetPathTracingSettings(const PathTracingSettings& settin
         m_pathTracingSettings.rrThinExperiment != validated.rrThinExperiment ||
         m_pathTracingSettings.rrSmoothVolumeExperiment != validated.rrSmoothVolumeExperiment ||
         m_pathTracingSettings.rrRoughVolumeExperiment != validated.rrRoughVolumeExperiment ||
-        m_pathTracingSettings.rrTransmissionMotionExperiment != validated.rrTransmissionMotionExperiment;
+        m_pathTracingSettings.rrTransmissionMotionExperiment != validated.rrTransmissionMotionExperiment ||
+        m_pathTracingSettings.rrPlanarReflectionPsr != validated.rrPlanarReflectionPsr ||
+        m_pathTracingSettings.rrGlassGuideMode != validated.rrGlassGuideMode;
     validated.environmentSamplingMode = (std::min)(validated.environmentSamplingMode, 7u);
     validated.emissiveSamplingMode = (std::min)(validated.emissiveSamplingMode, 2u);
     validated.samplesPerFrame = (std::clamp)(validated.samplesPerFrame, 1u, 16u);
@@ -8296,6 +8298,11 @@ void RtPbrSurveyEngine::ExecutePathTracingPass(const RenderPass& pass)
     passDesc.thinTransmissionActive = m_sceneHasThinTransmission;
     passDesc.rrTransmissionPrimaryGuide =
         (m_sceneHasThinTransmission || m_sceneHasVolumeTransmission) && CanRunPtRrNative();
+    const UINT glassGuideMode = m_pathTracingSettings.rrGlassGuideMode;
+    const bool splitNativeReference = m_sceneHasThinTransmission && (glassGuideMode & 32u) != 0 &&
+        m_pathTracingSettings.reconstructionBackend == Engine::PathTracingReconstructionBackend::Native;
+    passDesc.rrGlassGuideMode = (passDesc.rrTransmissionPrimaryGuide || splitNativeReference) ? glassGuideMode : 0;
+    passDesc.rrPlanarReflectionPsr = passDesc.rrTransmissionPrimaryGuide && m_pathTracingSettings.rrPlanarReflectionPsr;
     passDesc.alphaMaskActive = m_sceneHasAlphaMask;
     passDesc.classifiedBinaryShadows = m_pathTracingClassifiedShadows;
     passDesc.volumeTransmissionActive = m_sceneHasVolumeTransmission;
