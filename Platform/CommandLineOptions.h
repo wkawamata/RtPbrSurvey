@@ -86,6 +86,7 @@ struct CommandLineOptions
     bool autoSelectHybridReflectionEstimatorTest = false;
     bool autoSelectParticleTest = false;
     std::optional<std::array<float, 9>> fluidConfiguration;
+    int fluidDemoObstacle = 0;
     enum class FluidTransferMode { Pic, Flip, Apic };
     std::optional<FluidTransferMode> fluidTransfer;
     std::optional<float> fluidFlipRatio;

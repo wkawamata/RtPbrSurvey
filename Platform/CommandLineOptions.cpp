@@ -383,6 +383,18 @@ bool TryParseParticleTestOption(WCHAR* argv[], int argc, int& i, CommandLineOpti
         options.fluidFlipRatio = ratio;
         options.autoSelectParticleTest = true;
     }
+    else if (IsCommandLineArg(argv[i], L"-FluidObstacle"))
+    {
+        if (++i >= argc)
+            throw std::invalid_argument("-FluidObstacle expects sphere or box.");
+        if (IsCommandLineArg(argv[i], L"sphere"))
+            options.fluidDemoObstacle = 1;
+        else if (IsCommandLineArg(argv[i], L"box"))
+            options.fluidDemoObstacle = 2;
+        else
+            throw std::invalid_argument("-FluidObstacle expects sphere or box.");
+        options.autoSelectParticleTest = true;
+    }
     else if (IsCommandLineArg(argv[i], L"-FluidConfig"))
     {
         if (i + 9 >= argc)
@@ -414,7 +426,7 @@ bool TryParseParticleTestOption(WCHAR* argv[], int argc, int& i, CommandLineOpti
         const bool playback = IsCommandLineArg(argv[i], L"-FluidPlaybackDivisor");
         UINT value = 0;
         if (i + 1 >= argc || !TryParseUint(argv[++i], true, value) ||
-            value > (field ? 8u : water ? 2u : playback ? 16u : 511u) || (playback && value == 0))
+            value > (field ? 11u : water ? 2u : playback ? 16u : 4095u) || (playback && value == 0))
             throw std::invalid_argument("Invalid fluid field, water mode, debug mask, or playback divisor (1..16).");
         if (field)
             options.fluidField = static_cast<int>(value);

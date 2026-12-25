@@ -554,7 +554,7 @@ public:
         std::uint64_t dataVersion = 0;
         Engine::ParticleDrawDesc draw;
     };
-    static constexpr UINT FluidDebugGlyphCount = 6;
+    static constexpr UINT FluidDebugGlyphCount = 9;
     using FluidStepProducer = std::function<bool(ID3D12GraphicsCommandList&)>;
     using FluidDebugProducer = std::function<void(UINT, ID3D12GraphicsCommandList&, ID3D12Resource&, ID3D12Resource&, UINT)>;
     void SetFluidGpuProducers(FluidStepProducer step, FluidDebugProducer debug);

@@ -37,6 +37,8 @@ public:
     void SetWaterMode(int mode) { m_waterMode = mode; }
     void SetWaterMeshBudget(UINT budget) { m_waterMeshBudget = budget; }
     int WaterMode() const { return m_waterMode; }
+    static RtFluid::PicObstacle DemoObstacle(const RtFluid::PicSimulationSettings& settings,
+                                               RtFluid::PicObstacleType type);
     void SetDebugMask(unsigned int mask);
     unsigned int DebugMask() const;
     void SetPicGridVisible(bool visible) { m_picGridVisible = visible; }
@@ -88,7 +90,7 @@ private:
     RtFluid::PicSimulation m_simulation;
     int m_waterMode = 1;
     UINT m_waterMeshBudget = 0;
-    std::array<bool, 6> m_debugEnabled = {};
+    std::array<bool, 9> m_debugEnabled = {};
     bool m_debugDepthTest = true;
     bool m_overlaySupported = true;
     unsigned int m_checkedDebugMask = 0;
@@ -106,7 +108,7 @@ private:
     RtFluid::PicFieldStyle m_gridVelocityStyle = {
         {}, {}, {1.0f, 0.65f, 0.05f, 1.0f}, 0, 1, 0.009f, 0};
     RtFluid::PicDebugRegion m_renderRegion;
-    std::array<RtFluid::PicFieldStyle, 6> m_renderStyles;
+    std::array<RtFluid::PicFieldStyle, 9> m_renderStyles;
     std::array<float, 4> m_renderParticleArrowColor = {};
     std::uint64_t m_debugDataVersion = 0;
     bool m_picGridVisible = false;
@@ -122,6 +124,10 @@ private:
         -0.2f, 0.2f, 0.038f, 0};
     RtFluid::PicFieldStyle m_liquidStyle = {
         {}, {}, {0.08f, 0.85f, 0.48f, 0.35f}, 0.0f, 1.0f, RtFluid::PicGridConfig::Spacing, 0};
+    RtFluid::PicFieldStyle m_solidStyle{.positive = {1.0f, 0.52f, 0.1f, 0.85f}};
+    RtFluid::PicFieldStyle m_sdfStyle{.minimum = -0.08f, .maximum = 0.08f, .size = 0.019f};
+    RtFluid::PicFieldStyle m_boundarySpeedStyle{
+        .neutral = {0.2f, 0.85f, 0.48f, 0.85f}, .minimum = 0, .maximum = 1, .size = 0.016f};
     Engine::WaterDensityDebugDesc m_densityDebug{false, false};
     RegionControls m_densityRegion{false, {},
         {WATER_RECONSTRUCTION_NX - 1, WATER_RECONSTRUCTION_NY - 1, WATER_RECONSTRUCTION_NZ - 1}, 1};

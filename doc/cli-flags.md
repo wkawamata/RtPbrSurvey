@@ -39,6 +39,10 @@ Flags are parsed in `RtPbrSurveyApp::ParseCommandLineArgs()`. All flags are opti
 Combine `-CheckFluidWaterApply -CheckFluidDebugCounts` with `-FluidTransfer pic`, `flip`, or `apic` to exercise PIC → FLIP → PIC, FLIP → APIC → PIC, or APIC → FLIP → PIC through the normal Apply path.
 
 
+## Solid Boundary Debug Fields
+
+Use `-FluidObstacle sphere` or `-FluidObstacle box` to place a fixed Dam Break obstacle. `-FluidField 9` selects solid cells, `-FluidField 10` selects signed distance, and `-FluidField 11` selects boundary speed. Their `-FluidDebugMask` bits are 512, 1024, and 2048 respectively. These flags require a fluid-enabled build.
+
 ## Fluid Water Mesh Validation
 
 | Flag | Argument | Description |

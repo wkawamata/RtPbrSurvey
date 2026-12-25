@@ -1679,8 +1679,11 @@ void RtPbrSurveyApp::OnIdle()
         auto& engine = m_sceneRenderer.EngineForDebugTools();
         const auto& settings = m_fluidParticleTest.Configuration();
         bool match = true;
+        const UINT mask = m_fluidParticleTest.DebugMask();
         for (UINT field = 0; field < RtPbrSurveyEngine::FluidDebugGlyphCount; ++field)
         {
+            if ((mask & (1u << (field < 6 ? field : field + 3))) == 0)
+                continue;
             const UINT expected = field == 0 || field == 5 ? settings.particleCount : settings.CellCount();
             match &= engine.FluidDebugGlyphCapacity(field) == expected;
         }
@@ -3676,6 +3679,9 @@ void RtPbrSurveyApp::CreateSampleScenes()
         settings.gravity = {values[5], values[6], values[7]};
         settings.timeStep = values[8];
     }
+    if (m_commandLineOptions.fluidDemoObstacle)
+        settings.obstacle = App::FluidParticleTest::DemoObstacle(
+            settings, static_cast<RtFluid::PicObstacleType>(m_commandLineOptions.fluidDemoObstacle));
     using Transfer = decltype(m_commandLineOptions)::FluidTransferMode;
     if (m_commandLineOptions.fluidTransfer == Transfer::Flip)
         settings.transfer = RtFluid::PicTransfer::Flip;

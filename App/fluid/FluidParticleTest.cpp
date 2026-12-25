@@ -131,7 +131,7 @@ std::string FluidParticleTest::CheckMemoryBudget(ID3D12Device* device, IDXGIFact
     const UINT64 faces = settings.FaceStride();
     const UINT64 nodes = water.NodeCount();
     UINT64 bytes = 36 * particles + 28 * cells + 48 * faces + settings.BoundaryBytes() + settings.FlipHistoryBytes() + settings.ApicAffineBytes();
-    bytes += sizeof(RtPbrSurvey::ParticleGpuData) * (3 * particles + 4 * cells + nodes);
+    bytes += sizeof(RtPbrSurvey::ParticleGpuData) * (3 * particles + 7 * cells + nodes);
     bytes += 4 * (nodes + WATER_DENSITY_HEADER_UINTS) + water.CounterBytes();
     // Committed buffer alignment and miscellaneous small buffers.
     bytes += 64ull * D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
@@ -215,6 +215,9 @@ std::optional<RtFluid::PicSimulationSettings> FluidParticleTest::DrawConfigurati
     settings.particleCount = static_cast<unsigned int>(count);
     for (unsigned int axis = 0; axis < 3; ++axis)
         settings.cells[axis] = static_cast<unsigned int>(cells[axis]);
+    int obstacle = static_cast<int>(settings.obstacle.type);
+    if (ImGui::Combo("Fixed demo obstacle", &obstacle, "None\0Sphere\0Box\0"))
+        settings.obstacle = DemoObstacle(settings, static_cast<RtFluid::PicObstacleType>(obstacle));
     if (ImGui::Button("Restore defaults"))
         settings = {};
     const auto extent = settings.Extent();
@@ -325,7 +328,8 @@ void FluidParticleTest::DrawControls(const std::function<std::optional<std::uint
     ImGui::Checkbox("Depth test (opaque scene)", &m_debugDepthTest);
     if (!m_overlaySupported)
         ImGui::TextUnformatted("Debug overlays require native full-viewport rendering.");
-    const char* names[] = {"Particles", "Grid velocity", "Pressure", "Divergence", "Liquid cells", "Particle velocity"};
+    const char* names[] = {"Particles", "Grid velocity", "Pressure", "Divergence", "Liquid cells", "Particle velocity",
+                           "Solid cells", "Solid distance (SDF)", "Boundary speed"};
     for (unsigned int index = 0; index < m_debugEnabled.size(); ++index)
         ImGui::Checkbox(names[index], &m_debugEnabled[index]);
     ImGui::Checkbox("PIC grid", &m_picGridVisible);
@@ -398,6 +402,25 @@ void FluidParticleTest::DrawControls(const std::function<std::optional<std::uint
         ImGui::SliderFloat("Cell size (m)", &m_liquidStyle.size, 0.005f, m_settings.cellSpacing, "%.3f");
         ImGui::TreePop();
     }
+    if (m_debugEnabled[6] && ImGui::TreeNode("Solid cell settings"))
+    {
+        ImGui::ColorEdit4("Solid RGBA", m_solidStyle.positive.data());
+        ImGui::SliderFloat("Cell size (m)", &m_solidStyle.size, 0.005f, m_settings.cellSpacing, "%.3f");
+        ImGui::TreePop();
+    }
+    if (m_debugEnabled[7] && ImGui::TreeNode("Solid distance settings"))
+    {
+        float band = m_sdfStyle.maximum;
+        if (ImGui::SliderFloat("Distance band (m)", &band, 0.005f, 0.25f, "%.3f"))
+        {
+            m_sdfStyle.minimum = -band;
+            m_sdfStyle.maximum = band;
+        }
+        ImGui::TextUnformatted("Blue: inside. Red: outside.");
+        ImGui::TreePop();
+    }
+    if (m_debugEnabled[8])
+        ImGui::TextUnformatted("Boundary speed: green = stationary, red = 1 m/s or more.");
     if (m_picGridVisible && ImGui::TreeNode("PIC grid settings"))
     {
         ImGui::Text("MAC grid: %u x %u x %u cells; spacing %.3f m", m_settings.cells[0],
@@ -439,6 +462,14 @@ void FluidParticleTest::ArrowControls::Draw()
     ImGui::SliderFloat("Arrow max length (m)", &maxLength, 0.01f, 0.25f, "%.3f");
 }
 
+RtFluid::PicObstacle FluidParticleTest::DemoObstacle(const RtFluid::PicSimulationSettings& settings,
+                                                     RtFluid::PicObstacleType type)
+{
+    const auto domain = settings.Extent();
+    const float size = 0.12f * (std::min)({domain[0], domain[1], domain[2]});
+    return {type, {0.40f * domain[0], 0.19f * domain[1], 0.53f * domain[2]}, {size, size, size}};
+}
+
 void FluidParticleTest::SetDisplay(int display)
 {
     // Compatibility with existing -FluidField automation.
@@ -450,12 +481,14 @@ void FluidParticleTest::SetDisplay(int display)
         m_debugEnabled[5] = true;
     else if (display == 8)
         m_densityDebug.showNodes = true;
+    else if (display >= 9 && display <= 11)
+        m_debugEnabled[display - 3] = true;
 }
 
 void FluidParticleTest::SetDebugMask(unsigned int mask)
 {
     for (unsigned int index = 0; index < m_debugEnabled.size(); ++index)
-        m_debugEnabled[index] = (mask & (1u << index)) != 0;
+        m_debugEnabled[index] = (mask & (1u << (index < 6 ? index : index + 3))) != 0;
     m_picGridVisible = (mask & 64u) != 0;
     m_densityDebug.showNodes = (mask & 128u) != 0;
     m_densityGridVisible = (mask & 256u) != 0;
@@ -467,7 +500,7 @@ unsigned int FluidParticleTest::DebugMask() const
         (m_densityDebug.showNodes ? 128u : 0u) | (m_densityGridVisible ? 256u : 0u);
     for (unsigned int index = 0; index < m_debugEnabled.size(); ++index)
         if (m_debugEnabled[index])
-            mask |= 1u << index;
+            mask |= 1u << (index < 6 ? index : index + 3);
     return mask;
 }
 
@@ -742,8 +775,9 @@ bool FluidParticleTest::Update(RtPbrSurveyEngine& renderer, ID3D12Device* device
     std::copy_n(m_densityGridColor, 4, densityGrid.color);
     renderer.SetWaterDensityDebug(m_densityDebug, densityGrid);
     const auto region = m_picRegion.Resolve(m_settings.cells);
-    const std::array<RtFluid::PicFieldStyle, 6> styles = {
-        m_particleStyle, m_gridVelocityStyle, m_pressureStyle, m_divergenceStyle, m_liquidStyle, {}};
+    const std::array<RtFluid::PicFieldStyle, 9> styles = {
+        m_particleStyle, m_gridVelocityStyle, m_pressureStyle, m_divergenceStyle, m_liquidStyle, {},
+        m_solidStyle, m_sdfStyle, m_boundarySpeedStyle};
     if (region != m_renderRegion || styles != m_renderStyles || m_particleArrowColor != m_renderParticleArrowColor)
     {
         m_renderRegion = region;
@@ -758,7 +792,7 @@ bool FluidParticleTest::Update(RtPbrSurveyEngine& renderer, ID3D12Device* device
         glyph.enabled = active && m_debugEnabled[field];
         glyph.capacity = field == 0 || field == 5 ? m_settings.particleCount : m_settings.CellCount();
         glyph.dataVersion = m_debugDataVersion;
-        glyph.draw.cells = field == 4;
+        glyph.draw.cells = field == 4 || field == 6;
         glyph.draw.arrows = field == 1 || field == 5;
         const auto& arrow = field == 5 ? m_particleArrow : m_gridArrow;
         glyph.draw.arrowWidth = arrow.width;
@@ -817,7 +851,8 @@ void FluidParticleTest::RecordDebugOutput(UINT field, ID3D12GraphicsCommandList&
                                          ID3D12Resource& args, UINT capacity)
 {
     static constexpr RtFluid::PicDisplay displays[] = {RtFluid::PicDisplay::ParticleMarkers, RtFluid::PicDisplay::Velocity,
-        RtFluid::PicDisplay::Pressure, RtFluid::PicDisplay::Divergence, RtFluid::PicDisplay::Liquid, RtFluid::PicDisplay::ParticleVelocity};
+        RtFluid::PicDisplay::Pressure, RtFluid::PicDisplay::Divergence, RtFluid::PicDisplay::Liquid, RtFluid::PicDisplay::ParticleVelocity,
+        RtFluid::PicDisplay::SolidCells, RtFluid::PicDisplay::SolidDistance, RtFluid::PicDisplay::BoundarySpeed};
     m_simulation.RecordRenderOutput(commands, particles, args, capacity, displays[field],
                                     m_renderRegion, m_renderParticleArrowColor, m_renderStyles[field]);
 }

@@ -9664,11 +9664,16 @@ void RtPbrSurveyEngine::ExecuteFluidDebugPresentationPass(const RenderPass& pass
     const auto defaultDraw = cameraDraw({});
     auto checkpoint = [this](const char* name) { m_gpuWorkMeter.SetCheckPoint(m_commandList.Get(), name); };
     static constexpr const char* exportNames[] = {"Fluid particle export", "Fluid grid velocity export",
-        "Fluid pressure export", "Fluid divergence export", "Fluid liquid cell export", "Fluid particle velocity export"};
+        "Fluid pressure export", "Fluid divergence export", "Fluid liquid cell export", "Fluid particle velocity export",
+        "Fluid solid cell export", "Fluid solid distance export", "Fluid boundary speed export"};
     static constexpr const char* drawNames[] = {"Fluid particle draw", "Fluid grid velocity draw",
-        "Fluid pressure draw", "Fluid divergence draw", "Fluid liquid cell draw", "Fluid particle velocity draw"};
+        "Fluid pressure draw", "Fluid divergence draw", "Fluid liquid cell draw", "Fluid particle velocity draw",
+        "Fluid solid cell draw", "Fluid solid distance draw", "Fluid boundary speed draw"};
     // Draw filled cells first, then scalar and particle glyphs, then vectors for readability.
-    static constexpr UINT order[] = {4, 2, 3, 0, 1, 5};
+    static constexpr UINT order[] = {4, 6, 2, 3, 7, 8, 0, 1, 5};
+    static_assert(std::size(exportNames) == FluidDebugGlyphCount);
+    static_assert(std::size(drawNames) == FluidDebugGlyphCount);
+    static_assert(std::size(order) == FluidDebugGlyphCount);
     for (UINT field : order)
     {
         const auto& settings = m_fluidDebugGlyphs[field];
