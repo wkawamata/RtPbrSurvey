@@ -11,7 +11,8 @@ class WaterSurfacePass
 public:
     void Create(ID3D12Device* device, D3D12_SHADER_BYTECODE splatVs, D3D12_SHADER_BYTECODE splatPs,
                 D3D12_SHADER_BYTECODE fullscreenVs, D3D12_SHADER_BYTECODE filterPs,
-                D3D12_SHADER_BYTECODE compositePs);
+                D3D12_SHADER_BYTECODE compositePs, D3D12_SHADER_BYTECODE splashVs, D3D12_SHADER_BYTECODE splashPs);
+    void SetEffects(bool foam, bool splash) { foam_ = foam; splashEnabled_ = splash; }
     bool Matches(ID3D12Resource* depth, ID3D12Resource* color) const;
     void Resize(ID3D12Resource* depth, ID3D12Resource* color);
     void Record(ID3D12GraphicsCommandList* commands, const ParticleDrawDesc& camera,
@@ -32,7 +33,7 @@ private:
         UINT filterAxis;
         DirectX::XMFLOAT3 boundsMinimum;
         DirectX::XMFLOAT3 boundsMaximum;
-        float padding;
+        float foamEnabled;
     };
     D3D12_CPU_DESCRIPTOR_HANDLE Rtv(UINT index) const;
     D3D12_GPU_DESCRIPTOR_HANDLE Srv(UINT index) const;
@@ -43,7 +44,9 @@ private:
     UINT width_ = 0;
     UINT height_ = 0;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> root_;
-    Microsoft::WRL::ComPtr<ID3D12PipelineState> splat_, filter_, composite_;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> splat_, filter_, composite_, splash_;
+    bool foam_ = true;
+    bool splashEnabled_ = false;
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> srvHeap_, rtvHeap_;
     std::array<Microsoft::WRL::ComPtr<ID3D12Resource>, 5> textures_;
 };

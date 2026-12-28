@@ -3290,10 +3290,12 @@ void RtPbrSurveyEngine::LoadAssets()
         const auto fullscreenVs = LoadShaderBytecode(L"shaders_WaterSurface_FullscreenVS.cso");
         const auto filterPs = LoadShaderBytecode(L"shaders_WaterSurface_FilterPS.cso");
         const auto compositePs = LoadShaderBytecode(L"shaders_WaterSurface_CompositePS.cso");
+        const auto splashVs = LoadShaderBytecode(L"shaders_WaterSurface_SplashVS.cso");
+        const auto splashPs = LoadShaderBytecode(L"shaders_WaterSurface_SplashPS.cso");
         m_waterSurface.Create(m_graphicsDevice.Device(),
             {splatVs.data, splatVs.size}, {splatPs.data, splatPs.size},
             {fullscreenVs.data, fullscreenVs.size}, {filterPs.data, filterPs.size},
-            {compositePs.data, compositePs.size});
+            {compositePs.data, compositePs.size}, {splashVs.data, splashVs.size}, {splashPs.data, splashPs.size});
         const auto clear = LoadShaderBytecode(L"shaders_WaterMesh_Clear.cso");
         const auto deposit = LoadShaderBytecode(L"shaders_WaterMesh_Deposit.cso");
         const auto clearVertices = LoadShaderBytecode(L"shaders_WaterMesh_ClearVertices.cso");

@@ -12,7 +12,7 @@ cbuffer WaterConstants : register(b0)
     uint filterAxis;
     float3 boundsMinimum;
     float3 boundsMaximum;
-    float boundsPadding;
+    float foamEnabled;
 };
 struct Particle
 {
@@ -85,7 +85,7 @@ Splat SplatVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
 {
     Splat result;
     result.center = particles[instance].position;
-    result.foam = saturate(particles[instance].padding.x);
+    result.foam = foamEnabled * saturate(particles[instance].padding.x);
     float2 corner = float2(vertex & 1, (vertex >> 1) & 1) * 2 - 1;
     float distance = length(result.center - cameraPosition);
     float extent = radius * 1.5;
@@ -247,4 +247,44 @@ float4 CompositePS(float4 position : SV_POSITION) : SV_Target
     const float3 clearWater = lerp(background * transmission + scatter, environment, fresnel);
     const float3 water = lerp(clearWater, float3(0.76, 0.82, 0.85), foam);
     return float4(lerp(opaqueColor.Load(int3(p, 0)).rgb, water, coverage), 1);
+}
+
+struct SplashVertex
+{
+    float4 position : SV_POSITION;
+    float2 corner : TEXCOORD0;
+    float3 world : TEXCOORD1;
+    nointerpolation float strength : TEXCOORD2;
+};
+
+SplashVertex SplashVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
+{
+    SplashVertex result = (SplashVertex)0;
+    result.position = float4(2, 2, 2, 1);
+    if (instance >= 65536 || (instance & 15) != 0)
+        return result;
+
+    const Particle particle = particles[instance];
+    result.strength = saturate(particle.padding.y);
+    if (result.strength <= 0)
+        return result;
+
+    result.corner = float2(vertex & 1, (vertex >> 1) & 1) * 2 - 1;
+    const float dropRadius = lerp(0.011, 0.027, result.strength);
+    const float lift = radius * lerp(1.0, 2.5, result.strength);
+    result.world = particle.position + float3(0, lift, 0) +
+        dropRadius * (result.corner.x * cameraRight + result.corner.y * cameraUp);
+    result.position = mul(float4(result.world, 1), viewProjection);
+    return result;
+}
+
+float4 SplashPS(SplashVertex input) : SV_Target
+{
+    const float radiusSquared = dot(input.corner, input.corner);
+    const int2 p = int2(input.position.xy);
+    const float distance = length(input.world - cameraPosition);
+    const float water = surfaceDepth.Load(int3(p, 0));
+    if (radiusSquared >= 1 || distance >= min(water, SceneDistance(p)))
+        discard;
+    return float4(float3(0.74, 0.86, 0.94), input.strength * (1 - smoothstep(0.35, 1.0, radiusSquared)));
 }

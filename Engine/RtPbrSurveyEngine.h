@@ -565,6 +565,7 @@ public:
     UINT FluidDebugGlyphCapacity(UINT field) const { return m_fluidDebugPasses.at(field).Capacity(); }
     bool SupportsFluidDebugPresentation() const;
     void SetWaterMeshSettings(const Engine::WaterMeshSettings& settings);
+    void SetWaterEffects(bool foam, bool splash) { m_waterSurface.SetEffects(foam, splash); }
     void SetWaterDensityDebug(const Engine::WaterDensityDebugDesc& desc, const Engine::ProceduralGridDesc& grid)
     {
         m_waterDensityDebug = desc;

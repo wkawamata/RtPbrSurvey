@@ -19,7 +19,8 @@ void Transition(ID3D12GraphicsCommandList* commands, ID3D12Resource* resource,
 
 void WaterSurfacePass::Create(ID3D12Device* device, D3D12_SHADER_BYTECODE splatVs,
                               D3D12_SHADER_BYTECODE splatPs, D3D12_SHADER_BYTECODE fullscreenVs,
-                              D3D12_SHADER_BYTECODE filterPs, D3D12_SHADER_BYTECODE compositePs)
+                              D3D12_SHADER_BYTECODE filterPs, D3D12_SHADER_BYTECODE compositePs,
+                              D3D12_SHADER_BYTECODE splashVs, D3D12_SHADER_BYTECODE splashPs)
 {
     device_ = device;
     CD3DX12_ROOT_PARAMETER parameters[6];
@@ -76,6 +77,14 @@ void WaterSurfacePass::Create(ID3D12Device* device, D3D12_SHADER_BYTECODE splatV
     pso.PS = compositePs;
     pso.RTVFormats[0] = DXGI_FORMAT_R16G16B16A16_FLOAT;
     ThrowIfFailed(device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&composite_)));
+
+    pso.VS = splashVs;
+    pso.PS = splashPs;
+    auto& splashBlend = pso.BlendState.RenderTarget[0];
+    splashBlend.BlendEnable = TRUE;
+    splashBlend.SrcBlend = D3D12_BLEND_SRC_ALPHA;
+    splashBlend.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
+    ThrowIfFailed(device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&splash_)));
 
     D3D12_DESCRIPTOR_HEAP_DESC heap{};
     heap.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
@@ -172,7 +181,7 @@ void WaterSurfacePass::Record(ID3D12GraphicsCommandList* commands, const Particl
     Constants constants{camera.viewProjection, inverseViewProjection, camera.cameraPosition, radius,
                         camera.cameraRight, float(width_), camera.cameraUp, float(height_), 0,
                         {-offset[0], -offset[1], -offset[2]},
-                        {extent[0] - offset[0], extent[1] - offset[1], extent[2] - offset[2]}, 0};
+                        {extent[0] - offset[0], extent[1] - offset[1], extent[2] - offset[2]}, foam_ ? 1.0f : 0.0f};
     static_assert(sizeof(Constants) == 52 * sizeof(UINT));
     commands->SetGraphicsRoot32BitConstants(0, sizeof(Constants) / sizeof(UINT), &constants, 0);
     commands->SetGraphicsRootShaderResourceView(1, particles.ParticleBuffer()->GetGPUVirtualAddress());
@@ -222,7 +231,15 @@ void WaterSurfacePass::Record(ID3D12GraphicsCommandList* commands, const Particl
     commands->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
     commands->DrawInstanced(3, 1, 0, 0);
     commands->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
-    Transition(commands, depth_, Read, D3D12_RESOURCE_STATE_DEPTH_READ);
     checkpoint("Water HDR composite");
+    if (splashEnabled_)
+    {
+        commands->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+        commands->SetPipelineState(splash_.Get());
+        particles.RecordIndirect(commands);
+        commands->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
+        checkpoint("Water splash");
+    }
+    Transition(commands, depth_, Read, D3D12_RESOURCE_STATE_DEPTH_READ);
 }
 }
