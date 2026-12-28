@@ -72,10 +72,13 @@ struct RayReconstructionEvaluateInputs
     TemporalUpscalerPreset preset = TemporalUpscalerPreset::Default;
     std::uint32_t renderWidth = 0;
     std::uint32_t renderHeight = 0;
+    std::uint32_t outputWidth = 0;  // Zero keeps the same-size RR contract.
+    std::uint32_t outputHeight = 0;
     bool historyReset = false;
     bool historyValid = false;
     bool enableNativeEvaluation = false;
     RayReconstructionFrameConstants frameConstants;
+    std::uint64_t crashLogPacketId = 0;
 };
 
 struct RayReconstructionEvaluateResult
@@ -138,6 +141,9 @@ TemporalUpscalerSupportInfo QueryStreamlineSupport();
 RayReconstructionSupportInfo QueryStreamlineRayReconstructionSupport();
 StreamlineDlssOptimalSettingsResult
 QueryStreamlineDlssOptimalSettings(const StreamlineDlssOptimalSettingsInputs& inputs);
+bool QueryStreamlineRayReconstructionRenderSize(const StreamlineDlssOptimalSettingsInputs& inputs,
+                                                 std::uint32_t& renderWidth,
+                                                 std::uint32_t& renderHeight);
 StreamlineDlssDiagnostics QueryStreamlineDlssDiagnostics(const StreamlineDlssOptimalSettingsInputs& inputs);
 RayReconstructionDiagnostics QueryStreamlineRayReconstructionDiagnostics();
 RayReconstructionEvaluateResult EvaluateStreamlineRayReconstruction(const RayReconstructionEvaluateInputs& inputs);

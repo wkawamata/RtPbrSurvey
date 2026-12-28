@@ -304,12 +304,16 @@ bool DeserializeEvaluationStates(std::string_view jsonText, std::vector<Evaluati
     }
 }
 
-bool EvaluationStateStore::Load(std::string* error)
+namespace
 {
-    std::ifstream file(m_path, std::ios::binary);
+bool LoadEvaluationStates(const std::filesystem::path& path,
+                          std::vector<EvaluationState>& states,
+                          std::string* error)
+{
+    std::ifstream file(path, std::ios::binary);
     if (!file.is_open())
     {
-        m_states.clear();
+        states.clear();
         if (error != nullptr)
         {
             error->clear();
@@ -318,7 +322,36 @@ bool EvaluationStateStore::Load(std::string* error)
     }
 
     const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-    return DeserializeEvaluationStates(text, m_states, error);
+    return DeserializeEvaluationStates(text, states, error);
+}
+} // namespace
+
+bool EvaluationStateStore::Load(std::string* error)
+{
+    return LoadEvaluationStates(m_path, m_states, error);
+}
+
+bool EvaluationStateStore::LoadBundled(const std::filesystem::path& path, std::string* error)
+{
+    std::vector<EvaluationState> defaults;
+    if (!LoadEvaluationStates(path, defaults, error))
+    {
+        return false;
+    }
+
+    for (EvaluationState& state : defaults)
+    {
+        // The UI and -EvaluationCase share a single case name namespace.
+        const auto existing = std::find_if(m_states.begin(), m_states.end(), [&state](const EvaluationState& candidate)
+                                           { return candidate.name == state.name; });
+        if (existing == m_states.end())
+        {
+            state.id = NextStateId();
+            state.bundled = true;
+            m_states.push_back(std::move(state));
+        }
+    }
+    return true;
 }
 
 bool EvaluationStateStore::Save(std::string* error) const
@@ -342,7 +375,10 @@ bool EvaluationStateStore::Save(std::string* error) const
         }
         return false;
     }
-    file << SerializeEvaluationStates(m_states);
+    std::vector<EvaluationState> localStates;
+    std::copy_if(m_states.begin(), m_states.end(), std::back_inserter(localStates),
+                 [](const EvaluationState& state) { return !state.bundled; });
+    file << SerializeEvaluationStates(localStates);
     file.close();
     if (!file)
     {

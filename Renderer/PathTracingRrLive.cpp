@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "Runtime/RrFenceTrace.h"
+#include "Runtime/RrCrashLog.h"
 
 #include "PathTracingRrLive.h"
 #include "Shared/Error.h"
@@ -101,12 +102,20 @@ const char* PathTracingRrLive::Status() const
     return "unknown";
 }
 
+void PathTracingRrLive::LogEvaluateSubmission(const char* event) const
+{
+    if (m_logEvaluatePacket && m_submissionPending)
+        RtPbrSurvey::g_rrCrashLog.Record(event, m_productionSerial);
+}
+
 void PathTracingRrLive::MarkSubmitted(uint64_t fence)
 {
     if (m_submissionPending)
     {
         RtPbrSurvey::g_rrFenceTrace.Production(m_key.frameId, m_key.resetToken);
         RtPbrSurvey::g_rrFenceTrace.Record("rr_mark_submitted", fence, static_cast<uint64_t>(m_phase));
+        if (m_logEvaluatePacket)
+            RtPbrSurvey::g_rrCrashLog.Record("rr.packet.fence.submitted", m_productionSerial, fence);
         m_fence = fence;
         m_submissionPending = false;
     }
@@ -126,6 +135,8 @@ void PathTracingRrLive::Poll(uint64_t completedFence, uint64_t currentEpoch, boo
     // Drain cancelled work before reusing its summary/readback allocations.
     if (m_submissionPending || (m_fence != 0 && completedFence < m_fence))
         return;
+    if (m_logEvaluatePacket && m_fence != 0)
+        RtPbrSurvey::g_rrCrashLog.Record("rr.packet.fence.completed", m_productionSerial, m_fence, completedFence);
     if (currentEpoch != m_epoch)
     {
         RtPbrSurvey::g_rrFenceTrace.Record("rr_epoch_change", m_epoch, currentEpoch, static_cast<uint64_t>(m_phase));
@@ -136,6 +147,7 @@ void PathTracingRrLive::Poll(uint64_t completedFence, uint64_t currentEpoch, boo
         m_historyDirty = true;
         m_phase = Phase::Idle;
         m_epoch = currentEpoch;
+        m_historyOutputCount = 0;
         m_failure.clear();
         m_fence = 0;
         m_output.Reset();
@@ -179,15 +191,15 @@ void PathTracingRrLive::Poll(uint64_t completedFence, uint64_t currentEpoch, boo
     const D3D12_RANGE noWrite = {};
     m_readback->Unmap(0, &noWrite);
     m_fence = 0;
-    const auto passed = [&](unsigned int offset)
+    const auto passed = [&](unsigned int offset, UINT width, UINT height)
     {
         const uint64_t serial = uint64_t(counts[offset + 2]) | (uint64_t(counts[offset + 3]) << 32);
         return serial == m_productionSerial && counts[offset] == 0 &&
-            counts[offset + 1] == uint64_t(m_key.renderWidth) * m_key.renderHeight;
+            counts[offset + 1] == uint64_t(width) * height;
     };
     RtPbrSurvey::g_rrFenceTrace.Record("rr_summary", counts[0], counts[1], counts[4], counts[5]);
-    const bool inputPassed = passed(0);
-    const bool outputPassed = m_phase != Phase::OutputPending || passed(4);
+    const bool inputPassed = passed(0, m_key.renderWidth, m_key.renderHeight);
+    const bool outputPassed = m_phase != Phase::OutputPending || passed(4, m_key.outputWidth, m_key.outputHeight);
     RtPbrSurvey::g_rrFenceTrace.Record("rr_summary_result", inputPassed ? 1 : 0, outputPassed ? 1 : 0,
                                      m_productionSerial, static_cast<uint64_t>(m_phase));
     if (!inputPassed || !outputPassed)
@@ -232,6 +244,7 @@ void PathTracingRrLive::Poll(uint64_t completedFence, uint64_t currentEpoch, boo
             m_lastPacketLatency = m_packetLatency;
             m_historyDirty = false;
             ++m_completedCount;
+            m_historyOutputCount = m_lastReset ? 1 : m_historyOutputCount + 1;
             RtPbrSurvey::g_rrFenceTrace.Published(m_key.frameId);
             // A verified published image is immutable and the next production
             // uses the other output slot. No presentation-only tick is needed.
@@ -263,14 +276,16 @@ void PathTracingRrLive::RecordValidation(ID3D12GraphicsCommandList* commands,
     const bool stale = (!output && m_packetFault == RrRecoveryFault::StaleInput) ||
                        (output && m_packetFault == RrRecoveryFault::StaleOutput);
     const uint64_t serial = stale ? m_productionSerial - 1 : m_productionSerial;
-    const UINT constants[] = {m_key.renderWidth,
-                              m_key.renderHeight,
+    const UINT width = output ? m_key.outputWidth : m_key.renderWidth;
+    const UINT height = output ? m_key.outputHeight : m_key.renderHeight;
+    const UINT constants[] = {width,
+                              height,
                               output ? 1u : 0u,
                               static_cast<UINT>(serial),
                               static_cast<UINT>(serial >> 32),
                               static_cast<UINT>(m_packetFault)};
     commands->SetComputeRoot32BitConstants(2, 6, constants, 0);
-    commands->Dispatch((m_key.renderWidth + 7) / 8, (m_key.renderHeight + 7) / 8, 1);
+    commands->Dispatch((width + 7) / 8, (height + 7) / 8, 1);
     barrier = CD3DX12_RESOURCE_BARRIER::Transition(
         summary, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
     commands->ResourceBarrier(1, &barrier);
@@ -284,6 +299,7 @@ void PathTracingRrLive::RecordValidation(ID3D12GraphicsCommandList* commands,
 void PathTracingRrLive::RecordInput(ID3D12GraphicsCommandList* commands,
                                     D3D12_GPU_DESCRIPTOR_HANDLE statusSrv,
                                     const PathTracingRrHistoryKey& key,
+                                    TemporalUpscalerQualityMode qualityMode,
                                     const RayReconstructionFrameConstants& constants,
                                     const std::array<ID3D12Resource*, 8>& inputs,
                                     ID3D12Resource* output,
@@ -296,12 +312,14 @@ void PathTracingRrLive::RecordInput(ID3D12GraphicsCommandList* commands,
     if (m_productionSerial == (std::numeric_limits<uint64_t>::max)())
         throw std::overflow_error("RR production serial exhausted");
     ++m_productionSerial;
+    m_logEvaluatePacket = false;
     m_chainedPacket = chained;
     m_packetFault = chained ? fault : RrRecoveryFault::None;
     m_packetStarted = Clock::now();
     m_packetLatency = {};
     m_packetLatency.frameId = key.frameId;
     m_key = key;
+    m_qualityMode = qualityMode;
     RtPbrSurvey::g_rrFenceTrace.Production(key.frameId, key.resetToken);
     RtPbrSurvey::g_rrFenceTrace.Record("rr_input", m_productionSerial, outputSlot, key.renderWidth, key.renderHeight);
     m_retryInput = false;
@@ -346,17 +364,31 @@ void PathTracingRrLive::RecordEvaluate(ID3D12GraphicsCommandList* commands,
     inputs.scalingOutputColor = m_output.Get();
     inputs.renderWidth = m_key.renderWidth;
     inputs.renderHeight = m_key.renderHeight;
+    inputs.outputWidth = m_key.outputWidth;
+    inputs.outputHeight = m_key.outputHeight;
+    inputs.qualityMode = m_qualityMode;
     inputs.historyReset = decision.reset;
     inputs.historyValid = !decision.reset;
     inputs.enableNativeEvaluation = true;
     inputs.frameConstants = m_constants;
     const auto evaluateStarted = Clock::now();
+    if (RtPbrSurvey::g_rrCrashLog.IsOpen() && evaluateStarted >= m_nextCrashLogSample)
+    {
+        m_logEvaluatePacket = true;
+        m_nextCrashLogSample = evaluateStarted + std::chrono::seconds(1);
+        inputs.crashLogPacketId = m_productionSerial;
+        RtPbrSurvey::g_rrCrashLog.Record("rr.packet.evaluate.begin", m_productionSerial,
+                                       m_key.frameId, m_key.resetToken);
+    }
     m_packetLatency.admittedWaitMs = m_chainedPacket ? 0 : std::chrono::duration<double, std::milli>(
         evaluateStarted - m_inputAdmitted).count();
     RtPbrSurvey::g_rrFenceTrace.MarkGpu("PF RR SDK begin");
     RtPbrSurvey::g_rrFenceTrace.Record("rr_sdk_begin");
     RtPbrSurvey::g_rrFenceTrace.MarkVerifiedProductionCpu(RtPbrSurvey::RrFenceTrace::ProductionCpuPoint::SdkBegin);
     const auto result = EvaluateStreamlineRayReconstruction(inputs);
+    if (m_logEvaluatePacket)
+        RtPbrSurvey::g_rrCrashLog.Record("rr.packet.evaluate.end", m_productionSerial,
+                                       result.outputAvailable, static_cast<uint64_t>(result.status));
     RtPbrSurvey::g_rrFenceTrace.MarkVerifiedProductionCpu(RtPbrSurvey::RrFenceTrace::ProductionCpuPoint::SdkEnd);
     RtPbrSurvey::g_rrFenceTrace.Record("rr_sdk_end", result.outputAvailable ? 1 : 0);
     RtPbrSurvey::g_rrFenceTrace.MarkGpu("PF RR SDK end");

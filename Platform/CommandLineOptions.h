@@ -3,6 +3,8 @@
 #include <Windows.h>
 
 #include <filesystem>
+#include <array>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -82,19 +84,44 @@ struct CommandLineOptions
     bool benchmarkReverseDrawOrder = false;
     std::wstring autoSelectGltfAssetName;
     bool autoSelectHybridReflectionEstimatorTest = false;
+    bool autoSelectParticleTest = false;
+    std::optional<std::array<float, 9>> fluidConfiguration;
+    int fluidDemoObstacle = 0;
+    enum class FluidTransferMode { Pic, Flip, Apic };
+    std::optional<FluidTransferMode> fluidTransfer;
+    std::optional<float> fluidFlipRatio;
+    int fluidField = -1;
+    int fluidWaterMode = -1;
+    int fluidDebugMask = -1;
+    std::array<int, 3> fluidSliceFirst = {-1, -1, -1};
+    std::array<int, 3> fluidSliceLast = {-1, -1, -1};
+    int fluidStride = 0;
+    bool showFluidGrid = false;
+    bool showWaterDensityGrid = false;
+    bool checkFluidSimulationControls = false;
+    bool checkFluidPlaybackSpeed = false;
+    bool checkFluidCaptureWait = false;
+    bool checkFluidApply = false;
+    bool checkFluidDebugCounts = false;
+    bool checkFluidWaterApply = false;
+    bool checkFluidWaterMesh = false;
+    UINT fluidMeshTriangleBudget = 0;
+    int fluidPlaybackDivisor = 0;
     std::wstring evaluationCaseName;
     std::filesystem::path sceneFilePath;
     std::filesystem::path renderPresetPath;
     bool useSceneDefaults = false;
     bool enablePathTracing = false;
     std::string pathTracingReconstruction;
-    bool disableVSync = false;
+    bool disableVSync = true;
+    bool disablePresentTearing = false;
     bool disableD3D12DebugLayer = false;
     UINT pathTracingSampleTarget = 0;
     std::filesystem::path pathTracingHistoryValidationDirectory;
     std::filesystem::path pathTracingCapturePlanPath;
     bool hasPathTracingRandomSeed = false;
     UINT pathTracingRandomSeed = 1;
+    std::optional<float> pathTracingThroughputThreshold;
     bool hasPathTracingObjectMotion = false;
     bool nrdContinuousCameraHistory = false;
     bool nrdPreview = false;
@@ -107,10 +134,13 @@ struct CommandLineOptions
     UINT rrFenceTraceWarmup = 5;
     UINT rrFenceTraceSeconds = 30;
     bool rrFenceTraceTimingOnly = false;
+    bool rrFenceTraceCalibrateVerifiedGpu = false;
     bool rrFenceTraceVSyncCycle = false;
     bool rrFenceTraceNonblockingCycle = false;
     bool pathTracingRrSeparateCompletionFence = false;
     bool pathTracingRrVerifiedPresent = false;
+    bool pathTracingClassifiedShadows = true;
+    bool pathTracingClassifiedPathRays = true;
     bool pathTracingPrimaryGlass16Bounces = false;
     bool rrFenceTraceCameraMotion = false;
     bool pathTracingRrSafeSerial = false;

@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 #include "Scene.h"
@@ -71,6 +72,7 @@ SceneMesh ConvertToSceneMesh(const GltfMeshData& mesh)
     sceneMesh.materialIndex = mesh.materialIndex;
 
     sceneMesh.materials.reserve(mesh.materials.size());
+    sceneMesh.materialNames.reserve(mesh.materials.size());
     for (const GltfMaterial& material : mesh.materials)
     {
         SceneMaterial sceneMaterial = {};
@@ -79,11 +81,14 @@ SceneMesh ConvertToSceneMesh(const GltfMeshData& mesh)
         sceneMaterial.emissiveTexIndex = material.emissiveTexIndex;
         sceneMaterial.occlusionTexIndex = material.occlusionTexIndex;
         sceneMaterial.normalTexIndex = material.normalTexIndex;
+        sceneMaterial.baseColorFactor = {material.baseColorFactor[0], material.baseColorFactor[1],
+                                         material.baseColorFactor[2], material.baseColorFactor[3]};
         sceneMaterial.roughnessFactor = material.roughnessFactor;
         sceneMaterial.metallicFactor = material.metallicFactor;
         sceneMaterial.occlusionStrength = material.occlusionStrength;
         sceneMaterial.ambientOcclusionFactor = 1.0f;
         sceneMaterial.emissiveScale = 1.0f;
+        sceneMaterial.emissiveFactor = {material.emissiveFactor[0], material.emissiveFactor[1], material.emissiveFactor[2]};
         sceneMaterial.thinTransmission = material.thinTransmission;
         sceneMaterial.transmissionFactor = material.transmissionFactor;
         sceneMaterial.transmissionTint = {material.transmissionTint[0], material.transmissionTint[1],
@@ -94,7 +99,12 @@ SceneMesh ConvertToSceneMesh(const GltfMeshData& mesh)
         sceneMaterial.alphaMask = material.alphaMask;
         sceneMaterial.doubleSided = material.doubleSided;
         sceneMaterial.alphaCutoff = material.alphaCutoff;
+        sceneMaterial.specularGlossiness = material.specularGlossiness;
+        sceneMaterial.specularFactor = material.specularFactor;
+        sceneMaterial.glossinessFactor = material.glossinessFactor;
+        sceneMaterial.specularGlossinessTexIndex = material.specularGlossinessTexIndex;
         sceneMesh.materials.push_back(std::move(sceneMaterial));
+        sceneMesh.materialNames.push_back(material.name);
     }
 
     sceneMesh.textures.reserve(mesh.textures.size());
@@ -358,10 +368,15 @@ const char* GltfGridBenchmarkScene::Name() const
 
 void GltfGridBenchmarkScene::Load()
 {
+    LoadWithProgress({});
+}
+
+void GltfGridBenchmarkScene::LoadWithProgress(const std::function<void(int)>& reportProgress)
+{
     if (m_assetDesc.path != nullptr)
     {
         GltfMeshData gltfMesh;
-        const bool loaded = LoadGltfMesh(ResolveGltfAssetPath(m_assetDesc.path), gltfMesh);
+        const bool loaded = LoadGltfMesh(ResolveGltfAssetPath(m_assetDesc.path), gltfMesh, nullptr, reportProgress);
         assert(loaded);
         if (loaded)
         {
@@ -576,15 +591,30 @@ const char* GltfObjectViewerScene::Name() const
 
 void GltfObjectViewerScene::Load()
 {
+    LoadWithProgress({});
+}
+
+void GltfObjectViewerScene::LoadWithProgress(const std::function<void(int)>& reportProgress)
+{
     if (m_assetDesc.path != nullptr)
     {
         GltfMeshData gltfMesh;
-        const bool loaded = LoadGltfMesh(ResolveGltfAssetPath(m_assetDesc.path), gltfMesh);
-        assert(loaded);
-        if (loaded)
+        std::vector<GltfImportDiagnostic> diagnostics;
+        const std::string path = ResolveGltfAssetPath(m_assetDesc.path);
+        if (!LoadGltfMesh(path, gltfMesh, &diagnostics, reportProgress))
         {
-            m_mesh = ConvertToSceneMesh(gltfMesh);
+            std::string message = "Failed to load glTF viewer model: " + path;
+            for (const GltfImportDiagnostic& diagnostic : diagnostics)
+            {
+                if (diagnostic.severity == GltfDiagnosticSeverity::Error)
+                {
+                    message += "\n" + diagnostic.location + ": " + diagnostic.message;
+                    break;
+                }
+            }
+            throw std::runtime_error(message);
         }
+        m_mesh = ConvertToSceneMesh(gltfMesh);
     }
     assert(!m_mesh.vertices.empty());
     m_scene.mesh = &m_mesh;
@@ -593,8 +623,19 @@ void GltfObjectViewerScene::Load()
 
 void GltfObjectViewerScene::Reset()
 {
-    m_scene.camera.rot = {0.0f, 0.0f, 0.0f};
-    m_scene.camera.fov = 60.0f;
+    m_scene.instances.resize(1);
+    auto& instance = m_scene.instances[0];
+    instance.materialId = 0;
+
+    if (m_assetDesc.viewerCamera != nullptr)
+    {
+        m_scene.camera = *m_assetDesc.viewerCamera;
+        XMStoreFloat4x4(&instance.world, XMMatrixIdentity());
+        instance.prevWorld = instance.world;
+        return;
+    }
+
+    m_scene.camera = {};
 
     // Compute mesh bounds and derive auto camera distance
     const MeshBounds bounds = ComputeMeshBounds(m_mesh);
@@ -612,7 +653,6 @@ void GltfObjectViewerScene::Reset()
     m_scene.camera.pos = {0.0f, 0.0f, -distance};
 
     // Center instance at bounds center so the model is viewed around its origin
-    m_scene.instances.resize(1);
     DirectX::XMVECTOR vCenter = DirectX::XMVectorScale(
         DirectX::XMVectorAdd(XMLoadFloat3(&bounds.min), XMLoadFloat3(&bounds.max)), 0.5f);
     XMFLOAT3 center;
@@ -621,9 +661,8 @@ void GltfObjectViewerScene::Reset()
                                XMMatrixTranslation(-center.x * displayScale,
                                                    -center.y * displayScale,
                                                    -center.z * displayScale);
-    XMStoreFloat4x4(&m_scene.instances[0].world, XMMatrixTranspose(transform));
-    m_scene.instances[0].prevWorld = m_scene.instances[0].world;
-    m_scene.instances[0].materialId = 0;
+    XMStoreFloat4x4(&instance.world, XMMatrixTranspose(transform));
+    instance.prevWorld = instance.world;
 }
 
 void GltfObjectViewerScene::Update(float deltaTime, const SampleSceneUpdateContext& context)

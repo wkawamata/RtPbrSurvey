@@ -317,6 +317,23 @@ void DrawEvaluationCasesWindow(RtPbrSurveyApp& app, EvaluationCaseScope scope)
         ImGui::TextDisabled(scope == EvaluationCaseScope::AllScenes ? "No evaluation cases."
                                                                     : "No evaluation cases for this scene.");
     }
+    else if (app.m_selectedEvaluationStateIndex >= 0 &&
+             states[static_cast<size_t>(app.m_selectedEvaluationStateIndex)].bundled)
+    {
+        const RtPbrSurvey::EvaluationState& bundled = states[static_cast<size_t>(app.m_selectedEvaluationStateIndex)];
+        ImGui::SeparatorText("Selected Case");
+        ImGui::TextUnformatted(bundled.name.c_str());
+        ImGui::Text("Scene: %s", bundled.sceneName.c_str());
+        if (!bundled.comment.empty())
+        {
+            ImGui::TextWrapped("%s", bundled.comment.c_str());
+        }
+        if (ImGui::Button(scope == EvaluationCaseScope::AllScenes ? "Open Scene" : "Restore Case"))
+        {
+            app.m_pendingEvaluationRestore = bundled;
+        }
+        ImGui::TextDisabled("Bundled case. Restore it and use Save as New Case to edit a local copy.");
+    }
     else if (app.m_selectedEvaluationStateIndex >= 0)
     {
         const size_t selectedIndex = static_cast<size_t>(app.m_selectedEvaluationStateIndex);

@@ -67,7 +67,14 @@
 #include "Renderer/DiffuseEnvironmentVisibilityPass.h"
 #include "Shared/DiffuseEnvironmentVisibility.h"
 #include "Renderer/DebugLinePass.h"
+#include "Renderer/ParticleRenderPass.h"
+#ifdef RTPBRSURVEY_WATER_SURFACE
+#include "Renderer/fluid/WaterSurfacePass.h"
+#include "Renderer/fluid/WaterMeshPass.h"
+#endif
 #include "Renderer/ProceduralGridPass.h"
+#include "Shared/ParticleData.h"
+#include "Renderer/SvgfDenoiserPass.h"
 #include "Runtime/DebugLine.h"
 #include "Renderer/RayReconstructionSupport.h"
 #include "Renderer/TemporalUpscalerSupport.h"
@@ -196,6 +203,22 @@ public:
         bool diffuseIblEnabled = true;
         bool specularIblEnabled = true;
         bool emissiveEnabled = true;
+        float emissiveMultiplier = 1.0f;
+        // Per-scene emissive calibration by material name. Empty unless a
+        // scene preset or config declares overrides; names that do not
+        // resolve against the loaded scene are ignored.
+        struct EmissiveOverride
+        {
+            std::string materialName;
+            float emissiveFactor[3] = {1.0f, 1.0f, 1.0f};
+            float emissiveScale = 1.0f;
+            // When non-empty, the emissive texture is borrowed from the
+            // named material instead of the material's own. A material
+            // without an emissive texture emits nothing in this renderer,
+            // so a textureless material can only gain emission this way.
+            std::string emissiveTextureFromMaterial;
+        };
+        std::vector<EmissiveOverride> emissiveOverrides;
         float iblDebugMip = 0.0f;
         float iblDebugExposure = 0.25f;
     };
@@ -221,7 +244,7 @@ public:
 
     struct ToneMapParams
     {
-        int operatorIndex = 0; // 0: None, 1: Reinhard, 2: ACES
+        int operatorIndex = 0; // 0: None, 1: Reinhard, 2: ACES, 3: ACES RRT/ODT
         float exposure = 1.0f;
         float paperWhiteNits = 300.0f;
         float maxDisplayNits = 1000.0f;
@@ -312,11 +335,17 @@ public:
         bool accumulate = true;
         UINT samplesPerFrame = 1;
         bool pixelCenterPrimary = false;
+        bool resetSamplingSequenceOnCameraMotion = false;
         bool denoiserDistanceDiagnostics = false;
         bool nrdPreview = false;
         Engine::PathTracingReconstructionBackend reconstructionBackend =
             Engine::PathTracingReconstructionBackend::Legacy;
         bool reconstructionDiagnostics = false;
+        // Built-in SVGF backend parameters (Phase 1: combined radiance).
+        UINT svgfHistoryCap = 32;
+        UINT svgfIterations = 5;
+        float svgfSigmaLuminance = 4.0f;
+        Engine::TemporalUpscalerQualityMode rrQualityMode = Engine::TemporalUpscalerQualityMode::Native;
         bool rrContinuous = false;
         bool rrThinExperiment = false;
         bool rrSmoothVolumeExperiment = false;
@@ -331,7 +360,10 @@ public:
         UINT environmentSamplingMode = 0;
         UINT emissiveSamplingMode = 0;
         bool emissiveEnabled = true;
+        float throughputThreshold = 0.0f;
         bool russianRouletteEnabled = false;
+        bool russianRouletteRtxgi = false;
+        bool russianRouletteLuminanceEarly = false;
         PathTracingDebugOutput debugOutput = PathTracingDebugOutput::Radiance;
     };
 
@@ -354,6 +386,7 @@ public:
         UINT frameSampleIndex = 0;
         bool historyValid = false;
         bool accumulationPaused = false;
+        bool stepPending = false;
         PathTracingResetReason lastResetReason = PathTracingResetReason::Initial;
 
         const char* ResetReasonText() const;
@@ -373,6 +406,9 @@ public:
         bool rrRetainedOutputVerified = false;
         uint64_t rrInputFrameId = 0;
         uint64_t rrCompletedCount = 0;
+        uint64_t rrHistoryOutputCount = 0;
+        uint64_t nrdHistoryFrameCount = 0;
+        uint64_t svgfHistoryFrameCount = 0;
         uint64_t rrContinuousCount = 0;
         uint64_t rrResetCount = 0;
         uint64_t rrCancelledCount = 0;
@@ -485,12 +521,63 @@ public:
     bool GeometryInstancingEnabled() const { return m_geometryInstancing; }
     void SetConstantGBufferBenchmark(bool enabled) { m_constantGBufferBenchmark = enabled; }
     void SetVSyncEnabled(bool enabled) { m_vSyncEnabled = enabled; }
+    void SetPresentTearingEnabled(bool enabled) { m_graphicsDevice.SetPresentTearingEnabled(enabled); }
     bool VSyncEnabled() const { return m_vSyncEnabled; }
     bool TearingSupported() const { return m_graphicsDevice.TearingSupported(); }
+    uint64_t RrImagesPresented() const { return m_rrImagesPresented; }
+    bool LastPresentUsedRr() const { return m_lastPresentUsedRr; }
     UINT LastPresentInterval() const { return m_graphicsDevice.LastPresentInterval(); }
     UINT LastPresentFlags() const { return m_graphicsDevice.LastPresentFlags(); }
     void Shutdown();
     void SetScene(const Scene& scene);
+    // Replaces the particle system rendered by the particle pass. The
+    // upload is recorded on an internal command list and waited on, so
+    // this is a scene-load-time call, not a per-frame one.
+    void SetParticleSystem(const RtPbrSurvey::ParticleSystemSettings& settings);
+    using ParticleGpuProducer = std::function<void(ID3D12GraphicsCommandList&, ID3D12Resource&, ID3D12Resource&, UINT)>;
+    void SetParticleGpuProducer(ParticleGpuProducer producer);
+    void SetParticleCells(bool enabled) { m_particleCells = enabled; }
+    void SetParticleArrows(bool enabled, float width = 2.0f, bool depthTest = true,
+                           float lengthScale = 1.0f, float maxLength = 0.0f)
+    {
+        m_particleArrows = enabled;
+        m_particleArrowWidth = width;
+        m_particleArrowDepthTest = depthTest;
+        m_particleArrowLengthScale = lengthScale;
+        m_particleArrowMaxLength = maxLength;
+    }
+#ifdef RTPBRSURVEY_WATER_SURFACE
+    struct FluidDebugGlyph
+    {
+        bool enabled = false;
+        UINT capacity = 0;
+        std::uint64_t dataVersion = 0;
+        Engine::ParticleDrawDesc draw;
+    };
+    static constexpr UINT FluidDebugGlyphCount = 9;
+    using FluidStepProducer = std::function<bool(ID3D12GraphicsCommandList&)>;
+    using FluidDebugProducer = std::function<void(UINT, ID3D12GraphicsCommandList&, ID3D12Resource&, ID3D12Resource&, UINT)>;
+    void SetFluidGpuProducers(FluidStepProducer step, FluidDebugProducer debug);
+    void SetFluidDebugGlyphs(const std::array<FluidDebugGlyph, FluidDebugGlyphCount>& glyphs, bool depthTest);
+    // Blocking readback for CLI validation only. No readback in normal rendering.
+    std::optional<UINT> ReadFluidDebugInstanceCount(UINT field);
+    std::optional<Engine::WaterMeshValidation> ReadWaterMeshValidation();
+    UINT FluidDebugGlyphCapacity(UINT field) const { return m_fluidDebugPasses.at(field).Capacity(); }
+    bool SupportsFluidDebugPresentation() const;
+    void SetWaterMeshSettings(const Engine::WaterMeshSettings& settings);
+    void SetWaterDensityDebug(const Engine::WaterDensityDebugDesc& desc, const Engine::ProceduralGridDesc& grid)
+    {
+        m_waterDensityDebug = desc;
+        m_waterDensityGrid = grid;
+    }
+    void SetWaterSurfaceEnabled(bool enabled) { m_waterSurfaceEnabled = enabled; }
+    void SetWaterPathTracingEnabled(bool enabled, bool dirty)
+    {
+        m_waterMeshDirty |= dirty || enabled != m_waterPathTracingEnabled;
+        m_waterPathTracingEnabled = enabled;
+    }
+#endif
+    void SetProceduralGridSettings(const Engine::ProceduralGridDesc& settings) { m_proceduralGridSettings = settings; }
     void SetCamera(const CameraState& camera);
 #ifdef RTPBRSURVEY_NRD_SDK_DIAGNOSTICS
     void SetNrdContinuousCameraHistory(bool enabled);
@@ -521,6 +608,7 @@ public:
     void SetUpdateHandler(UpdateHandler handler);
     void SetNonblockingFrameAcquisition(bool enabled) { m_nonblockingFrameAcquisition = enabled; }
     bool AcquireFrameResources(bool wait = false);
+    void ApplyPendingParticleSettings();
     uint64_t FrameAcquisitionDeferrals() const { return m_frameAcquisitionDeferrals; }
     uint64_t FrameAcquisitionPolls() const { return m_frameAcquisitionPolls; }
     uint64_t FrameAcquisitionFallbackWaits() const { return m_frameAcquisitionFallbackWaits; }
@@ -529,7 +617,10 @@ public:
     void SetRrSafeInputs(bool enabled) { m_rrSafeInputs = enabled; }
     void SetRrChainedSchedule(bool enabled) { m_rrChainedSchedule = enabled; }
     void SetRrSeparateCompletionFence(bool enabled) { m_rrSeparateCompletionFence = enabled; }
+    void SetPathTracingClassifiedShadows(bool enabled) { m_pathTracingClassifiedShadows = enabled; }
+    void SetPathTracingClassifiedPathRays(bool enabled) { m_pathTracingClassifiedPathRays = enabled; }
     void SetRrVerifiedPresent(bool enabled) { m_rrVerifiedPresent = enabled; }
+    bool HasPendingVerifiedRrFrame() const;
     bool WaitForVerifiedRrProduction();
     void SetRrRecoveryFault(Engine::RrRecoveryFault fault)
     {
@@ -550,6 +641,7 @@ public:
     const PathTracingRuntimeState& GetPathTracingRuntimeState() const { return m_pathTracingRuntimeState; }
     void ResetPathTracingAccumulation();
     void SetPathTracingAccumulationPaused(bool paused);
+    void StepPathTracingFrame();
     void ResetHybridReflectionHistoryForDiagnostics();
     void SetMaterialParams(UINT materialIndex, const MaterialParams& params);
     void SetRenderingPath(RenderingPath renderingPath);
@@ -635,9 +727,9 @@ public:
     const SpecularDebugLineSettings& GetSpecularDebugLineSettings() const { return m_specularDebugLineSettings; }
     RtPbrSurvey::DebugLineHandle AddDebugLine(const RtPbrSurvey::DebugLineDesc& desc);
     bool UpdateDebugLine(RtPbrSurvey::DebugLineHandle handle, const RtPbrSurvey::DebugLineDesc& desc);
+    void SetCompositeDebugLinesAfterToneMap(bool enabled) { m_compositeDebugLinesAfterToneMap = enabled; }
     void RemoveDebugLine(RtPbrSurvey::DebugLineHandle handle);
     void ClearDebugLines();
-    void SetProceduralGridSettings(const Engine::ProceduralGridDesc& settings) { m_proceduralGridSettings = settings; }
 
 private:
     static constexpr UINT kFrameCount = kSwapChainBufferCount;
@@ -779,6 +871,8 @@ private:
             static constexpr const char* NrdAdmission = "NrdAdmission";
             static constexpr const char* NrdRelax = "NrdRelax";
             static constexpr const char* NrdComposition = "NrdComposition";
+            static constexpr const char* SvgfTemporal = "SvgfTemporal";
+            static constexpr const char* SvgfAtrous = "SvgfAtrous";
             static constexpr const char* DepthPrePass = "DepthPrePass";
             static constexpr const char* GBuffer = "GBuffer";
             static constexpr const char* Forward = "Forward";
@@ -800,6 +894,10 @@ private:
             static constexpr const char* GBufferDebug = "GBufferDebug";
             static constexpr const char* ShadowMaskDebug = "ShadowMaskDebug";
             static constexpr const char* DebugLine = "DebugLine";
+            static constexpr const char* Particle = "Particle";
+            static constexpr const char* FluidSimulation = "FluidSimulation";
+            static constexpr const char* FluidDebugPresentation = "FluidDebugPresentation";
+            static constexpr const char* ProceduralGrid = "ProceduralGrid";
             static constexpr const char* HybridReflection = "HybridReflection";
             static constexpr const char* ReflectionRayHitDebug = "ReflectionRayHitDebug";
             static constexpr const char* RayQueryShadow = "RayQueryShadow";
@@ -828,7 +926,7 @@ private:
     using Op = PassKeyNames::Operation;
     using ConstName = PassKeyNames::Constants;
 
-    static constexpr UINT kTextureDescriptorCapacity = 256;
+    static constexpr UINT kTextureDescriptorCapacity = 512;
     static constexpr DXGI_FORMAT kBackBufferFormat = kSwapChainFormat;
 
     static constexpr UINT kInstanceBufferCount = kFrameCount;
@@ -1234,6 +1332,7 @@ private:
     {
         return Engine::ResolveSceneViewport(m_sceneViewport, m_width, m_height);
     }
+    Engine::TemporalUpscalerQualityMode m_ptRrRenderQuality = Engine::TemporalUpscalerQualityMode::Native;
     UINT m_renderWidth = 0;
     UINT m_renderHeight = 0;
     float m_aspectRatio = 0.0f;
@@ -1341,6 +1440,8 @@ private:
 
     StagedDescriptorAllocator m_stageAllocator;
 
+    bool m_pathTracingClassifiedShadows = false;
+    bool m_pathTracingClassifiedPathRays = false;
     Engine::AccelerationStructureResources m_accelerationStructures;
 
     ComPtr<ID3D12RootSignature> m_rootSignature;
@@ -1397,6 +1498,8 @@ private:
     ComPtr<ID3D12PipelineState> m_hybridReflectionPipeline;
     ComPtr<ID3D12PipelineState> m_pathTracingPipeline;
     ComPtr<ID3D12PipelineState> m_pathTracingThinShadowPipeline;
+    ComPtr<ID3D12PipelineState> m_pathTracingNativePipeline;
+    ComPtr<ID3D12PipelineState> m_pathTracingNativeThinShadowPipeline;
     ComPtr<ID3D12PipelineState> m_rayQueryShadowPipeline;
     ComPtr<ID3D12PipelineState> m_specularDebugRayQueryPipeline;
     ComPtr<ID3D12PipelineState> m_rayQueryTlasDebugPipeline;
@@ -1420,6 +1523,9 @@ private:
     PathTracingSettings m_pathTracingSettings;
     PathTracingRuntimeState m_pathTracingRuntimeState;
     bool m_pathTracingHistoryClearRequired = true;
+    bool m_ptGuidesCurrent = false;
+    bool m_ptNrdOnlyGuidesCurrent = false;
+    bool m_ptRrDistanceGuidesCurrent = false;
     bool m_pathTracingFrameAdvance = true;
     bool m_pathTracingSampleCommitPending = false;
     uint64_t m_pathTracingProductionFrameId = 0;
@@ -1451,8 +1557,41 @@ private:
     Engine::StreamlineEvaluateResult m_temporalUpscalerLastEvaluateResult;
     Engine::ToneMapPass m_toneMapPass;
     Engine::DebugLinePass m_debugLinePass;
+    Engine::ParticleRenderPass m_particlePass;
+#ifdef RTPBRSURVEY_WATER_SURFACE
+    Engine::WaterSurfacePass m_waterSurface;
+    bool m_waterSurfaceEnabled = false;
+    Engine::WaterMeshPass m_waterMesh;
+    Engine::ParticleRenderPass m_waterDensityPass;
+    Engine::WaterDensityDebugDesc m_waterDensityDebug;
+    Engine::WaterDensityDebugDesc m_waterDensityCache;
+    FluidStepProducer m_fluidStepProducer;
+    FluidDebugProducer m_fluidDebugProducer;
+    std::array<FluidDebugGlyph, FluidDebugGlyphCount> m_fluidDebugGlyphs;
+    std::array<Engine::ParticleRenderPass, FluidDebugGlyphCount> m_fluidDebugPasses;
+    std::array<std::uint64_t, FluidDebugGlyphCount> m_fluidDebugVersions{};
+    std::array<bool, FluidDebugGlyphCount> m_fluidDebugValid{};
+    bool m_fluidDebugDepthTest = true;
+    bool m_fluidSnapshotValid = false;
+    bool m_waterDensityDebugValid = false;
+    Engine::ProceduralGridDesc m_waterDensityGrid;
+    bool m_waterPathTracingEnabled = false;
+    bool m_waterMeshDirty = true;
+#endif
+    ParticleGpuProducer m_particleGpuProducer;
+    RtPbrSurvey::ParticleSystemSettings m_particleSettings;
+    bool m_particleSettingsDirty = false;
+    bool m_particleArrows = false;
+    bool m_particleCells = false;
+    bool m_particleArrowDepthTest = true;
+    float m_particleArrowWidth = 2.0f;
+    float m_particleArrowLengthScale = 1.0f;
+    float m_particleArrowMaxLength = 0.0f;
     Engine::ProceduralGridPass m_proceduralGridPass;
     Engine::ProceduralGridDesc m_proceduralGridSettings;
+    Engine::SvgfDenoiserPass m_svgfDenoiser;
+    bool m_svgfOutputValid = false;
+    uint64_t m_svgfHistoryFrameCount = 0;
 
     ComPtr<ID3D12GraphicsCommandList> m_commandList;
     UINT m_rtvDescriptorSize;
@@ -1466,6 +1605,12 @@ private:
     Engine::ReflectionHdrDiagnosticRoi m_reflectionHdrDiagnosticRoi;
     Engine::ReflectionHdrDiagnosticCapture m_reflectionHdrDiagnosticCapture;
     std::optional<Engine::ReflectionHdrDiagnosticFrame> m_reflectionHdrDiagnosticFrame;
+    struct PreToneMapCaptureSource
+    {
+        const char* resourceName = nullptr;
+        ID3D12Resource* resource = nullptr;
+        bool normalizeAccumulation = false;
+    };
     struct PendingScreenshotCapture
     {
 #ifdef RTPBRSURVEY_RR_CONVERSION_DIAGNOSTICS
@@ -1481,6 +1626,8 @@ private:
     };
     Engine::ScreenshotRequestQueue m_screenshotRequestQueue;
     std::array<PendingScreenshotCapture, 2> m_screenshotCaptures;
+    PreToneMapCaptureSource m_screenshotPreToneMapSource = {};
+    bool m_resolveNrdScreenshotSourceAtExecution = false;
     UINT64 m_screenshotCaptureSequence = 0;
     UINT64 m_mp4ReadbackAllocations = 0;
     UINT64 m_mp4ReadbackReuses = 0;
@@ -1523,6 +1670,7 @@ private:
 
     Engine::Scene m_scene;
     std::vector<Engine::Material> m_materialData;
+    std::vector<Engine::EmissiveMaterialOverride> m_resolvedEmissiveOverrides;
     LightingParams m_lightingParams;
     ShadowSettings m_shadowSettings;
     HybridReflectionSettings m_hybridReflectionSettings;
@@ -1547,7 +1695,7 @@ private:
     uint64_t m_emissiveTriangleVersion = 0;
     std::string m_emissiveTableStatus = "not-built";
     std::vector<Engine::SceneMesh::Range> m_sceneMeshRanges;
-    std::vector<Engine::AccelerationStructureGeometry> m_accelerationStructureGeometries;
+    std::vector<Engine::AccelerationStructureMesh> m_accelerationStructureMeshes;
     mutable std::vector<Engine::SceneGeometryInstanceDraw> m_sceneGeometryDraws;
 
     UINT m_sceneTextureCount = 0;
@@ -1644,6 +1792,9 @@ private:
     bool m_rrChainedSchedule = false;
     bool m_rrSeparateCompletionFence = false;
     bool m_rrVerifiedPresent = false;
+    uint64_t m_lastPresentedRrImage = 0;
+    uint64_t m_rrImagesPresented = 0;
+    bool m_lastPresentUsedRr = false;
 #ifdef RTPBRSURVEY_RR_CONVERSION_DIAGNOSTICS
     ComPtr<ID3D12Fence> m_rrCompletionFence;
     uint64_t m_rrCompletionFenceValue = 0;
@@ -1911,6 +2062,8 @@ private:
         ShaderBytecode hybridReflection;
         ShaderBytecode pathTracing;
         ShaderBytecode pathTracingThinShadows;
+        ShaderBytecode pathTracingNative;
+        ShaderBytecode pathTracingNativeThinShadows;
         ShaderBytecode proceduralEnv;
         ShaderBytecode rayQueryShadow;
         ShaderBytecode specularDebugRayQuery;
@@ -1967,6 +2120,7 @@ private:
     void CreateSceneMaterialResources();
     void CreateInstanceBuffers();
     void UpdateEmissiveTriangleBuffer();
+    void ResolveEmissiveOverrides();
     void BuildAccelerationStructures();
     void RebuildAccelerationStructures();
     void ReleaseSceneResources();
@@ -2060,13 +2214,16 @@ private:
     void RegisterResourceResolvers();
     Engine::TemporalUpscalerFrameConstants MakeStreamlineFrameConstants() const;
     Engine::RayReconstructionFrameConstants MakeRayReconstructionFrameConstants() const;
-    void ResolveRenderDimensions(UINT outputWidth, UINT outputHeight, UINT& renderWidth, UINT& renderHeight) const;
+    Engine::TemporalUpscalerQualityMode RequestedPtRrRenderQuality() const;
+    void RequestResizeForPtRrQualityChange(Engine::TemporalUpscalerQualityMode previousQuality);
+    void ResolveRenderDimensions(UINT outputWidth, UINT outputHeight, UINT& renderWidth, UINT& renderHeight);
     void UpdateRenderDimensions();
     bool IsTemporalJitterEnabled() const;
     bool IsPtRrFrameJitterEnabled() const;
     bool ShouldRunTemporalUpscaler() const;
     bool ShouldRunRayReconstruction() const;
     D3D12_GPU_DESCRIPTOR_HANDLE ResolveToneMapSceneColorSrv() const;
+    PreToneMapCaptureSource ResolvePreToneMapCaptureSource() const;
     Engine::NrdRelaxPresentationStatus ResolvePathTracingNrdPresentation() const;
     Engine::PathTracingReconstructionPresentation ResolvePathTracingReconstructionPresentation() const;
     Engine::PathTracingReconstructionPlan MakePathTracingReconstructionPlan() const;
@@ -2090,7 +2247,7 @@ private:
     DescriptorKey DescriptorId(const std::string& name);
     RenderPass MakeClearPass();
     RenderPass MakePathTracingHistoryClearPass();
-    RenderPass MakePathTracingPass();
+    RenderPass MakePathTracingPass(bool writeGuides, bool writeNrdOnlyGuides);
     RenderPass MakeNrdConversionPass();
     RenderPass MakeRrConversionPass();
     RenderPass MakePtRrValidationPass();
@@ -2099,6 +2256,8 @@ private:
     RenderPass MakeNrdAdmissionPass();
     RenderPass MakeNrdRelaxPass();
     RenderPass MakeNrdCompositionPass();
+    RenderPass MakeSvgfTemporalPass();
+    RenderPass MakeSvgfAtrousPass();
     RenderPass MakeDepthPrePass();
     RenderPass MakeGBufferPass();
     RenderPass MakeHybridReflectionPass();
@@ -2126,7 +2285,15 @@ private:
     RenderPass MakeGBufferDebugPass();
     RenderPass MakeReflectionRayHitDebugPass();
     RenderPass MakeShadowMaskDebugPass();
-    RenderPass MakeDebugLinePass();
+    RenderPass MakeDebugLinePass(bool presentation = false);
+    bool CanCompositeDebugLinesAfterToneMap() const;
+    bool m_compositeDebugLinesAfterToneMap = false;
+    RenderPass MakeParticlePass();
+#ifdef RTPBRSURVEY_WATER_SURFACE
+    bool HasFluidDebugDisplay() const;
+    RenderPass MakeFluidSimulationPass();
+    RenderPass MakeFluidDebugPresentationPass();
+#endif
     RenderPass MakeProceduralGridPass();
     RenderPass MakeImGuiPass();
     RenderPass MakeScreenshotPass();
@@ -2205,12 +2372,22 @@ private:
     void ExecuteNrdAdmissionPass(const RenderPass& pass);
     void ExecuteNrdRelaxPass(const RenderPass& pass);
     void ExecuteNrdCompositionPass(const RenderPass& pass);
+    void ExecuteSvgfTemporalPass(const RenderPass& pass);
+    void ExecuteSvgfAtrousPass(const RenderPass& pass);
+    Engine::SvgfDenoiserInputs MakeSvgfDenoiserInputs() const;
+    Engine::SvgfDenoiserSettings MakeSvgfDenoiserSettings() const;
+    void RestoreDescriptorHeapAfterSvgf();
     void ExecutePathTracingPass(const RenderPass& pass);
+    static bool IsPtNrdOnlyGuide(std::string_view name);
+    static bool IsPtGuide(std::string_view name);
+    bool ShouldWritePtGuides(const Engine::PathTracingReconstructionPlan& plan) const;
+    bool ShouldWritePtNrdOnlyGuides(const Engine::PathTracingReconstructionPlan& plan) const;
     Engine::PathTracingInputResources GetPathTracingReconstructionResources() const;
     static UINT GetPathTracingGuideIndex(Engine::PathTracingInputSignal signal);
     bool CanPreservePtRrCameraHistory(const CameraState& camera) const;
     void InvalidatePathTracingHistory(PathTracingResetReason reason, bool preserveNrdCameraHistory = false,
                                      bool preserveRrCameraHistory = false);
+    bool ShouldAdvancePathTracingFrame() const;
     void CommitPathTracingFrame();
     void ExecuteDepthPrePass(const RenderPass& pass);
     void ExecuteGBufferPass(const RenderPass& pass);
@@ -2239,6 +2416,11 @@ private:
     void ExecuteReflectionRayHitDebugPass(const RenderPass& pass);
     void ExecuteShadowMaskDebugPass(const RenderPass& pass);
     void ExecuteDebugLinePass(const RenderPass& pass);
+    void ExecuteParticlePass(const RenderPass& pass);
+#ifdef RTPBRSURVEY_WATER_SURFACE
+    void ExecuteFluidSimulationPass(const RenderPass& pass);
+    void ExecuteFluidDebugPresentationPass(const RenderPass& pass);
+#endif
     void ExecuteProceduralGridPass(const RenderPass& pass);
     void ExecuteImGuiPass(const RenderPass& pass);
     void ExecuteScreenshotPass(const RenderPass& pass);
@@ -2261,7 +2443,7 @@ private:
 
     void ApplyResize(UINT width, UINT height);
 
-    void WaitForGpu();
+    void WaitForGpu(bool logShutdownDrain = false);
     UINT64 MoveToNextFrame();
     void FlushGpu();
 

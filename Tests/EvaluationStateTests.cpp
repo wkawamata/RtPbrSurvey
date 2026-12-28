@@ -145,6 +145,36 @@ bool TestStoreSavesAndLoadsEvaluationStates()
     passed &= Check(restored.Load(&error), "evaluation store loads the saved JSON file");
     passed &= Check(restored.States().size() == 1 && restored.States()[0].name == state.name,
                     "saved UTF-8 state is restored");
+
+    const std::string bundledPath = path + ".bundled.json";
+    RtPbrSurvey::EvaluationStateStore bundled;
+    bundled.SetPath(bundledPath);
+    RtPbrSurvey::EvaluationState duplicate = state;
+    duplicate.comment = "Bundled comment";
+    RtPbrSurvey::EvaluationState another = state;
+    another.name = "Bistro Startup";
+    bundled.States() = {duplicate, another};
+    passed &= Check(bundled.Save(&error), "bundled fixture is saved");
+
+    passed &= Check(restored.LoadBundled(bundledPath, &error), "bundled cases load beside local cases");
+    const auto& cases = restored.States();
+    passed &= Check(cases.size() == 2 && cases[0].name == state.name && cases[0].comment.empty() &&
+                        !cases[0].bundled,
+                    "the local case takes precedence over a bundled case with the same name");
+    passed &= Check(cases.size() == 2 && cases[1].name == another.name && cases[1].bundled &&
+                        cases[1].id != cases[0].id,
+                    "the bundled case gets a distinct runtime ID");
+    passed &= Check(restored.LoadBundled(bundledPath, &error) && cases.size() == 2,
+                    "reloading bundled cases adds no duplicates");
+
+    RtPbrSurvey::EvaluationStateStore localOnly;
+    localOnly.SetPath(path);
+    passed &= Check(restored.Save(&error) && localOnly.Load(&error) && localOnly.States().size() == 1 &&
+                        localOnly.States()[0].id == state.id,
+                    "saving retains the local case and leaves bundled cases out of the local file");
+
+    DeleteFileA(bundledPath.c_str());
+    DeleteFileA((bundledPath + ".tmp").c_str());
     DeleteFileA(path.c_str());
     DeleteFileA((path + ".tmp").c_str());
     return passed;

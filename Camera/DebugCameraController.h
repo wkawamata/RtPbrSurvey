@@ -90,6 +90,7 @@ private:
     bool m_isDragging = false;
     bool m_isMiddleDragging = false;
     bool m_isRightDragging = false;
+    bool m_rightDragMovedCamera = false;
     UINT8 m_primaryDragButton = VK_LBUTTON;
     int m_lastMouseX = 0;
     int m_lastMouseY = 0;

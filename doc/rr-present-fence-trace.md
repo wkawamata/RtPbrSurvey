@@ -6,9 +6,27 @@ for the investigation and subsequent results for the actual findings.
 The opt-in -RrFenceTrace <json> records QPC CPU events, submission/production/epoch
 identity, original fence values, raw GPU timestamps and queue clock calibrations.
 -RrFenceTraceWarmup and -RrFenceTraceSeconds select 1..120 seconds each. It closes
-after the fixed-time observation, drains existing work normally and writes data.
+after the timed observation, drains existing work normally and writes data.
+VerifiedPresent allows a pending frame up to one extra second to reach presentation
+before the observation closes. The trace reports whether a frame was still pending.
 -RrFenceTraceTimingOnly retains the same observation clock/counters without event
 capture, clock calibration or extra GPU boundary queries, for overhead control.
+-RrFenceTraceCalibrateVerifiedGpu adds periodic CPU/GPU clock calibration and
+existing production-packet timestamp endpoints and CPU Present call boundaries to a
+timing-only VerifiedPresent trace.
+Use -DisableVSync -DisablePresentTearing to test interval 0 without ALLOW_TEARING.
+The trace records the final Present interval and flags.
+Completed timing-only traces are flushed to disk before the GPU shutdown drain.
+With -RrCrashLog, shutdown.drain.rr_fence records the pending VerifiedPresent fence,
+the last submitted RR fence and the completed RR fence, in that order.
+If the -RrCrashLog path already exists, use the next numbered filename and emit a warning.
+Existing logs are kept, and the new log records log.path.collision.
+For PT RR, -RrCrashLog samples at most one evaluated packet per second. Its serial
+links rr.packet.evaluate, rr.packet.sdk, rr.packet.execute and rr.packet.fence records.
+The SDK result is the CPU return code. The completed fence records GPU completion
+observed by the host, before output validation or publication.
+The shutdown.fence records distinguish fence event registration from the OS wait
+and report any incomplete fence or device removal before resource retirement.
 -RrFenceTraceCameraMotion translates the camera X by 0.4*sin(elapsed seconds).
 
 No runtime decisions use trace data; Present, Signal, wait and publication ordering
@@ -77,7 +95,7 @@ only that harness's own child. Raw logs and data live under ignored build folder
 
 ## 同じプロセス内でのVSync比較
 
-詳細トレースに -RrFenceTraceVSyncCycle を付けると、計測区間を三等分し、
+詳細トレースに -EnableVSync と -RrFenceTraceVSyncCycle を付けると、計測区間を三等分し、
 VSyncをON→OFF→ONと切り替える。起動時はVSync ON、詳細トレース12秒以上が必要。
 集計の presentSyncSegments は起動時の設定値ではなく、各Presentの実際の
 SyncIntervalで区間を識別する。切替の前後1秒は比較から外す。各区間で
@@ -85,7 +103,7 @@ Present頻度、新規RR画像の採用頻度、CPU側のRR評価APIの時間を
 
 ## 同じプロセス内でのフレーム資源取得の比較
 
-詳細トレースに -RrFenceTraceNonblockingCycle を付けると、VSync ONの
+詳細トレースに -EnableVSync と -RrFenceTraceNonblockingCycle を付けると、VSync ONの
 状態でBlocking→Nonblocking→Blockingを比較できる。12秒以上の詳細
 トレースを指定し、VSync切替オプションとは併用しない。
 保留中の資源取得がある場合は、取得を済ませてから次のモードへ切り替える。

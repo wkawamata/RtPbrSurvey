@@ -13,6 +13,7 @@
 
 #include "Engine/RtPbrSurveyEngine.h"
 #include "Runtime/CaptureSession.h"
+#include "Shared/ParticleData.h"
 #include "Runtime/DebugLine.h"
 #include "Runtime/SceneRendererSettings.h"
 
@@ -49,6 +50,8 @@ namespace RtPbrSurvey
         void RunFrame(const UiRenderHandler& uiRenderHandler, bool advanceFrame = true);
 
         void SetScene(const Scene& scene);
+        void SetParticleSystem(const ParticleSystemSettings& settings);
+        void SetProceduralGridSettings(const Engine::ProceduralGridDesc& settings);
         void SetCamera(const CameraState& camera);
         const CameraState& GetCamera() const;
         // Rebuilds GPU resources for the scene and keeps a visible instance count clamped to the scene.
@@ -89,6 +92,7 @@ namespace RtPbrSurvey
         const RtPbrSurveyEngine::PathTracingRuntimeState& GetPathTracingRuntimeState() const;
         void ResetPathTracingAccumulation();
         void SetPathTracingAccumulationPaused(bool paused);
+        void StepPathTracingFrame();
         void ResetHybridReflectionHistoryForDiagnostics();
         void SetMaterialParams(UINT materialIndex, const RtPbrSurveyEngine::MaterialParams& params);
         void SetRenderingPath(RtPbrSurveyEngine::RenderingPath renderingPath);
@@ -149,7 +153,6 @@ namespace RtPbrSurvey
         bool UpdateDebugLine(DebugLineHandle handle, const DebugLineDesc& desc);
         void RemoveDebugLine(DebugLineHandle handle);
         void ClearDebugLines();
-        void SetProceduralGridSettings(const Engine::ProceduralGridDesc& settings);
 
         RtPbrSurveyEngine& EngineForDebugTools();
         const RtPbrSurveyEngine& EngineForDebugTools() const;

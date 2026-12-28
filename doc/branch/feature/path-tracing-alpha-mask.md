@@ -42,10 +42,14 @@ NonUniformResourceIndexを揃える。
 
 ## NRD
 
-MASKのNRD品質は未認定のため、要求時は
-`Native fallback: alpha MASK is not qualified for NRD` を表示する。
-実行グラフ・conversion・evaluate準備を全て止め、履歴をresetし、Native PTを表示する。
-MASKシーンのdistance diagnosticsも未使用とする。通常の両面材質だけなら既存distance queryを使う。
+当初はMASKのNRD品質が未認定のため、要求時は
+`Native fallback: alpha MASK is not qualified for NRD` を表示し、
+実行グラフ・conversion・evaluate準備を全て止め、履歴をresetしてNative PTを表示していた。
+
+その後、透過材なしのscene 41と自動検証を追加し、Alpha Maskだけを理由とする
+表示判定、reconstruction surface、履歴resetの除外を解除した。薄膜透過とvolumeの
+NRD制限は維持する。実機での静止・移動品質認定は
+`Tests/PathTracing/validate_nrd_alpha_mask.py` の結果で判定する。
 
 初回実描画では11ケースが通った後、NRD fallbackの契約で不合格となった。
 表示と可視化側は停止していたが、BuildRenderPassesの診断実行と履歴初期化が薄膜だけを

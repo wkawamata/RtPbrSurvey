@@ -36,7 +36,7 @@ def run(exe, baseline, out, label, vsync, nonblocking, seconds, warmup, timing_o
          '-EnableDlssRayReconstruction','-EnableExperimentalNativeRayReconstruction',
          '-RrFenceTrace',str(folder/'trace.json'),'-RrFenceTraceWarmup',str(warmup),
          '-RrFenceTraceSeconds',str(seconds),'-LogToFile',str(folder/'d3d12.log')]
-    if not vsync: cmd.append('-DisableVSync')
+    cmd.append('-EnableVSync' if vsync else '-DisableVSync')
     if nonblocking: cmd.append('-NonblockingFrameAcquisition')
     if timing_only: cmd.append('-RrFenceTraceTimingOnly')
     if motion: cmd.append('-RrFenceTraceCameraMotion')

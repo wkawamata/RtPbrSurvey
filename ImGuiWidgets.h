@@ -2,6 +2,7 @@
 
 #include "imgui.h"
 #include <algorithm>
+#include <cmath>
 
 namespace ImGuiWidgets
 {
@@ -77,14 +78,38 @@ inline bool SliderFloatWithControls(const char* label,
                                     float delta,
                                     float defaultValue,
                                     const char* format = "%.3f",
-                                    ImGuiSliderFlags flags = 0)
+                                    ImGuiSliderFlags flags = 0,
+                                    bool applyOnRelease = false)
 {
     const float btnW = CalcButtonWidth(">");
     const float totalButtons = btnW * 3.0f;
     const float sliderWidth = BeginSliderControl(label, totalButtons);
 
     ImGui::PushItemWidth(sliderWidth);
-    bool changed = ImGui::SliderFloat("##slider", value, min, max, format, flags);
+    bool changed = false;
+    if (applyOnRelease)
+    {
+        ImGuiStorage* storage = ImGui::GetStateStorage();
+        const ImGuiID draftId = ImGui::GetID("##draft");
+        const ImGuiID editingId = ImGui::GetID("##editing");
+        float draft = storage->GetBool(editingId) ? storage->GetFloat(draftId, *value) : *value;
+        ImGui::SliderFloat("##slider", &draft, min, max, format, flags);
+        const bool editing = ImGui::IsItemActive();
+        storage->SetBool(editingId, editing);
+        if (editing)
+        {
+            storage->SetFloat(draftId, draft);
+        }
+        if (ImGui::IsItemDeactivatedAfterEdit() && draft != *value)
+        {
+            *value = draft;
+            changed = true;
+        }
+    }
+    else
+    {
+        changed = ImGui::SliderFloat("##slider", value, min, max, format, flags);
+    }
     ImGui::PopItemWidth();
 
     ImGui::SameLine(0.0f, 0.0f);
@@ -111,6 +136,20 @@ inline bool SliderFloatWithControls(const char* label,
     DrawSliderControlLabel(label);
     EndSliderControl();
     return changed;
+}
+
+inline bool ExposureEvSlider(float* exposure)
+{
+    constexpr float minEv = -10.0f;
+    const float maxEv = std::log2(1000.0f);
+    float ev = std::log2((std::max)(*exposure, std::exp2(minEv)));
+    if (!SliderFloatWithControls("Exposure (EV)", &ev, minEv, maxEv, 1.0f, 0.0f, "%.2f",
+                                 ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoRoundToFormat))
+    {
+        return false;
+    }
+    *exposure = (std::min)(1000.0f, std::exp2(ev));
+    return true;
 }
 
 inline bool SliderIntWithControls(

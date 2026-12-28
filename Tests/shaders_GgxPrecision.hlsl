@@ -39,7 +39,8 @@ RWStructuredBuffer<SamplingResult> g_results : register(u0);
     result.halfVectorAndDistribution = float4(halfVector, distribution);
     result.reflectedAndPdf = float4(reflected, distribution * 0.25);
     const float roughness = sqrt(alpha);
-    const PathTracingBsdfSample bsdf = SamplePathTracingBsdf(0.8, 1.0, roughness, normal, normal, 0.0, sample);
+    const PathTracingBsdfSample bsdf = SamplePathTracingBsdf(MakePathTracingMetallicRoughness(0.8, 1.0, roughness),
+        normal, normal, 0.0, sample);
     result.brdfAndWeight = float4(bsdf.weight, bsdf.pdf);
     result.normalAndValid = float4(normal, bsdf.valid);
     g_results[id.x] = result;

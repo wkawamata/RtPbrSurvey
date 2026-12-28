@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -10,6 +11,12 @@
 
 namespace RtPbrSurvey
 {
+
+struct SceneFloat2
+{
+    float x = 0.0f;
+    float y = 0.0f;
+};
 
 struct SceneFloat3
 {
@@ -167,6 +174,56 @@ struct SceneTurntable
     float translationPeriodSeconds = 4.0f;
 };
 
+enum class SceneParticleBlendMode : uint8_t
+{
+    Alpha,
+    Additive,
+};
+
+enum class SceneParticleGeneratorKind : uint8_t
+{
+    List,
+    Sphere,
+    Grid,
+};
+
+// One explicit particle for the List generator. Null optionals fall back to
+// the block-level defaults in SceneParticles.
+struct SceneParticleItem
+{
+    SceneFloat3 position = {0.0f, 0.0f, 0.0f};
+    std::optional<SceneFloat2> size;
+    std::optional<float> rotation;
+    std::optional<SceneFloat4> color;
+};
+
+struct SceneParticleGenerator
+{
+    SceneParticleGeneratorKind kind = SceneParticleGeneratorKind::Sphere;
+    // Sphere: uniform samples inside the sphere at center/radius.
+    SceneFloat3 center = {0.0f, 0.0f, 0.0f};
+    float radius = 1.0f;
+    uint32_t count = 0;
+    // Grid: counts[i] cells spaced by spacing[i], centered on center.
+    SceneFloat3 spacing = {0.5f, 0.5f, 0.5f};
+    std::array<uint32_t, 3> counts = {1, 1, 1};
+    // List: explicit particles.
+    std::vector<SceneParticleItem> items;
+};
+
+// Optional billboard particle system rendered by ParticleRenderPass.
+// Simulation is out of scope: this block only declares blend mode,
+// capacity, and the initial (static) particle placement.
+struct SceneParticles
+{
+    SceneParticleBlendMode blendMode = SceneParticleBlendMode::Alpha;
+    uint32_t capacity = 0; // 0 = exactly the generated particle count.
+    std::string texturePath;
+    SceneFloat2 defaultSize = {0.1f, 0.1f};
+    SceneFloat4 defaultColor = {1.0f, 1.0f, 1.0f, 1.0f};
+    SceneParticleGenerator generator;
+};
+
 struct SceneDocument
 {
     static constexpr int kSchemaVersion = 1;
@@ -182,6 +239,7 @@ struct SceneDocument
     SceneCamera camera;
     SceneEnvironment environment;
     std::optional<SceneTurntable> turntable;
+    std::optional<SceneParticles> particles;
 };
 
 // Creates an unsaved document. File I/O, JSON validation, and ID generation belong to later layers.

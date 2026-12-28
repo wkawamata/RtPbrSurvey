@@ -717,7 +717,7 @@ void RtPbrSurveyApp::RunPathTracingHistoryValidation()
                 m_sceneRenderer.ResetPathTracingAccumulation();
                 break;
             case 4:
-                m_sceneRenderer.SetPathTracingAccumulationPaused(false);
+                m_sceneRenderer.StepPathTracingFrame();
                 break;
             case 5:
                 settings.samplesPerFrame = 4;
@@ -747,10 +747,33 @@ void RtPbrSurveyApp::RunPathTracingHistoryValidation()
                 m_sceneRenderer.SetPathTracingAccumulationPaused(false);
                 break;
             case 9:
-                LoadedScene().GetScene().camera.lensShiftX += 0.12f;
-                m_sceneRenderer.SetCamera(LoadedScene().GetScene().camera);
+            {
+                auto& camera = LoadedScene().GetScene().camera;
+                const float originalLensShift = camera.lensShiftX;
+                if (Engine::EffectivePathTracingBackend(settings.reconstructionBackend, settings.nrdPreview) ==
+                    Engine::PathTracingReconstructionBackend::Native)
+                {
+                    settings.resetSamplingSequenceOnCameraMotion = false;
+                    m_sceneRenderer.SetPathTracingSettings(settings);
+                    camera.lensShiftX = originalLensShift + 0.06f;
+                    m_sceneRenderer.SetCamera(camera);
+                    const auto& reset = m_sceneRenderer.GetPathTracingRuntimeState();
+                    if (reset.accumulatedSampleCount != 0 || reset.frameSampleIndex != expectedIndices[8] ||
+                        reset.historyValid)
+                    {
+                        fail("Camera change did not clear accumulation while preserving the sample sequence.");
+                        return;
+                    }
+
+                    // The captured checkpoint compares against a manual reset using the same sequence.
+                    settings.resetSamplingSequenceOnCameraMotion = true;
+                    m_sceneRenderer.SetPathTracingSettings(settings);
+                }
+                camera.lensShiftX = originalLensShift + 0.12f;
+                m_sceneRenderer.SetCamera(camera);
                 m_sceneRenderer.SetPathTracingAccumulationPaused(false);
                 break;
+            }
             case 11:
             {
                 m_lightingParams = m_sceneRenderer.GetLightingParams();
@@ -835,6 +858,24 @@ void RtPbrSurveyApp::RunPathTracingHistoryValidation()
     if (!m_pathTracingHistoryValidationCapturePending)
     {
         const auto& state = m_sceneRenderer.GetPathTracingRuntimeState();
+        if (stage == 4 && m_pathTracingHistoryValidationFrames >= 1 && m_pathTracingHistoryValidationFrames <= 4)
+        {
+            const UINT expected = m_pathTracingHistoryValidationFrames <= 2 ? 1u : 2u;
+            if (!state.accumulationPaused || state.stepPending ||
+                state.accumulatedSampleCount != expected || state.frameSampleIndex != expected)
+            {
+                fail("A paused step must commit exactly one frame and remain paused.");
+                return;
+            }
+            if (m_pathTracingHistoryValidationFrames == 2)
+            {
+                m_sceneRenderer.StepPathTracingFrame();
+            }
+            if (m_pathTracingHistoryValidationFrames == 4)
+            {
+                m_sceneRenderer.SetPathTracingAccumulationPaused(false);
+            }
+        }
         const bool nonAccumulated = stage == 6 || stage == 7;
         const bool holdPaused = stage == 1 || stage == 3;
         bool ready = false;

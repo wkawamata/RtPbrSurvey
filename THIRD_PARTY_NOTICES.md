@@ -27,6 +27,7 @@ Asset licensing is separate from the application source license.
 | Avocado | `Assets/Models/Avocado/` | https://github.com/KhronosGroup/glTF-Sample-Models/tree/main/2.0/Avocado | CC0; see `Assets/Models/Avocado/README.md`. |
 | BoomBox | `Assets/Models/BoomBox/` | https://github.com/KhronosGroup/glTF-Sample-Models/tree/main/2.0/BoomBox | CC0; see `Assets/Models/BoomBox/README.md`. |
 | DamagedHelmet | `Assets/Models/DamagedHelmet/` | https://github.com/KhronosGroup/glTF-Sample-Models/tree/main/2.0/DamagedHelmet | Creative Commons Attribution-NonCommercial; see `Assets/Models/DamagedHelmet/LICENSE.txt`. |
+| Amazon Lumberyard Bistro | `Assets/Models/Bistro/` | [Amazon Lumberyard via NVIDIA ORCA](https://developer.nvidia.com/orca/amazon-lumberyard-bistro) | CC BY 4.0. See the [license notice](Assets/Models/Bistro/LICENSE.txt) and [attribution and changes](Assets/Models/Bistro/README.md). |
 | Lantern | `Assets/Models/Lantern/` | https://github.com/KhronosGroup/glTF-Sample-Models/tree/main/2.0/Lantern | Free sample asset for validation; verify upstream license before paid application distribution. |
 | Sponza | `Assets/Models/Sponza/` | https://github.com/KhronosGroup/glTF-Sample-Models/tree/main/2.0/Sponza | Free sample asset for validation; verify upstream license before paid application distribution. |
 
@@ -60,3 +61,10 @@ glTF tangent frames. Source: https://github.com/mmikk/MikkTSpace, revision
 `3e895b49d05ea07e4c2133156cfa94369e19e409`.
 The license notices are preserved in `third_party/mikktspace/mikktspace.c` and
 `mikktspace.h`. See `third_party/mikktspace/README.rt-pbr.md` for integration notes.
+
+## BakingLab ACES Fit
+
+The ACES RRT/ODT fit in `Shaders/shaders_ToneMap.hlsl` is based on Stephen
+Hill's implementation in [BakingLab](https://github.com/TheRealMJP/BakingLab/blob/master/BakingLab/ACES.hlsl).
+Copyright (c) 2016 MJP. The fit is available under the [MIT License](https://github.com/TheRealMJP/BakingLab/blob/master/LICENSE).
+The same MIT permission and warranty terms are reproduced in [LICENSE](LICENSE).

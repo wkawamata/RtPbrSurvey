@@ -1,8 +1,11 @@
 """Generate alpha coverage fixtures, kept separate from optical transmission."""
 
 import argparse
+import base64
+import copy
 import json
 from pathlib import Path
+import struct
 
 from PIL import Image
 
@@ -63,8 +66,106 @@ def write_alpha_fixture(folder, factor=1, cutoff=.5, mode="MASK", texture=True, 
                      description="目的: alpha coverageと光学透過を区別して確認。左OPAQUE / 中央MASK / 右MASK+透過。\n"
                                  "Alphaは0/64/128/255。cutoff=0.5で下回る部分だけ表面を捨てる。\n"
                                  "右の残った部分は青く透過する。OPAQUEはtexture alphaを無視する。\n"
-                                 "Native PT限定。BLEND、体積、色付き透過影は未対応。NRDはNative fallback。")
+                                 "Native PT限定。BLEND、体積、色付き透過影は未対応。薄膜透過のためNRDはNative fallback。")
         write_json(folder / "scene.json", scene)
+    return scene
+
+
+def write_nrd_alpha_fixture(folder):
+    """Write scene 41: lit OPAQUE/MASK panes over a lit checker, without transmission."""
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=False)
+    image = Image.new("RGBA", (16, 16))
+    image.putdata([(255, 255, 255, ALPHAS[(y // 8) * 2 + x // 8]) for y in range(16) for x in range(16)])
+    image.save(folder / "alpha.png")
+
+    positions = (-1.4, -1.2, 0, 1.4, -1.2, 0, 1.4, 1.2, 0, -1.4, 1.2, 0)
+    data = (struct.pack("<12f", *positions) + struct.pack("<12f", *([0, 0, 1] * 4))
+            + struct.pack("<8f", 0, 0, 1, 0, 1, 1, 0, 1) + struct.pack("<6H", 0, 1, 2, 0, 2, 3))
+
+    def material(name, color, roughness, alpha_mode=None):
+        result = {
+            "name": name,
+            "doubleSided": True,
+            "pbrMetallicRoughness": {
+                "baseColorFactor": [*color, 1],
+                "baseColorTexture": {"index": 0},
+                "metallicFactor": 0,
+                "roughnessFactor": roughness,
+            },
+        }
+        if alpha_mode is not None:
+            result.update(alphaMode=alpha_mode, alphaCutoff=.5)
+        return result
+
+    materials = [
+        material("OPAQUE control", PLATE, .55, "OPAQUE"),
+        material("MASK blue", PLATE, .55, "MASK"),
+        material("MASK orange", (.85, .35, .08), .25, "MASK"),
+        material("Checker dark", (.03, .03, .03), 1),
+        material("Checker light", (.9, .9, .9), 1),
+    ]
+    # The checker uses the same alpha texture; remove it so only the panes test coverage.
+    for checker in materials[3:]:
+        checker["pbrMetallicRoughness"].pop("baseColorTexture")
+    meshes = [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2},
+                               "indices": 3, "material": index}]} for index in range(len(materials))]
+    nodes = []
+    for index, x in enumerate((-2.2, 0, 2.2)):
+        nodes.append({"name": materials[index]["name"], "mesh": index,
+                      "translation": [x, 0, 0], "scale": [1.9 / 2.8, 3.2 / 2.4, 1]})
+    for row in range(5):
+        for column in range(10):
+            material_index = 3 + ((row + column) % 2)
+            nodes.append({"name": "Checker", "mesh": material_index,
+                          "translation": [-3.15 + column * .7, -1.6 + row * .8, 3],
+                          "scale": [.25, 1 / 3, 1]})
+    gltf = {
+        "asset": {"version": "2.0", "generator": "RtPbrSurvey NRD alpha MASK fixture"},
+        "buffers": [{"byteLength": len(data),
+                     "uri": "data:application/octet-stream;base64," + base64.b64encode(data).decode("ascii")}],
+        "bufferViews": [{"buffer": 0, "byteOffset": offset, "byteLength": length}
+                        for offset, length in ((0, 48), (48, 48), (96, 32), (128, 12))],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": 4, "type": "VEC3",
+             "min": [-1.4, -1.2, 0], "max": [1.4, 1.2, 0]},
+            {"bufferView": 1, "componentType": 5126, "count": 4, "type": "VEC3"},
+            {"bufferView": 2, "componentType": 5126, "count": 4, "type": "VEC2"},
+            {"bufferView": 3, "componentType": 5123, "count": 6, "type": "SCALAR"},
+        ],
+        "images": [{"uri": "alpha.png"}],
+        "textures": [{"source": 0}],
+        "materials": materials,
+        "meshes": meshes,
+        "nodes": nodes,
+        "scenes": [{"nodes": list(range(len(nodes)))}],
+        "scene": 0,
+    }
+    write_json(folder / "panes.gltf", gltf)
+
+    root = Path(__file__).resolve().parents[2]
+    source = root / "Assets/Scene/PathTracingValidation/26-alpha-mask-thin-transmission"
+    scene = json.loads((source / "scene.json").read_text(encoding="utf-8"))
+    scene.update(
+        sceneId="nrd-alpha-mask",
+        name="PT NRD Alpha MASK",
+        description="目的: 透過材なしでAlpha MASK単体のNRD RELAX出力を確認。左OPAQUE / 中央MASK / 右MASK。\n"
+                    "Alphaは0/64/128/255。cutoff=0.5で下回る部分だけ表面を捨て、奥の格子が見える。\n"
+                    "確認: 穴越しの深度・法線・モーションが奥の面を指し、境界に色にじみや残像がない。\n"
+                    "制約: NRD SDK有効ビルドで実機検証が必要。薄膜透過とvolumeは引き続きNRD対象外。",
+        assets=[dict(id="panes", type="gltf", path="panes.gltf")],
+    )
+    scene["nodes"] = [node for node in scene["nodes"] if node["id"] == "Textured panes" or node["id"].startswith("Frame ")]
+    write_json(folder / "scene.json", scene)
+
+    preset = json.loads((root / "Assets/Scene/PathTracingValidation/13-nrd-stable-radiance/render-preset.json")
+                        .read_text(encoding="utf-8"))
+    combined = json.loads((root / "Assets/Scene/PathTracingValidation/12-combined-lighting/render-preset.json")
+                          .read_text(encoding="utf-8"))
+    preset["lighting"] = copy.deepcopy(combined["lighting"])
+    preset["lighting"]["iblIntensity"] = .5
+    preset["pathTracing"].update(maxBounces=4, directLightingEnabled=True, nrdPreview=True)
+    write_json(folder / "render-preset.json", preset)
     return scene
 
 
@@ -114,5 +215,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--review", action="store_true")
+    parser.add_argument("--nrd-review", action="store_true")
     args = parser.parse_args()
-    write_alpha_fixture(args.output, review=args.review)
+    if args.review and args.nrd_review:
+        parser.error("--review and --nrd-review are mutually exclusive")
+    if args.nrd_review:
+        write_nrd_alpha_fixture(args.output)
+    else:
+        write_alpha_fixture(args.output, review=args.review)

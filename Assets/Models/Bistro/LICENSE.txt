@@ -1,0 +1,11 @@
+Amazon Lumberyard Bistro
+Original asset by Amazon Lumberyard (2017)
+Distributed by the NVIDIA Open Research Content Archive
+https://developer.nvidia.com/orca/amazon-lumberyard-bistro
+
+Creative Commons Attribution 4.0 International (CC BY 4.0)
+SPDX-License-Identifier: CC-BY-4.0
+https://creativecommons.org/licenses/by/4.0/legalcode
+
+The bundled glTF is a derivative of the NVIDIA RTXGI-Assets conversion.
+See README.md in this directory for the source revision and modifications.

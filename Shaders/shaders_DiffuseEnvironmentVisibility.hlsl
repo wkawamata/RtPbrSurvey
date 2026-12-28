@@ -65,7 +65,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         ray.TMin = rayTMin;
         ray.TMax = traceDistance;
         RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_FORCE_OPAQUE> query;
-        query.TraceRayInline(g_tlas, 0, 0xff, ray);
+        query.TraceRayInline(g_tlas, RAY_FLAG_FORCE_OPAQUE, 0xff, ray);
         while (query.Proceed())
         {
         }

@@ -3,6 +3,7 @@
 #include <string_view>
 #include <array>
 #include <cstdint>
+#include <span>
 
 namespace Engine
 {
@@ -12,6 +13,7 @@ enum class PathTracingReconstructionBackend
     Native,
     Nrd,
     Rr,
+    Svgf,
 };
 
 const char* PathTracingReconstructionBackendName(PathTracingReconstructionBackend backend);
@@ -22,6 +24,7 @@ struct PathTracingReconstructionPlan
     PathTracingReconstructionBackend backend = PathTracingReconstructionBackend::Native;
     bool runNrd = false;
     bool runRrConversion = false;
+    bool runSvgf = false;
     bool diagnosticWork = false;
 };
 
@@ -58,14 +61,15 @@ class PathTracingReconstructionHistoryState
 {
 public:
     void Invalidate(PathTracingReconstructionBackend preserved = PathTracingReconstructionBackend::Native);
+    void InvalidatePreserving(std::span<const PathTracingReconstructionBackend> preserved);
     void RequestReset(PathTracingReconstructionBackend backend);
     void AcknowledgeReset(PathTracingReconstructionBackend backend);
     bool ResetRequired(PathTracingReconstructionBackend backend) const;
     uint64_t Epoch(PathTracingReconstructionBackend backend) const;
 
 private:
-    std::array<bool, 2> m_reset = {true, true};
-    std::array<uint64_t, 2> m_epoch = {1, 1};
+    std::array<bool, 3> m_reset = {true, true, true};
+    std::array<uint64_t, 3> m_epoch = {1, 1, 1};
 };
 
 struct PathTracingStageTiming
@@ -82,6 +86,8 @@ struct PathTracingReconstructionTimings
     PathTracingStageTiming nrdComposition;
     PathTracingStageTiming rrConversion;
     PathTracingStageTiming rrSdk;
+    PathTracingStageTiming svgfTemporal;
+    PathTracingStageTiming svgfAtrous;
 };
 
 struct PathTracingReconstructionStageDescription
@@ -92,13 +98,15 @@ struct PathTracingReconstructionStageDescription
 };
 
 // One registry for UI labels and machine-readable stage keys.
-inline constexpr std::array<PathTracingReconstructionStageDescription, 6> kPathTracingReconstructionStages = {{
+inline constexpr std::array<PathTracingReconstructionStageDescription, 8> kPathTracingReconstructionStages = {{
     {"nrdConversion", "NRD input conversion", &PathTracingReconstructionTimings::nrdConversion},
     {"nrdReconstruction", "NRD reconstruction/admission", &PathTracingReconstructionTimings::nrdReconstruction},
     {"nrdSdk", "NRD SDK", &PathTracingReconstructionTimings::nrdSdk},
     {"nrdComposition", "NRD composition", &PathTracingReconstructionTimings::nrdComposition},
     {"rrConversion", "RR input conversion", &PathTracingReconstructionTimings::rrConversion},
     {"rrSdk", "RR SDK", &PathTracingReconstructionTimings::rrSdk},
+    {"svgfTemporal", "SVGF temporal accumulation", &PathTracingReconstructionTimings::svgfTemporal},
+    {"svgfAtrous", "SVGF a-trous filter", &PathTracingReconstructionTimings::svgfAtrous},
 }};
 
 // Existing GPU pass timestamps, including pass transitions. No new readback/wait.

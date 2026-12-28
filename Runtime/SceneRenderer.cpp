@@ -71,6 +71,16 @@ namespace RtPbrSurvey
         m_engine.SetScene(scene);
     }
 
+    void SceneRenderer::SetParticleSystem(const ParticleSystemSettings& settings)
+    {
+        m_engine.SetParticleSystem(settings);
+    }
+
+    void SceneRenderer::SetProceduralGridSettings(const Engine::ProceduralGridDesc& settings)
+    {
+        m_engine.SetProceduralGridSettings(settings);
+    }
+
     void SceneRenderer::SetCamera(const CameraState& camera)
     {
         m_engine.SetCamera(camera);
@@ -278,6 +288,11 @@ namespace RtPbrSurvey
     void SceneRenderer::SetPathTracingAccumulationPaused(bool paused)
     {
         m_engine.SetPathTracingAccumulationPaused(paused);
+    }
+
+    void SceneRenderer::StepPathTracingFrame()
+    {
+        m_engine.StepPathTracingFrame();
     }
 
     void SceneRenderer::ResetHybridReflectionHistoryForDiagnostics()
@@ -613,11 +628,6 @@ namespace RtPbrSurvey
     void SceneRenderer::RemoveDebugLine(DebugLineHandle handle)
     {
         m_engine.RemoveDebugLine(handle);
-    }
-
-    void SceneRenderer::SetProceduralGridSettings(const Engine::ProceduralGridDesc& settings)
-    {
-        m_engine.SetProceduralGridSettings(settings);
     }
 
     void SceneRenderer::ClearDebugLines()

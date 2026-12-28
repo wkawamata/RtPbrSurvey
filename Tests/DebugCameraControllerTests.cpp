@@ -170,11 +170,31 @@ bool TestRightClickWithoutMovementPreservesCamera()
 {
     Engine::CameraState camera;
     RtPbrSurvey::DebugCameraController controller = MakeController(camera);
+    // The view uses gaze and up, even if cached Euler angles describe an older pose.
+    camera.rot = {0.4f, 1.0f, 0.2f};
     const Engine::CameraState cameraBefore = camera;
     controller.OnMouseDown(VK_RBUTTON, 400, 300);
+    controller.OnMouseMove(400, 300);
+    controller.UpdateRightDragKeyboard(false, false, false, false, false, false, false, false);
     controller.OnMouseUp(VK_RBUTTON, 400, 300);
     return NearlyEqual(camera.pos, cameraBefore.pos) && NearlyEqual(camera.rot, cameraBefore.rot) &&
         NearlyEqual(camera.gazePoint, cameraBefore.gazePoint) && NearlyEqual(camera.up, cameraBefore.up);
+}
+
+bool TestRightDragReleasePreservesArcballView()
+{
+    Engine::CameraState camera;
+    RtPbrSurvey::DebugCameraController controller = MakeController(camera);
+    controller.OnMouseDown(VK_RBUTTON, 400, 300);
+    controller.OnMouseMove(480, 330);
+    const Engine::CameraState beforeRelease = camera;
+
+    controller.OnMouseUp(VK_RBUTTON, 480, 330);
+    controller.UpdateObjectViewerCamera();
+
+    return NearlyEqual(camera.pos, beforeRelease.pos) &&
+        NearlyEqual(camera.gazePoint, beforeRelease.gazePoint) &&
+        NearlyEqual(camera.up, beforeRelease.up);
 }
 
 bool TestReleasingSecondaryButtonKeepsPrimaryDragActive()
@@ -356,7 +376,8 @@ int main()
     if (!TestRegularHorizontalAndVerticalOrbit() || !TestNearLimitDragDoesNotCrossPole() ||
         !TestArcballSwitchPreservesEightyEightDegreeCamera() || !TestRightPrimaryDragPreservesArcballOrbit() ||
         !TestRightPrimaryDragIgnoresSelectionAndStopsOnRelease() || !TestOrphanRightButtonReleaseDoesNotResyncArcball() ||
-        !TestRightClickWithoutMovementPreservesCamera() || !TestReleasingSecondaryButtonKeepsPrimaryDragActive() ||
+        !TestRightClickWithoutMovementPreservesCamera() || !TestRightDragReleasePreservesArcballView() ||
+        !TestReleasingSecondaryButtonKeepsPrimaryDragActive() ||
         !TestChangingPrimaryButtonResetsDrag() ||
         !TestCaptureOrbitTrack())
     {

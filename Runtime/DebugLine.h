@@ -27,6 +27,12 @@ struct DebugLineDesc
     DebugLineDepthMode depthMode = DebugLineDepthMode::DepthTested;
 };
 
+std::array<DebugLineDesc, 3> MakeDebugParticleLines(
+    const DirectX::XMFLOAT3& position,
+    float diameter,
+    const DirectX::XMFLOAT4& color,
+    DebugLineDepthMode depthMode);
+
 struct DebugLineVertex
 {
     DirectX::XMFLOAT3 position;

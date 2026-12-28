@@ -135,6 +135,7 @@ bool NrdRelaxSdkAdapter::Initialize(std::string& error, const NrdPrepassSettings
     settings.diffusePrepassBlurRadius = prepass.diffuseRadius;
     settings.specularPrepassBlurRadius = prepass.specularRadius;
     settings.hitDistanceReconstructionMode = nrd::HitDistanceReconstructionMode::OFF;
+    settings.enableAntiFirefly = true;
     if (disableAntilag)
     {
         settings.antilagSettings.accelerationAmount = 0.0f;

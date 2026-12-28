@@ -41,7 +41,7 @@ void RtPbrSurveyEngine::BuildRenderPasses(FramePasses passes)
 #endif
     m_pathTracingGeometryToken = 0;
 #ifdef RTPBRSURVEY_NRD_SDK_DIAGNOSTICS
-    if (m_sceneHasThinTransmission || m_sceneHasAlphaMask || m_sceneHasVolumeTransmission)
+    if (!SupportsPathTracingReconstructionSurfaces())
     {
         if (!m_pathTracingReconstructionHistory.ResetRequired(Engine::PathTracingReconstructionBackend::Nrd))
             m_pathTracingReconstructionHistory.RequestReset(Engine::PathTracingReconstructionBackend::Nrd);
@@ -67,6 +67,10 @@ void RtPbrSurveyEngine::BuildRenderPasses(FramePasses passes)
 
 void RtPbrSurveyEngine::AddFrameScenePasses(const Engine::PathTracingReconstructionPlan& reconstruction)
 {
+#ifdef RTPBRSURVEY_WATER_SURFACE
+    if (m_fluidStepProducer)
+        AddPass(MakeFluidSimulationPass());
+#endif
     // PT and Forward do not normally produce a material-ID buffer.
     // Generate a current-camera surface mask only while the overlay is active.
     if (m_toneMapPass.settings.highlight.enabled && m_renderingPath == RenderingPath::PathTracing)
@@ -75,7 +79,7 @@ void RtPbrSurveyEngine::AddFrameScenePasses(const Engine::PathTracingReconstruct
     }
     if (m_renderingPath == RenderingPath::PathTracing)
     {
-        bool traceFrame = !m_pathTracingRuntimeState.accumulationPaused && m_pathTracingFrameAdvance;
+        bool traceFrame = ShouldAdvancePathTracingFrame();
         bool holdRrProduction = false;
 #ifdef RTPBRSURVEY_RR_CONVERSION_DIAGNOSTICS
         holdRrProduction = CanRunPtRrNative() && m_ptRrLive && m_ptRrLive->HoldProduction();
@@ -101,7 +105,8 @@ void RtPbrSurveyEngine::AddFrameScenePasses(const Engine::PathTracingReconstruct
 #ifdef RTPBRSURVEY_NRD_SDK_DIAGNOSTICS
             m_nrdComposedOutputValid = false;
 #endif
-            AddPass(MakePathTracingPass());
+            AddPass(MakePathTracingPass(ShouldWritePtGuides(reconstruction),
+                                       ShouldWritePtNrdOnlyGuides(reconstruction)));
 #ifdef RTPBRSURVEY_RR_CONVERSION_DIAGNOSTICS
             if (reconstruction.runRrConversion && m_rrConversionPipeline != nullptr)
             {
@@ -135,6 +140,11 @@ void RtPbrSurveyEngine::AddFrameScenePasses(const Engine::PathTracingReconstruct
 #endif
             }
 #endif
+            if (reconstruction.runSvgf && m_svgfDenoiser.IsReady())
+            {
+                AddPass(MakeSvgfTemporalPass());
+                AddPass(MakeSvgfAtrousPass());
+            }
         }
     }
     else
@@ -154,10 +164,25 @@ void RtPbrSurveyEngine::AddFrameScenePasses(const Engine::PathTracingReconstruct
         }
         if (!m_rasterBenchmarkMode)
         {
-            AddPass(MakeDebugLinePass());
-            if (m_proceduralGridSettings.enabled && m_renderingPath != RenderingPath::PathTracing)
+            if (!CanCompositeDebugLinesAfterToneMap())
+            {
+                AddPass(MakeDebugLinePass());
+            }
+            if (m_proceduralGridSettings.enabled && m_renderingPath != RenderingPath::PathTracing
+#ifdef RTPBRSURVEY_WATER_SURFACE
+                && !m_fluidStepProducer
+#endif
+                )
             {
                 AddPass(MakeProceduralGridPass());
+            }
+            if (m_particleSettings.enabled
+#ifdef RTPBRSURVEY_WATER_SURFACE
+                && (!m_fluidStepProducer || m_waterSurfaceEnabled)
+#endif
+                )
+            {
+                AddPass(MakeParticlePass());
             }
         }
         if (ShouldRunTemporalUpscaler())
@@ -167,11 +192,39 @@ void RtPbrSurveyEngine::AddFrameScenePasses(const Engine::PathTracingReconstruct
     }
 }
 
+bool RtPbrSurveyEngine::CanCompositeDebugLinesAfterToneMap() const
+{
+    const Engine::SceneViewport viewport = ResolvedSceneViewport();
+    return m_compositeDebugLinesAfterToneMap && m_sceneResourcesAvailable && !m_rasterBenchmarkMode &&
+           viewport.x == 0 && viewport.y == 0 &&
+           m_renderWidth == m_width && m_renderHeight == m_height &&
+           viewport.width == m_width && viewport.height == m_height &&
+           (m_renderingPath != RenderingPath::PathTracing ||
+            MakePathTracingReconstructionPlan().backend == Engine::PathTracingReconstructionBackend::Native);
+}
+
 void RtPbrSurveyEngine::AddFramePresentationPasses()
 {
     if (m_sceneResourcesAvailable)
     {
+        const bool compositeDebugLines = CanCompositeDebugLinesAfterToneMap();
+        bool fluidDebug = false;
+#ifdef RTPBRSURVEY_WATER_SURFACE
+        fluidDebug = HasFluidDebugDisplay() && SupportsFluidDebugPresentation();
+#endif
+        if ((compositeDebugLines || fluidDebug) && m_renderingPath == RenderingPath::PathTracing)
+        {
+            AddPass(MakeDepthPrePass());
+        }
         AddPass(MakeToneMapPass());
+        if (compositeDebugLines)
+        {
+            AddPass(MakeDebugLinePass(true));
+        }
+#ifdef RTPBRSURVEY_WATER_SURFACE
+        if (fluidDebug)
+            AddPass(MakeFluidDebugPresentationPass());
+#endif
         for (UINT i = 0; i < kMaxDebugTextureOutputCount; ++i)
         {
             if ((m_debugTexturePreviewUpdateSlotMask & (1u << i)) != 0)
@@ -374,7 +427,12 @@ DescriptorKey RtPbrSurveyEngine::DescriptorId(const std::string& name)
 
 auto RtPbrSurveyEngine::MakeClearPass() -> RenderPass
 {
-    if (m_renderingPath == RenderingPath::PathTracing && !m_toneMapPass.settings.highlight.enabled)
+    if (m_renderingPath == RenderingPath::PathTracing && !m_toneMapPass.settings.highlight.enabled &&
+        !CanCompositeDebugLinesAfterToneMap()
+#ifdef RTPBRSURVEY_WATER_SURFACE
+        && !(HasFluidDebugDisplay() && SupportsFluidDebugPresentation())
+#endif
+        )
     {
         return m_renderGraphRuntime.Authoring()
             .CreatePass(L"Clear")
@@ -512,9 +570,17 @@ auto RtPbrSurveyEngine::MakePathTracingHistoryClearPass() -> RenderPass
             })
             .Operation(Op::PathTracingHistoryClear, &RtPbrSurveyEngine::ExecutePathTracingHistoryClearPass)
             .Build();
+    const auto plan = MakePathTracingReconstructionPlan();
+    if (!ShouldWritePtGuides(plan))
+    {
+        std::erase_if(pass.writes, [](const Engine::ResourceUsage& usage) { return IsPtGuide(usage.name); });
+    }
+    else if (!ShouldWritePtNrdOnlyGuides(plan))
+    {
+        std::erase_if(pass.writes, [](const Engine::ResourceUsage& usage) { return IsPtNrdOnlyGuide(usage.name); });
+    }
     if (!m_pathTracingHistoryClearRequired)
     {
-        const auto plan = MakePathTracingReconstructionPlan();
         std::erase_if(pass.writes,
                       [&plan](const Engine::ResourceUsage& usage)
                       {
@@ -526,7 +592,7 @@ auto RtPbrSurveyEngine::MakePathTracingHistoryClearPass() -> RenderPass
     return pass;
 }
 
-auto RtPbrSurveyEngine::MakePathTracingPass() -> RenderPass
+auto RtPbrSurveyEngine::MakePathTracingPass(bool writeGuides, bool writeNrdOnlyGuides) -> RenderPass
 {
     Engine::ResourceUsages reads = {
         {kSceneTlasResourceName, D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE},
@@ -544,7 +610,7 @@ auto RtPbrSurveyEngine::MakePathTracingPass() -> RenderPass
                          D3D12_RESOURCE_STATE_GENERIC_READ});
     }
 
-    return m_renderGraphRuntime.Authoring()
+    auto pass = m_renderGraphRuntime.Authoring()
         .CreatePass(L"PathTracingPass")
         .Reads(std::move(reads))
         .Writes({{kPathTracingAccumulationResourceName, D3D12_RESOURCE_STATE_UNORDERED_ACCESS},
@@ -591,6 +657,15 @@ auto RtPbrSurveyEngine::MakePathTracingPass() -> RenderPass
                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS}})
         .Operation(Op::PathTracing, &RtPbrSurveyEngine::ExecutePathTracingPass)
         .Build();
+    if (!writeGuides)
+    {
+        std::erase_if(pass.writes, [](const Engine::ResourceUsage& usage) { return IsPtGuide(usage.name); });
+    }
+    else if (!writeNrdOnlyGuides)
+    {
+        std::erase_if(pass.writes, [](const Engine::ResourceUsage& usage) { return IsPtNrdOnlyGuide(usage.name); });
+    }
+    return pass;
 }
 
 auto RtPbrSurveyEngine::MakeRrConversionPass() -> RenderPass
@@ -649,6 +724,39 @@ auto RtPbrSurveyEngine::MakePtRrEvaluatePass() -> RenderPass
 #else
     return {};
 #endif
+}
+
+auto RtPbrSurveyEngine::MakeSvgfTemporalPass() -> RenderPass
+{
+    // SceneColor is declared as a write so the graph orders this pass after
+    // the path tracing pass that produced the native image; the temporal
+    // dispatch itself only fills SVGF-internal buffers.
+    return m_renderGraphRuntime.Authoring()
+        .CreatePass(L"PT SVGF Temporal Accumulation")
+        .Reads({{kPathTracingGuideTextureResourceNames[PathTracingGuideCurrentFrameRadiance],
+                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE},
+                {kPathTracingGuideTextureResourceNames[PathTracingGuideNormalRoughness],
+                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE},
+                {kPathTracingGuideTextureResourceNames[PathTracingGuideViewZ],
+                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE},
+                {kPathTracingGuideTextureResourceNames[PathTracingGuideMotionVectors],
+                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE}})
+        .Writes({{kPathTracingSceneColorResourceName, D3D12_RESOURCE_STATE_UNORDERED_ACCESS}})
+        .Operation(Op::SvgfTemporal, &RtPbrSurveyEngine::ExecuteSvgfTemporalPass)
+        .Build();
+}
+
+auto RtPbrSurveyEngine::MakeSvgfAtrousPass() -> RenderPass
+{
+    return m_renderGraphRuntime.Authoring()
+        .CreatePass(L"PT SVGF A-Trous Filter")
+        .Reads({{kPathTracingGuideTextureResourceNames[PathTracingGuideNormalRoughness],
+                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE},
+                {kPathTracingGuideTextureResourceNames[PathTracingGuideViewZ],
+                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE}})
+        .Writes({{kPathTracingSceneColorResourceName, D3D12_RESOURCE_STATE_UNORDERED_ACCESS}})
+        .Operation(Op::SvgfAtrous, &RtPbrSurveyEngine::ExecuteSvgfAtrousPass)
+        .Build();
 }
 
 auto RtPbrSurveyEngine::MakeNrdConversionPass() -> RenderPass
@@ -1551,6 +1659,70 @@ auto RtPbrSurveyEngine::MakeReflectionRayHitDebugPass() -> RenderPass
     return builder.Build();
 }
 
+auto RtPbrSurveyEngine::MakeDebugLinePass(bool presentation) -> RenderPass
+{
+    return m_renderGraphRuntime.Authoring()
+        .CreatePass(presentation ? L"DebugLinePresentationPass" : L"DebugLinePass")
+        .Reads({{kDepthStencilResourceName, D3D12_RESOURCE_STATE_DEPTH_READ}})
+        .Writes({{presentation ? kBackBufferResourceName : kLightPassRenderTargetResourceName,
+                  D3D12_RESOURCE_STATE_RENDER_TARGET}})
+        .Rtv(presentation ? RtvName::BackBuffer : RtvName::LightPass)
+        .Dsv(DsvName::Depth)
+        .Operation(Op::DebugLine, &RtPbrSurveyEngine::ExecuteDebugLinePass)
+        .Build();
+}
+
+#ifdef RTPBRSURVEY_WATER_SURFACE
+bool RtPbrSurveyEngine::SupportsFluidDebugPresentation() const
+{
+    const auto viewport = ResolvedSceneViewport();
+    return !m_rasterBenchmarkMode && viewport.x == 0 && viewport.y == 0 &&
+        m_renderWidth == m_width && m_renderHeight == m_height &&
+        viewport.width == m_width && viewport.height == m_height &&
+        (m_renderingPath != RenderingPath::PathTracing ||
+         MakePathTracingReconstructionPlan().backend == Engine::PathTracingReconstructionBackend::Native);
+}
+
+bool RtPbrSurveyEngine::HasFluidDebugDisplay() const
+{
+    return m_fluidStepProducer && (m_proceduralGridSettings.enabled || m_waterDensityDebug.enabled ||
+        std::any_of(m_fluidDebugGlyphs.begin(), m_fluidDebugGlyphs.end(),
+            [](const FluidDebugGlyph& glyph) { return glyph.enabled; }));
+}
+
+auto RtPbrSurveyEngine::MakeFluidSimulationPass() -> RenderPass
+{
+    return m_renderGraphRuntime.Authoring()
+        .CreatePass(L"FluidSimulationPass")
+        .Operation(Op::FluidSimulation, &RtPbrSurveyEngine::ExecuteFluidSimulationPass)
+        .Build();
+}
+
+auto RtPbrSurveyEngine::MakeFluidDebugPresentationPass() -> RenderPass
+{
+    return m_renderGraphRuntime.Authoring()
+        .CreatePass(L"FluidDebugPresentationPass")
+        .Reads({{kDepthStencilResourceName, D3D12_RESOURCE_STATE_DEPTH_READ}})
+        .Writes({{kBackBufferResourceName, D3D12_RESOURCE_STATE_RENDER_TARGET}})
+        .Rtv(RtvName::BackBuffer)
+        .Dsv(DsvName::Depth)
+        .Operation(Op::FluidDebugPresentation, &RtPbrSurveyEngine::ExecuteFluidDebugPresentationPass)
+        .Build();
+}
+#endif
+
+auto RtPbrSurveyEngine::MakeParticlePass() -> RenderPass
+{
+    return m_renderGraphRuntime.Authoring()
+        .CreatePass(L"ParticlePass")
+        .Reads({{kDepthStencilResourceName, D3D12_RESOURCE_STATE_DEPTH_READ}})
+        .Writes({{kLightPassRenderTargetResourceName, D3D12_RESOURCE_STATE_RENDER_TARGET}})
+        .Rtv(RtvName::LightPass)
+        .Dsv(DsvName::Depth)
+        .Operation(Op::Particle, &RtPbrSurveyEngine::ExecuteParticlePass)
+        .Build();
+}
+
 auto RtPbrSurveyEngine::MakeProceduralGridPass() -> RenderPass
 {
     return m_renderGraphRuntime.Authoring()
@@ -1559,19 +1731,7 @@ auto RtPbrSurveyEngine::MakeProceduralGridPass() -> RenderPass
         .Writes({{kLightPassRenderTargetResourceName, D3D12_RESOURCE_STATE_RENDER_TARGET}})
         .Rtv(RtvName::LightPass)
         .Dsv(DsvName::Depth)
-        .Operation("ProceduralGrid", &RtPbrSurveyEngine::ExecuteProceduralGridPass)
-        .Build();
-}
-
-auto RtPbrSurveyEngine::MakeDebugLinePass() -> RenderPass
-{
-    return m_renderGraphRuntime.Authoring()
-        .CreatePass(L"DebugLinePass")
-        .Reads({{kDepthStencilResourceName, D3D12_RESOURCE_STATE_DEPTH_READ}})
-        .Writes({{kLightPassRenderTargetResourceName, D3D12_RESOURCE_STATE_RENDER_TARGET}})
-        .Rtv(RtvName::LightPass)
-        .Dsv(DsvName::Depth)
-        .Operation(Op::DebugLine, &RtPbrSurveyEngine::ExecuteDebugLinePass)
+        .Operation(Op::ProceduralGrid, &RtPbrSurveyEngine::ExecuteProceduralGridPass)
         .Build();
 }
 
@@ -1599,13 +1759,35 @@ auto RtPbrSurveyEngine::MakeScreenshotPass() -> RenderPass
 {
     const RtPbrSurvey::ScreenshotRequest* request = m_screenshotRequestQueue.PeekNextCapture();
     const char* sourceResourceName = kBackBufferResourceName;
+    m_resolveNrdScreenshotSourceAtExecution = false;
     if (m_screenshotRequestQueue.NextCaptureIsPfm())
     {
         sourceResourceName = kPathTracingAccumulationResourceName;
     }
     else if (request != nullptr && request->source == RtPbrSurvey::ScreenshotCaptureSource::PreToneMapSceneColor)
     {
-        sourceResourceName = kLightPassRenderTargetResourceName;
+#ifdef RTPBRSURVEY_NRD_SDK_DIAGNOSTICS
+        const auto reconstruction = MakePathTracingReconstructionPlan();
+        if (reconstruction.backend == Engine::PathTracingReconstructionBackend::Nrd &&
+            reconstruction.runNrd && m_pathTracingGuideTextures[PathTracingGuideNrdSceneColor] != nullptr)
+        {
+            // NRD composition becomes valid during graph execution. Declare both
+            // inputs so the copy can use the final presentation, including fallback.
+            m_resolveNrdScreenshotSourceAtExecution = true;
+            return m_renderGraphRuntime.Authoring()
+                .CreatePass(L"Screenshot")
+                .Reads({{kPathTracingGuideTextureResourceNames[PathTracingGuideNrdSceneColor],
+                         D3D12_RESOURCE_STATE_COPY_SOURCE},
+                        {kPathTracingAccumulationResourceName, D3D12_RESOURCE_STATE_COPY_SOURCE}})
+                .Operation(Op::Screenshot, &RtPbrSurveyEngine::ExecuteScreenshotPass)
+                .Build();
+        }
+#endif
+        // Resolve once while building the graph so the declared copy source
+        // and ExecuteScreenshotPass cannot disagree if an RR output slot is
+        // published between graph construction and execution.
+        m_screenshotPreToneMapSource = ResolvePreToneMapCaptureSource();
+        sourceResourceName = m_screenshotPreToneMapSource.resourceName;
     }
 
     return m_renderGraphRuntime.Authoring()

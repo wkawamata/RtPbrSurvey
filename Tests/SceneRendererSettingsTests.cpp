@@ -69,8 +69,10 @@ bool TestRoundTrip()
     source.pathTracing.accumulate = false;
     source.pathTracing.samplesPerFrame = 4;
     source.pathTracing.pixelCenterPrimary = true;
+    source.pathTracing.resetSamplingSequenceOnCameraMotion = true;
     source.pathTracing.denoiserDistanceDiagnostics = true;
     source.pathTracing.nrdPreview = true;
+    source.pathTracing.rrQualityMode = Engine::TemporalUpscalerQualityMode::Performance;
     source.pathTracing.maxBounces = 7;
     source.pathTracing.primaryGlassBounceOverride = true;
     source.pathTracing.primaryGlassMaxBounces = 13;
@@ -81,6 +83,7 @@ bool TestRoundTrip()
     source.pathTracing.emissiveSamplingMode = 2;
     source.pathTracing.emissiveEnabled = false;
     source.pathTracing.russianRouletteEnabled = true;
+    source.pathTracing.russianRouletteLuminanceEarly = true;
     source.pathTracing.debugOutput = RtPbrSurveyEngine::PathTracingDebugOutput::WorldNormal;
     source.toneMap.exposure = 1.7f;
     source.specularDebugLines.lineLength = 3.5f;
@@ -143,8 +146,10 @@ bool TestRoundTrip()
         Check(restored.pathTracing.accumulate == source.pathTracing.accumulate &&
                   restored.pathTracing.samplesPerFrame == source.pathTracing.samplesPerFrame &&
                   restored.pathTracing.pixelCenterPrimary == source.pathTracing.pixelCenterPrimary &&
+                  restored.pathTracing.resetSamplingSequenceOnCameraMotion &&
                   restored.pathTracing.denoiserDistanceDiagnostics == source.pathTracing.denoiserDistanceDiagnostics &&
                   restored.pathTracing.nrdPreview == source.pathTracing.nrdPreview &&
+                  restored.pathTracing.rrQualityMode == source.pathTracing.rrQualityMode &&
                   restored.pathTracing.maxBounces == source.pathTracing.maxBounces &&
                   restored.pathTracing.primaryGlassBounceOverride == source.pathTracing.primaryGlassBounceOverride &&
                   restored.pathTracing.primaryGlassMaxBounces == source.pathTracing.primaryGlassMaxBounces &&
@@ -155,6 +160,8 @@ bool TestRoundTrip()
                   restored.pathTracing.emissiveSamplingMode == source.pathTracing.emissiveSamplingMode &&
                   restored.pathTracing.emissiveEnabled == source.pathTracing.emissiveEnabled &&
                   restored.pathTracing.russianRouletteEnabled == source.pathTracing.russianRouletteEnabled &&
+                  restored.pathTracing.russianRouletteRtxgi == source.pathTracing.russianRouletteRtxgi &&
+                  restored.pathTracing.russianRouletteLuminanceEarly &&
                   restored.pathTracing.debugOutput == source.pathTracing.debugOutput,
               "path tracing settings round-trip");
     passed &= Check(restored.toneMap.exposure == source.toneMap.exposure, "tone mapping settings round-trip");
@@ -185,6 +192,12 @@ bool TestMissingFieldsKeepDefaults()
     passed &= Check(settings.pathTracing.debugOutput == RtPbrSurveyEngine::PathTracingDebugOutput::Radiance,
                     "missing path tracing output keeps the radiance default");
     passed &= Check(settings.toneMap.exposure == 1.25f, "missing tone map keeps default");
+    settings.pathTracing.russianRouletteLuminanceEarly = true;
+    const char* previousRoulette = R"({"pathTracing":{"russianRouletteEnabled":true,"russianRouletteRtxgi":true}})";
+    passed &= Check(RtPbrSurvey::DeserializeSceneRendererSettings(previousRoulette, settings) &&
+                    settings.pathTracing.russianRouletteEnabled && settings.pathTracing.russianRouletteRtxgi &&
+                    !settings.pathTracing.russianRouletteLuminanceEarly,
+                    "previous RTXGI preset retains its roulette mode");
     return passed;
 }
 

@@ -113,6 +113,10 @@ struct SceneMaterial
     bool alphaMask = false;
     bool doubleSided = false;
     float alphaCutoff = 0.5f;
+    bool specularGlossiness = false;
+    DirectX::XMFLOAT3 specularFactor = {1.0f, 1.0f, 1.0f};
+    float glossinessFactor = 1.0f;
+    int specularGlossinessTexIndex = -1;
 };
 
 struct SceneMesh
@@ -131,6 +135,8 @@ struct SceneMesh
     std::vector<DirectX::XMFLOAT4> pathTracingCornerTangents;
     std::vector<Range> ranges;
     std::vector<SceneMaterial> materials;
+    // Parallel to materials; empty for sources without material names.
+    std::vector<std::string> materialNames;
     int materialIndex = 0;
     std::vector<SceneTexture> textures;
 };

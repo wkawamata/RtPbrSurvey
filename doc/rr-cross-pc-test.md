@@ -53,6 +53,8 @@ function Start-RrTimedTrial {
     )
     if ($VSyncOff) {
         $argsForTrial += '-DisableVSync'
+    } else {
+        $argsForTrial += '-EnableVSync'
     }
     Start-RrTrial -Name $Name -ExtraArgs $argsForTrial
 }

@@ -126,6 +126,14 @@ void TestRanges()
     Require(Engine::BuildEmissiveTriangleTable(scene).triangles.size() == 1);
     mesh.indices[0] = 3;
     Reject([&] { Engine::BuildEmissiveTriangleTable(scene); });
+
+    mesh = Mesh();
+    mesh.ranges.clear();
+    scene.instances.resize(1);
+    const auto implicit = Engine::BuildEmissiveTriangleTable(scene);
+    Require(implicit.triangles.size() == 1 && implicit.triangles[0].primitiveIndex == 0);
+    scene.instances[0].meshId = 1;
+    Reject([&] { Engine::BuildEmissiveTriangleTable(scene); });
 }
 
 void TestInvalidAndDegenerate()
@@ -172,6 +180,14 @@ void TestGpuSerialization()
     Require(gpu[1].instanceId == 1 && gpu[1].materialId == 0);
     Require(Engine::SerializeEmissiveTriangleTable({}).empty());
     table.triangles[0].cumulativeProbability = 1.0 - 1e-10;
+    const auto compacted = Engine::SerializeEmissiveTriangleTable(table);
+    Require(compacted.size() == 1 && compacted[0].instanceId == 0);
+    Require(compacted[0].cumulativeProbability == 1.0f && compacted[0].selectionPdf == 1.0f);
+    const double halfLatticeStep = 0.5 / 16777216.0;
+    table.triangles[0].cumulativeProbability = halfLatticeStep;
+    const auto quantized = Engine::SerializeEmissiveTriangleTable(table);
+    Require(quantized.size() == 2 && quantized[0].selectionPdf == 1.0f / 16777216.0f);
+    table.triangles[0].cumulativeProbability = 1.1;
     Reject([&] { Engine::SerializeEmissiveTriangleTable(table); });
     table = Engine::BuildEmissiveTriangleTable(scene);
     table.triangles[0].area = 1e100;

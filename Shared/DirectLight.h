@@ -36,6 +36,7 @@ struct DirectLight
     float range = 10.0f;
     float innerCone = 20.0f;
     float outerCone = 30.0f;
+    float angularDiameterDegrees = 0.0f; // Directional light disk for path tracing.
 };
 
 struct alignas(16) LightGpuData
@@ -48,7 +49,8 @@ struct alignas(16) LightGpuData
     float innerCos;
     float outerCos;
     uint32_t enabled;
-    uint32_t padding[2] = {};
+    float angularRadiusTangent;
+    uint32_t padding = 0;
 };
 static_assert(sizeof(LightGpuData) == 64);
 static_assert(offsetof(LightGpuData, direction) == 16);
@@ -65,7 +67,7 @@ inline bool operator==(const DirectLight& a, const DirectLight& b)
     return a.id == b.id && a.name == b.name && a.type == b.type && a.enabled == b.enabled &&
            SameFloat3(a.color, b.color) && a.intensity == b.intensity && SameFloat3(a.position, b.position) &&
            SameFloat3(a.direction, b.direction) && a.range == b.range && a.innerCone == b.innerCone &&
-           a.outerCone == b.outerCone;
+           a.outerCone == b.outerCone && a.angularDiameterDegrees == b.angularDiameterDegrees;
 }
 
 inline void ValidateDirectLight(DirectLight& light)
@@ -79,12 +81,13 @@ inline void ValidateDirectLight(DirectLight& light)
         light.color.y < 0 || light.color.z < 0 || !std::isfinite(light.intensity) || light.intensity < 0 ||
         !finite3(light.position) || !finite3(light.direction) || length <= 1e-8 || !std::isfinite(light.range) ||
         light.range <= 0 || !std::isfinite(light.innerCone) || !std::isfinite(light.outerCone) || light.innerCone < 0 ||
-        light.innerCone >= light.outerCone || light.outerCone >= 90 ||
+        light.innerCone >= light.outerCone || light.outerCone >= 90 || !std::isfinite(light.angularDiameterDegrees) ||
+        light.angularDiameterDegrees < 0 || light.angularDiameterDegrees > 90 ||
         !std::isfinite(light.color.x * light.intensity) || !std::isfinite(light.color.y * light.intensity) ||
         !std::isfinite(light.color.z * light.intensity))
     {
         throw std::runtime_error("Invalid light: require nonzero ID/direction, finite nonnegative radiance, positive "
-                                 "range, and 0 <= inner < outer < 90 degrees.");
+                                 "range, 0 <= inner < outer < 90 degrees, and an angular diameter in [0, 90] degrees.");
     }
     // Avoid repeated rounding changes when settings are applied every frame.
     if (std::abs(length - 1.0) > 1e-6)
@@ -143,6 +146,7 @@ inline LightGpuData MakeLightGpuData(const DirectLight& light)
             std::cos(DirectX::XMConvertToRadians(light.innerCone)),
             std::cos(DirectX::XMConvertToRadians(light.outerCone)),
             light.enabled ? 1u : 0u,
-            {0, 0}};
+            std::tan(DirectX::XMConvertToRadians(light.angularDiameterDegrees * 0.5f)),
+            0u};
 }
 } // namespace RtPbrSurvey

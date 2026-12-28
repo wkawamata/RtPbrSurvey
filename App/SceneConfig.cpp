@@ -454,6 +454,29 @@ SceneConfig SceneConfigManager::CaptureCodeDefaults(const RtPbrSurveyApp& app,
     defaults.displayInstanceCount = loadedSceneState.displayInstanceCount;
     defaults.selectedMaterialIndex = loadedSceneState.selectedMaterialIndex;
     defaults.isPlaying = loadedSceneState.isPlaying;
+    if (sceneName == "Bistro")
+    {
+        // RTXGI Bistro sun. Reflect the glTF Z axis for RtPbrSurvey's world space.
+        auto& sun = defaults.renderer.lighting.lights.front();
+        sun.name = "Sun";
+        sun.direction = {-0.049f, -0.87f, -0.48f};
+        sun.intensity = 20.0f;
+        sun.angularDiameterDegrees = 0.8f;
+
+        // RTXGI uses constant sky radiance for both camera and bounced rays.
+        // Equal ground and sky colors with the procedural sun disabled produce a constant cubemap.
+        defaults.environment.source = static_cast<int>(Engine::EnvironmentSource::ProceduralSun);
+        defaults.environment.skyColor = {0.5f, 0.75f, 1.0f};
+        defaults.environment.groundColor = defaults.environment.skyColor;
+        defaults.environment.backgroundIntensity = 8.0f;
+        defaults.environment.lightIntensity = 0.0f;
+        defaults.renderer.lighting.iblIntensity = 1.0f;
+
+        // RTXGI Pathtracer at manual 0 EV with its ACES RRT/ODT fit.
+        defaults.renderer.toneMap.exposure = 1.0f;
+        defaults.renderer.toneMap.operatorIndex = 3;
+        defaults.renderer.pathTracing.emissiveSamplingMode = 2;
+    }
     return defaults;
 }
 
@@ -593,7 +616,7 @@ void SceneConfigManager::SaveCurrentScene(int sceneIndex,
     WriteUserConfigToDisk();
 }
 
-void SceneConfigManager::SaveAsDefault(int sceneIndex,
+bool SceneConfigManager::SaveAsDefault(int sceneIndex,
                                        RtPbrSurveyApp& app,
                                        RtPbrSurveyEngine& engine,
                                        const Engine::SampleScene& scene)
@@ -617,19 +640,22 @@ void SceneConfigManager::SaveAsDefault(int sceneIndex,
         }
     }
 
+    inFile.close();
+
     // Update the entry for this scene
     root["scenes"][name] = SceneConfigToJson(cfg);
 
-    // Write back
-    std::ofstream outFile(m_defaultsPath);
-    if (outFile.is_open())
-    {
-        outFile << root.dump(2);
-        outFile.close();
-    }
+    const std::string tmpPath = m_defaultsPath + ".tmp";
+    std::ofstream outFile(tmpPath);
+    if (!outFile.is_open())
+        return false;
+    outFile << root.dump(2);
+    outFile.close();
+    if (!outFile || !MoveFileExA(tmpPath.c_str(), m_defaultsPath.c_str(), MOVEFILE_REPLACE_EXISTING))
+        return false;
 
-    // Refresh in-memory defaults
     ReadDefaultsFromDisk();
+    return true;
 }
 
 void SceneConfigManager::LoadDefaultsForScene(int sceneIndex,

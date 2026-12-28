@@ -11,7 +11,7 @@ namespace
 
 struct PathTracingShaderConstants
 {
-    UINT usesIndexedDraw;
+    float throughputThreshold;
     UINT vertexCount;
     UINT indexCount;
     UINT primarySamplingFlags;
@@ -28,19 +28,16 @@ struct PathTracingShaderConstants
     UINT directLightingEnabled;
     UINT shadowEnabled;
     float normalBias;
-    std::array<float, 3> lightDirection;
     float environmentIntensity;
-    std::array<float, 3> lightColor;
-    float diffuseIntensity;
-    UINT russianRouletteEnabled;
+    UINT russianRouletteMode;
     UINT skyboxEnabled;
     UINT environmentSamplingMode;
-    std::array<float, 4> backgroundColor;
+    std::array<float, 3> backgroundColor;
     UINT emissiveTriangleCount;
     UINT emissiveSamplingMode;
 };
 
-static_assert(sizeof(PathTracingShaderConstants) == 34 * sizeof(UINT));
+static_assert(sizeof(PathTracingShaderConstants) == 26 * sizeof(UINT));
 
 } // namespace
 
@@ -69,12 +66,15 @@ void RecordPathTracingPass(ID3D12GraphicsCommandList* commandList, const PathTra
     commandList->SetPipelineState(desc.pipelineState);
     commandList->SetComputeRootDescriptorTable(0, desc.sceneColorUav);
     commandList->SetComputeRootDescriptorTable(1, desc.accumulationUav);
-    commandList->SetComputeRootDescriptorTable(2, desc.normalRoughnessUav);
-    commandList->SetComputeRootDescriptorTable(3, desc.viewZUav);
-    commandList->SetComputeRootDescriptorTable(4, desc.motionVectorsUav);
-    commandList->SetComputeRootDescriptorTable(5, desc.albedoUav);
-    commandList->SetComputeRootDescriptorTable(6, desc.diffuseRadianceHitTUav);
-    commandList->SetComputeRootDescriptorTable(7, desc.specularRadianceHitTUav);
+    if (desc.writeGuides)
+    {
+        commandList->SetComputeRootDescriptorTable(2, desc.normalRoughnessUav);
+        commandList->SetComputeRootDescriptorTable(3, desc.viewZUav);
+        commandList->SetComputeRootDescriptorTable(4, desc.motionVectorsUav);
+        commandList->SetComputeRootDescriptorTable(5, desc.albedoUav);
+        commandList->SetComputeRootDescriptorTable(6, desc.diffuseRadianceHitTUav);
+        commandList->SetComputeRootDescriptorTable(7, desc.specularRadianceHitTUav);
+    }
     commandList->SetComputeRootDescriptorTable(8, desc.scene.tlasSrv);
     commandList->SetComputeRootDescriptorTable(9, desc.scene.cameraCbv);
     commandList->SetComputeRootShaderResourceView(10, desc.scene.vertexBufferSrv);
@@ -86,21 +86,28 @@ void RecordPathTracingPass(ID3D12GraphicsCommandList* commandList, const PathTra
     commandList->SetComputeRootDescriptorTable(16, desc.environmentMapSrv);
     commandList->SetComputeRootDescriptorTable(18, desc.lightCbv);
     commandList->SetComputeRootShaderResourceView(19, desc.emissiveTriangleSrv);
-    commandList->SetComputeRootDescriptorTable(20, desc.currentFrameRadianceUav);
-    commandList->SetComputeRootDescriptorTable(21, desc.materialF0MetallicUav);
-    commandList->SetComputeRootDescriptorTable(22, desc.stableRadianceUav);
-    commandList->SetComputeRootDescriptorTable(23, desc.backgroundRadianceUav);
-    commandList->SetComputeRootDescriptorTable(24, desc.secondaryRayDataUav);
-    commandList->SetComputeRootDescriptorTable(25, desc.physicalSignalUavTable);
+    if (desc.writeGuides)
+    {
+        commandList->SetComputeRootDescriptorTable(20, desc.currentFrameRadianceUav);
+        commandList->SetComputeRootDescriptorTable(21, desc.materialF0MetallicUav);
+        commandList->SetComputeRootDescriptorTable(22, desc.stableRadianceUav);
+        commandList->SetComputeRootDescriptorTable(23, desc.backgroundRadianceUav);
+        commandList->SetComputeRootDescriptorTable(24, desc.secondaryRayDataUav);
+        commandList->SetComputeRootDescriptorTable(25, desc.physicalSignalUavTable);
+    }
 
     const PathTracingShaderConstants constants = {
-        desc.scene.usesIndexedDraw,
+        desc.throughputThreshold,
         desc.scene.vertexCount,
         desc.scene.indexCount,
         (desc.pixelCenterPrimary ? 1u : 0u) | (desc.denoiserDistanceDiagnostics ? 2u : 0u) |
             (desc.rrTransmissionPrimaryGuide ? 64u : 0u) | (desc.thinTransmissionActive ? 4u : 0u) | (desc.alphaMaskActive ? 8u : 0u) |
             (desc.doubleSidedActive ? 16u : 0u) | (desc.volumeTransmissionActive ? 32u : 0u) |
-            ((desc.primaryGlassMaxBounces & 31u) << 8),
+            ((desc.primaryGlassMaxBounces & 31u) << 8) |
+            (desc.rrDistanceGuides ? (1u << 13) : 0u) |
+            (desc.writeNrdOnlyGuides ? 0u : (1u << 14)) |
+            (desc.classifiedBinaryShadows ? (1u << 15) : 0u) |
+            (desc.waterEnabled ? (1u << 16) : 0u),
         desc.debugOutput,
         desc.environmentEnabled,
         desc.emissiveEnabled,
@@ -114,18 +121,18 @@ void RecordPathTracingPass(ID3D12GraphicsCommandList* commandList, const PathTra
         desc.directLightingEnabled,
         desc.shadowEnabled,
         desc.normalBias,
-        desc.lightDirection,
         desc.environmentIntensity,
-        desc.lightColor,
-        desc.diffuseIntensity,
-        desc.russianRouletteEnabled,
+        desc.russianRouletteMode,
         desc.skyboxEnabled,
         desc.environmentSamplingMode,
-        desc.backgroundColor,
+        {desc.backgroundColor[0], desc.backgroundColor[1], desc.backgroundColor[2]},
         desc.emissiveTriangleCount,
         desc.emissiveSamplingMode,
     };
-    commandList->SetComputeRoot32BitConstants(17, 34, &constants, 0);
+    commandList->SetComputeRoot32BitConstants(17, 26, &constants, 0);
+    commandList->SetComputeRootShaderResourceView(26, desc.waterTlas);
+    commandList->SetComputeRootShaderResourceView(27, desc.waterDensity);
+    commandList->SetComputeRootShaderResourceView(28, desc.waterVertices);
 
     constexpr UINT kThreadGroupSize = 8;
     const UINT dispatchX = (desc.width + kThreadGroupSize - 1) / kThreadGroupSize;

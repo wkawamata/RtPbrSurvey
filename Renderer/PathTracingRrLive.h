@@ -48,6 +48,7 @@ public:
     void Initialize(ID3D12Device* device, D3D12_SHADER_BYTECODE validationShader);
     void Poll(uint64_t completedFence, uint64_t currentEpoch, bool advanceProduction = false, bool eagerProduction = false);
     bool HasUnsubmittedWork() const { return m_submissionPending; }
+    void LogEvaluateSubmission(const char* event) const;
     void MarkSubmitted(uint64_t fence);
     void MarkPresented()
     {
@@ -85,6 +86,10 @@ public:
     uint64_t CompletedCount() const
     {
         return m_completedCount;
+    }
+    uint64_t HistoryOutputCount() const
+    {
+        return m_historyOutputCount;
     }
     uint64_t ContinuousCount() const
     {
@@ -148,6 +153,7 @@ public:
     void RecordInput(ID3D12GraphicsCommandList* commands,
                      D3D12_GPU_DESCRIPTOR_HANDLE statusSrv,
                      const PathTracingRrHistoryKey& key,
+                     TemporalUpscalerQualityMode qualityMode,
                      const RayReconstructionFrameConstants& constants,
                      const std::array<ID3D12Resource*, 8>& inputs,
                      ID3D12Resource* output,
@@ -172,6 +178,7 @@ private:
     void RecordValidation(ID3D12GraphicsCommandList* commands, D3D12_GPU_DESCRIPTOR_HANDLE srv, bool output);
     using Clock = std::chrono::steady_clock;
     Clock::time_point m_packetStarted;
+    Clock::time_point m_nextCrashLogSample = {};
     Clock::time_point m_publishedAt;
     Clock::time_point m_inputAdmitted;
     Clock::time_point m_outputRecorded;
@@ -181,6 +188,7 @@ private:
     uint64_t m_epoch = 0;
     uint64_t m_fence = 0;
     bool m_submissionPending = false;
+    bool m_logEvaluatePacket = false;
     bool m_chainedPacket = false;
     bool m_historyDirty = true;
     uint64_t m_productionSerial = 0;
@@ -192,6 +200,7 @@ private:
     unsigned int m_outputSlot = 0;
     unsigned int m_publishedSlot = 0;
     uint64_t m_completedCount = 0;
+    uint64_t m_historyOutputCount = 0;
     uint64_t m_continuousCount = 0;
     uint64_t m_resetCount = 0;
     uint64_t m_cancelledCount = 0;
@@ -202,6 +211,7 @@ private:
     std::string m_failure;
     PathTracingRrHistory m_history;
     PathTracingRrHistoryKey m_key;
+    TemporalUpscalerQualityMode m_qualityMode = TemporalUpscalerQualityMode::Native;
     PathTracingRrHistoryKey m_publishedKey;
     RayReconstructionFrameConstants m_constants;
     std::array<Microsoft::WRL::ComPtr<ID3D12Resource>, 8> m_inputs;

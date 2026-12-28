@@ -5,16 +5,22 @@
 
 #include "MyDx12Utils.h"
 
+#include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <functional>
+#include <mutex>
+#include <thread>
 #include <tiny_gltf.h>
 #include <cstdio>
 #include <nlohmann/json.hpp>
 #include "Scene/ConvexVolumeBounds.h"
 #include "Scene/PathTracingTangents.h"
+#include <span>
 
 static const unsigned char* GetAccessorData(const tinygltf::Model& model, const tinygltf::Accessor& accessor)
 {
@@ -347,6 +353,108 @@ static std::string ValidateSampledMaterialTexture(const tinygltf::Model& model, 
     return {};
 }
 
+static constexpr const char* kSpecularGlossinessExtension = "KHR_materials_pbrSpecularGlossiness";
+
+static std::string ParseSpecularGlossinessMaterial(const tinygltf::Model& model, const tinygltf::Material& material,
+                                                   GltfMaterial& output)
+{
+    if (!material.extensions.contains(kSpecularGlossinessExtension))
+    {
+        return {};
+    }
+    const auto extensions = nlohmann::json::parse(material.extensions_json_string, nullptr, false);
+    if (!extensions.is_object() || !extensions.contains(kSpecularGlossinessExtension) ||
+        !extensions[kSpecularGlossinessExtension].is_object())
+    {
+        return "Specular-glossiness must be an object.";
+    }
+    const auto& extension = extensions[kSpecularGlossinessExtension];
+    const auto readUnitValue = [](const nlohmann::json& value, float& result)
+    {
+        if (!value.is_number() || !(value.get<double>() >= 0.0 && value.get<double>() <= 1.0))
+        {
+            return false;
+        }
+        result = value.get<float>();
+        return true;
+    };
+    const auto readFactor = [&](const char* field, std::span<float> result)
+    {
+        const auto value = extension.find(field);
+        if (value == extension.end())
+        {
+            return true;
+        }
+        if (!value->is_array() || value->size() != result.size())
+        {
+            return false;
+        }
+        for (size_t i = 0; i < result.size(); ++i)
+        {
+            if (!readUnitValue((*value)[i], result[i]))
+            {
+                return false;
+            }
+        }
+        return true;
+    };
+    const auto readTexture = [&](const char* field, int& index) -> std::string
+    {
+        index = -1;
+        const auto texture = extension.find(field);
+        if (texture == extension.end())
+        {
+            return {};
+        }
+        if (!texture->is_object() || !texture->contains("index") || !(*texture)["index"].is_number_integer())
+        {
+            return "Specular-glossiness texture requires an integer index.";
+        }
+        const double value = (*texture)["index"].get<double>();
+        if (value < 0.0 || value >= static_cast<double>(model.textures.size()))
+        {
+            return "Specular-glossiness texture index is outside the asset.";
+        }
+        if ((texture->contains("texCoord") && (*texture)["texCoord"] != 0) ||
+            (texture->contains("extensions") && !(*texture)["extensions"].empty()))
+        {
+            return "Specular-glossiness requires TEXCOORD_0 without texture-info extensions.";
+        }
+        index = static_cast<int>(value);
+        return ValidateSampledMaterialTexture(model, index);
+    };
+
+    for (float& color : output.baseColorFactor)
+    {
+        color = 1.0f;
+    }
+    float specularFactor[3] = {1.0f, 1.0f, 1.0f};
+    const auto glossiness = extension.find("glossinessFactor");
+    if (!readFactor("diffuseFactor", output.baseColorFactor) || !readFactor("specularFactor", specularFactor) ||
+        (glossiness != extension.end() && !readUnitValue(*glossiness, output.glossinessFactor)))
+    {
+        return "Specular-glossiness factors must have the expected dimensions and values in [0, 1].";
+    }
+    const std::string diffuseError = readTexture("diffuseTexture", output.albedoTexIndex);
+    if (!diffuseError.empty())
+    {
+        return diffuseError;
+    }
+    const std::string specularError = readTexture("specularGlossinessTexture", output.specularGlossinessTexIndex);
+    if (!specularError.empty())
+    {
+        return specularError;
+    }
+    output.specularGlossiness = true;
+    output.specularFactor = {specularFactor[0], specularFactor[1], specularFactor[2]};
+    output.metallicFactor = 0.0f;
+    if (output.metallicRoughnessTexIndex < 0)
+    {
+        output.roughnessFactor = 1.0f - output.glossinessFactor;
+    }
+    return {};
+}
+
 static std::string ValidateAlphaMaskMaterial(const tinygltf::Model& model, const tinygltf::Material& material)
 {
     if (material.alphaMode != "MASK")
@@ -671,7 +779,7 @@ static bool ValidateGltfImport(const tinygltf::Model& model, std::vector<GltfImp
     for (const std::string& extension : model.extensionsUsed)
     {
         if (extension == "KHR_materials_unlit" || extension == "KHR_materials_transmission" || extension == "KHR_materials_ior" ||
-            extension == "KHR_materials_volume")
+            extension == "KHR_materials_volume" || extension == kSpecularGlossinessExtension)
         {
             continue;
         }
@@ -694,6 +802,12 @@ static bool ValidateGltfImport(const tinygltf::Model& model, std::vector<GltfImp
     {
         const tinygltf::Material& material = model.materials[i];
         const std::string location = "materials[" + std::to_string(i) + "]";
+        GltfMaterial specularMaterial;
+        const std::string specularError = ParseSpecularGlossinessMaterial(model, material, specularMaterial);
+        if (!specularError.empty())
+        {
+            error("SpecularGlossinessMaterial", location, specularError.c_str());
+        }
         GltfMaterial thinMaterial;
         const std::string transmissionError = ParseThinTransmissionMaterial(model, material, thinMaterial);
         if (!transmissionError.empty())
@@ -730,7 +844,8 @@ static bool ValidateGltfImport(const tinygltf::Model& model, std::vector<GltfImp
         for (const auto& extension : material.extensions)
         {
             if (extension.first == "KHR_materials_unlit" || extension.first == "KHR_materials_transmission" ||
-                extension.first == "KHR_materials_ior" || extension.first == "KHR_materials_volume")
+                extension.first == "KHR_materials_ior" || extension.first == "KHR_materials_volume" ||
+                extension.first == kSpecularGlossinessExtension)
             {
                 continue;
             }
@@ -993,17 +1108,141 @@ static bool ValidateGltfImport(const tinygltf::Model& model, std::vector<GltfImp
     return valid;
 }
 
+struct PendingGltfImage
+{
+    int index;
+    int width;
+    int height;
+    std::string error;
+    std::string warning;
+    std::exception_ptr exception;
+};
+
+static bool DecodeGltfImages(tinygltf::Model& model,
+                             std::vector<PendingGltfImage>& pendingImages,
+                             const std::function<void(int)>& reportProgress,
+                             std::string& error,
+                             std::string& warning)
+{
+    if (pendingImages.empty())
+    {
+        return true;
+    }
+
+    // Bound the number of simultaneous decoder allocations and leave CPUs
+    // available for the render thread and the window message loop.
+    const unsigned int hardwareThreads = std::thread::hardware_concurrency();
+    const size_t workerCount = (std::min)(pendingImages.size(),
+        static_cast<size_t>(std::clamp(hardwareThreads / 2, 1u, 8u)));
+    std::atomic<size_t> nextImage{0};
+    std::atomic<size_t> completed{0};
+    std::atomic<bool> stopped{false};
+    std::mutex progressMutex;
+    const auto decode = [&](std::stop_token stopToken)
+    {
+        while (!stopToken.stop_requested() && !stopped.load(std::memory_order_relaxed))
+        {
+            const size_t pos = nextImage.fetch_add(1, std::memory_order_relaxed);
+            if (pos >= pendingImages.size())
+            {
+                return;
+            }
+
+            auto& request = pendingImages[pos];
+            try
+            {
+                if (reportProgress)
+                {
+                    const std::lock_guard lock(progressMutex);
+                    if (stopped.load(std::memory_order_relaxed))
+                    {
+                        return;
+                    }
+                    reportProgress(15 + static_cast<int>(30 * completed.load(std::memory_order_relaxed) /
+                                                        pendingImages.size()));
+                }
+
+                auto& image = model.images[static_cast<size_t>(request.index)];
+                // Keep the encoded bytes separate while the decoder writes into image.image.
+                auto encoded = std::move(image.image);
+                if (!tinygltf::LoadImageData(&image, request.index, &request.error, &request.warning,
+                                            request.width, request.height, encoded.data(),
+                                            static_cast<int>(encoded.size()), nullptr))
+                {
+                    stopped.store(true, std::memory_order_relaxed);
+                    return;
+                }
+                completed.fetch_add(1, std::memory_order_relaxed);
+            }
+            catch (...)
+            {
+                request.exception = std::current_exception();
+                stopped.store(true, std::memory_order_relaxed);
+                return;
+            }
+        }
+    };
+
+    std::vector<std::jthread> workers;
+    workers.reserve(workerCount - 1);
+    for (size_t i = 1; i < workerCount; ++i)
+    {
+        workers.emplace_back(decode);
+    }
+    decode(std::stop_token{});
+    for (auto& worker : workers)
+    {
+        worker.join();
+    }
+
+    for (const auto& request : pendingImages)
+    {
+        if (request.exception)
+        {
+            std::rethrow_exception(request.exception);
+        }
+        error += request.error;
+        warning += request.warning;
+    }
+    return !stopped.load(std::memory_order_relaxed);
+}
+
 static bool LoadGltfModel(const std::string& path, tinygltf::Model& model, std::string& message,
-                          std::vector<GltfImportDiagnostic>& diagnostics)
+                          std::vector<GltfImportDiagnostic>& diagnostics,
+                          const std::function<void(int)>& reportProgress = {})
 {
     tinygltf::TinyGLTF loader;
     loader.SetStoreOriginalJSONForExtrasAndExtensions(true);
+    std::vector<PendingGltfImage> pendingImages;
+    loader.SetImageLoader(
+        [&](tinygltf::Image* image, int index, std::string* error, std::string*,
+            int width, int height, const unsigned char* bytes, int size, void*)
+        {
+            if (reportProgress)
+            {
+                reportProgress(10);
+            }
+            if (size <= 0)
+            {
+                if (error)
+                {
+                    *error += "Empty glTF image data for image[" + std::to_string(index) + "].\n";
+                }
+                return false;
+            }
+            // The parser can invalidate the byte pointer after this callback.
+            image->image.assign(bytes, bytes + size);
+            pendingImages.push_back({index, width, height});
+            return true;
+        },
+        nullptr);
     std::string warn;
     std::string error;
     const std::string resolvedPath = ResolveGltfPath(path);
     const bool isGlb = resolvedPath.size() >= 4 && resolvedPath.substr(resolvedPath.size() - 4) == ".glb";
-    const bool loaded = isGlb ? loader.LoadBinaryFromFile(&model, &error, &warn, resolvedPath)
-                              : loader.LoadASCIIFromFile(&model, &error, &warn, resolvedPath);
+    const bool loaded = (isGlb ? loader.LoadBinaryFromFile(&model, &error, &warn, resolvedPath)
+                               : loader.LoadASCIIFromFile(&model, &error, &warn, resolvedPath)) &&
+                        DecodeGltfImages(model, pendingImages, reportProgress, error, warn);
 
     if (!warn.empty())
     {
@@ -1060,6 +1299,7 @@ static void CopyMaterialsAndTextures(const tinygltf::Model& model, GltfMeshData&
         destination.roughnessFactor = static_cast<float>(pbr.roughnessFactor);
         destination.metallicFactor = static_cast<float>(pbr.metallicFactor);
         destination.occlusionStrength = static_cast<float>(material.occlusionTexture.strength);
+        destination.name = material.name;
         DBG_PRINT("model.materials[%zu].name = %s\n", materialIndex, material.name.c_str());
         DBG_PRINT("baseColorTexture.index: %d\n", destination.albedoTexIndex);
         DBG_PRINT("metallicRoughnessTexture.index: %d\n", destination.metallicRoughnessTexIndex);
@@ -1071,6 +1311,7 @@ static void CopyMaterialsAndTextures(const tinygltf::Model& model, GltfMeshData&
             destination.baseColorFactor[factorIndex] = static_cast<float>(pbr.baseColorFactor[factorIndex]);
             DBG_PRINT("baseColorFactor[%d]: %f\n", factorIndex, destination.baseColorFactor[factorIndex]);
         }
+        ParseSpecularGlossinessMaterial(model, material, destination);
         DBG_PRINT("roughnessFactor: %f\n", destination.roughnessFactor);
         DBG_PRINT("metallicFactor: %f\n", destination.metallicFactor);
         DBG_PRINT("occlusionStrength: %f\n", destination.occlusionStrength);
@@ -1113,13 +1354,18 @@ static void CopyMaterialsAndTextures(const tinygltf::Model& model, GltfMeshData&
     }
 }
 
-bool LoadGltfMesh(const std::string& path, GltfMeshData& outMesh, std::vector<GltfImportDiagnostic>* diagnostics)
+bool LoadGltfMesh(const std::string& path, GltfMeshData& outMesh,
+                  std::vector<GltfImportDiagnostic>* diagnostics, const std::function<void(int)>& reportProgress)
 {
+    if (reportProgress)
+    {
+        reportProgress(5);
+    }
     outMesh = {};
     tinygltf::Model model;
     std::string message;
     std::vector<GltfImportDiagnostic> importDiagnostics;
-    const bool loaded = LoadGltfModel(path, model, message, importDiagnostics);
+    const bool loaded = LoadGltfModel(path, model, message, importDiagnostics, reportProgress);
     if (diagnostics != nullptr)
     {
         *diagnostics = importDiagnostics;
@@ -1130,6 +1376,11 @@ bool LoadGltfMesh(const std::string& path, GltfMeshData& outMesh, std::vector<Gl
     if (model.meshes.empty())
         return false;
 
+    if (reportProgress)
+    {
+        reportProgress(45);
+    }
+    size_t visitedNodes = 0;
     int matIndex = -1;
     std::function<bool(int, DirectX::XMMATRIX)> appendNode;
     appendNode = [&](int nodeIndex, DirectX::XMMATRIX parentTransform)
@@ -1137,6 +1388,12 @@ bool LoadGltfMesh(const std::string& path, GltfMeshData& outMesh, std::vector<Gl
         if (nodeIndex < 0 || nodeIndex >= static_cast<int>(model.nodes.size()))
             return false;
 
+        if (reportProgress)
+        {
+            ++visitedNodes;
+            reportProgress(45 + static_cast<int>(25 * (std::min)(visitedNodes, model.nodes.size()) /
+                                                 model.nodes.size()));
+        }
         const tinygltf::Node& node = model.nodes[nodeIndex];
         const DirectX::XMMATRIX nodeTransform = GetNodeLocalTransform(node) * parentTransform;
 
@@ -1174,6 +1431,10 @@ bool LoadGltfMesh(const std::string& path, GltfMeshData& outMesh, std::vector<Gl
         {
             for (const tinygltf::Primitive& primitive : mesh.primitives)
             {
+                if (reportProgress)
+                {
+                    reportProgress(45);
+                }
                 if (!AppendPrimitive(model, primitive, DirectX::XMMatrixIdentity(), outMesh, matIndex))
                     return false;
             }
@@ -1187,7 +1448,15 @@ bool LoadGltfMesh(const std::string& path, GltfMeshData& outMesh, std::vector<Gl
 
     DBG_PRINT("Material index: %d\n", matIndex);
 
+    if (reportProgress)
+    {
+        reportProgress(75);
+    }
     CopyMaterialsAndTextures(model, outMesh);
+    if (reportProgress)
+    {
+        reportProgress(85);
+    }
 
     return true;
 }

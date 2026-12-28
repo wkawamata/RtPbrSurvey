@@ -3,7 +3,7 @@
   "sceneId": "alpha-mask-thin-transmission",
   "name": "PT Alpha MASK and Thin Transmission",
   "renderPreset": "render-preset.json",
-  "description": "目的: alpha coverageと光学透過を区別して確認。左OPAQUE / 中央MASK / 右MASK+透過。\nAlphaは0/64/128/255。cutoff=0.5で下回る部分だけ表面を捨てる。\n右の残った部分は青く透過する。OPAQUEはtexture alphaを無視する。\nNative PT限定。BLEND、体積、色付き透過影は未対応。NRDはNative fallback。",
+  "description": "目的: alpha coverageと光学透過を区別して確認。左OPAQUE / 中央MASK / 右MASK+透過。\nAlphaは0/64/128/255。cutoff=0.5で下回る部分だけ表面を捨てる。\n右の残った部分は青く透過する。OPAQUEはtexture alphaを無視する。\nNative PT限定。BLEND、体積、色付き透過影は未対応。薄膜透過のためNRDはNative fallback。",
   "assets": [
     {
       "id": "panes",

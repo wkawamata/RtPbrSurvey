@@ -22,20 +22,20 @@ namespace Engine
 void DebugLinePass::Create(
     ID3D12Device* device,
     D3D12_SHADER_BYTECODE vs,
-    D3D12_SHADER_BYTECODE ps)
+    D3D12_SHADER_BYTECODE ps,
+    DXGI_FORMAT presentationFormat,
+    UINT frameCount)
 {
     CreateRootSignature(device);
-    CreatePipelineStates(device, vs, ps);
-    CreateVertexBuffer(device);
+    CreatePipelineStates(device, vs, ps, presentationFormat);
+    CreateVertexBuffer(device, frameCount);
 }
 
 void DebugLinePass::CreateRootSignature(ID3D12Device* device)
 {
-    CD3DX12_DESCRIPTOR_RANGE1 cbvRange = {};
-    cbvRange.Init(D3D12_DESCRIPTOR_RANGE_TYPE_CBV, 1, 0);
-
-    CD3DX12_ROOT_PARAMETER1 rootParameters[1] = {};
+    CD3DX12_ROOT_PARAMETER1 rootParameters[2] = {};
     rootParameters[0].InitAsConstantBufferView(0);
+    rootParameters[1].InitAsConstants(1, 1, 0, D3D12_SHADER_VISIBILITY_PIXEL);
 
     CD3DX12_VERSIONED_ROOT_SIGNATURE_DESC rootSignatureDesc = {};
     rootSignatureDesc.Init_1_1(_countof(rootParameters), rootParameters, 0, nullptr,
@@ -48,7 +48,7 @@ void DebugLinePass::CreateRootSignature(ID3D12Device* device)
         0, signature->GetBufferPointer(), signature->GetBufferSize(), IID_PPV_ARGS(&m_rootSignature)));
 }
 
-void DebugLinePass::CreatePipelineStates(ID3D12Device* device, D3D12_SHADER_BYTECODE vs, D3D12_SHADER_BYTECODE ps)
+void DebugLinePass::CreatePipelineStates(ID3D12Device* device, D3D12_SHADER_BYTECODE vs, D3D12_SHADER_BYTECODE ps, DXGI_FORMAT presentationFormat)
 {
     D3D12_INPUT_ELEMENT_DESC inputElementDescs[] = {
         {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT,    0, 0,  D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
@@ -78,18 +78,29 @@ void DebugLinePass::CreatePipelineStates(ID3D12Device* device, D3D12_SHADER_BYTE
     psoDesc.RasterizerState.CullMode = D3D12_CULL_MODE_BACK;
     psoDesc.RasterizerState.FrontCounterClockwise = FALSE;
 
-    // Default blend: overwrite.
     psoDesc.BlendState = CD3DX12_BLEND_DESC(D3D12_DEFAULT);
+
 
     ThrowIfFailed(device->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&m_depthTestedPipelineState)));
     psoDesc.DepthStencilState.DepthEnable = FALSE;
     ThrowIfFailed(device->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&m_overlayPipelineState)));
+
+    psoDesc.RTVFormats[0] = presentationFormat;
+    auto& blend = psoDesc.BlendState.RenderTarget[0];
+    blend.BlendEnable = TRUE;
+    blend.SrcBlend = D3D12_BLEND_SRC_ALPHA;
+    blend.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
+    blend.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
+    ThrowIfFailed(device->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&m_presentationOverlayPipelineState)));
+    psoDesc.DepthStencilState.DepthEnable = TRUE;
+    ThrowIfFailed(device->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&m_presentationDepthPipelineState)));
 }
 
-void DebugLinePass::CreateVertexBuffer(ID3D12Device* device)
+void DebugLinePass::CreateVertexBuffer(ID3D12Device* device, UINT frameCount)
 {
     const UINT bufferSize = sizeof(DebugLineVertex) * kMaxDebugVertices;
-    MyDx12Util::CreateUploadBuffer(device, bufferSize, m_vertexBuffer);
+    m_frameCount = frameCount;
+    MyDx12Util::CreateUploadBuffer(device, bufferSize * frameCount, m_vertexBuffer);
 
     m_vertexBufferView.BufferLocation = m_vertexBuffer->GetGPUVirtualAddress();
     m_vertexBufferView.StrideInBytes = sizeof(DebugLineVertex);
@@ -99,7 +110,7 @@ void DebugLinePass::CreateVertexBuffer(ID3D12Device* device)
 void DebugLinePass::UpdateLines(
     const std::vector<DebugLineVertex>& depthTested,
     const std::vector<DebugLineVertex>& overlay,
-    ID3D12GraphicsCommandList* commandList)
+    UINT frameIndex)
 {
     m_depthTestedVertexCount =
         static_cast<UINT>((std::min)(depthTested.size(), static_cast<size_t>(kMaxDebugVertices)));
@@ -116,29 +127,27 @@ void DebugLinePass::UpdateLines(
     void* mappedData = nullptr;
     CD3DX12_RANGE readRange(0, 0);
     ThrowIfFailed(m_vertexBuffer->Map(0, &readRange, &mappedData));
+    assert(frameIndex < m_frameCount);
+    const SIZE_T offset = static_cast<SIZE_T>(frameIndex) * m_vertexBufferView.SizeInBytes;
+    auto* frameData = static_cast<uint8_t*>(mappedData) + offset;
+    m_vertexBufferView.BufferLocation = m_vertexBuffer->GetGPUVirtualAddress() + offset;
     if (m_depthTestedVertexCount > 0)
     {
-        memcpy(mappedData, depthTested.data(), sizeof(DebugLineVertex) * m_depthTestedVertexCount);
+        memcpy(frameData, depthTested.data(), sizeof(DebugLineVertex) * m_depthTestedVertexCount);
     }
     if (m_overlayVertexCount > 0)
     {
-        memcpy(static_cast<uint8_t*>(mappedData) + sizeof(DebugLineVertex) * m_depthTestedVertexCount,
+        memcpy(frameData + sizeof(DebugLineVertex) * m_depthTestedVertexCount,
                overlay.data(),
                sizeof(DebugLineVertex) * m_overlayVertexCount);
     }
-    m_vertexBuffer->Unmap(0, nullptr);
-
-    // Issue a barrier if the buffer was previously used as a vertex buffer.
-    // With UPLOAD heap and GENERIC_READ state this is normally unnecessary,
-    // but the vertex buffer will be used for drawing later in the same command list.
-    // No barrier needed for UPLOAD -> VERTEX_AND_CONSTANT_BUFFER since
-    // GENERIC_READ is compatible.
-    UNREFERENCED_PARAMETER(commandList);
+    const CD3DX12_RANGE writtenRange(offset, offset + sizeof(DebugLineVertex) * count);
+    m_vertexBuffer->Unmap(0, &writtenRange);
 }
 
 void DebugLinePass::RecordDraw(
     ID3D12GraphicsCommandList* commandList,
-    D3D12_GPU_VIRTUAL_ADDRESS viewProjCbv) const
+    D3D12_GPU_VIRTUAL_ADDRESS viewProjCbv, bool presentation, float hdrWhiteScale) const
 {
     if (m_depthTestedVertexCount == 0 && m_overlayVertexCount == 0)
     {
@@ -149,14 +158,15 @@ void DebugLinePass::RecordDraw(
     commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_LINELIST);
     commandList->IASetVertexBuffers(0, 1, &m_vertexBufferView);
     commandList->SetGraphicsRootConstantBufferView(0, viewProjCbv);
+    commandList->SetGraphicsRoot32BitConstants(1, 1, &hdrWhiteScale, 0);
     if (m_depthTestedVertexCount > 0)
     {
-        commandList->SetPipelineState(m_depthTestedPipelineState.Get());
+        commandList->SetPipelineState(presentation ? m_presentationDepthPipelineState.Get() : m_depthTestedPipelineState.Get());
         commandList->DrawInstanced(m_depthTestedVertexCount, 1, 0, 0);
     }
     if (m_overlayVertexCount > 0)
     {
-        commandList->SetPipelineState(m_overlayPipelineState.Get());
+        commandList->SetPipelineState(presentation ? m_presentationOverlayPipelineState.Get() : m_overlayPipelineState.Get());
         commandList->DrawInstanced(m_overlayVertexCount, 1, m_depthTestedVertexCount, 0);
     }
 }

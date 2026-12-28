@@ -4,8 +4,9 @@ cbuffer GridConstants : register(b0)
     column_major float4x4 viewProjection;
     float4 originSpacing;
     float4 color;
-    float4 parameters; // half extent, pixel width, viewport width, viewport height
-    uint4 counts; // drawn lines, available lines
+    float4 parameters; // HDR white scale, pixel width, viewport width, viewport height
+    uint4 counts; // drawn lines, available lines, X lines, Y lines
+    uint4 gridCells; // XYZ cell counts, line stride
 };
 
 struct VSOutput
@@ -13,24 +14,6 @@ struct VSOutput
     float4 position : SV_POSITION;
     float4 color : COLOR0;
 };
-
-float3 GridPoint(uint axis, uint a, uint b)
-{
-    const int side = int(parameters.x * 2.0f + 1.0f);
-    const float extent = parameters.x * originSpacing.w;
-    const float coordA = (float(a) - parameters.x) * originSpacing.w;
-    const float coordB = (float(b) - parameters.x) * originSpacing.w;
-
-    if (axis == 0)
-    {
-        return originSpacing.xyz + float3(-extent, coordA, coordB);
-    }
-    if (axis == 1)
-    {
-        return originSpacing.xyz + float3(coordA, -extent, coordB);
-    }
-    return originSpacing.xyz + float3(coordA, coordB, -extent);
-}
 
 void ClipAgainstPositiveW(inout float4 a, inout float4 b, out bool valid)
 {
@@ -73,42 +56,29 @@ VSOutput VSMain(uint vertexId : SV_VertexID)
 {
     const uint drawLineId = vertexId / 6;
     const uint cornerId = vertexId % 6;
-    const uint side = uint(parameters.x * 2.0f + 1.0f);
-    const uint linesPerAxis = side * side;
-    const uint lineId = min(
+    const uint lineId = counts.x == counts.y ? drawLineId : min(
         uint((float(drawLineId) * float(counts.y)) / float(max(counts.x, 1))), counts.y - 1);
-    const bool xzPlane = counts.z != 0;
-    const uint axis = xzPlane ? (lineId < side ? 0u : 2u) : lineId / linesPerAxis;
-    const uint localLineId = lineId % linesPerAxis;
-    const uint aIndex = localLineId / side;
-    const uint bIndex = localLineId % side;
-
-    float3 start = GridPoint(axis, aIndex, bIndex);
-    if (xzPlane)
+    const uint stride = max(gridCells.w, 1);
+    const uint3 nodes = (gridCells.xyz + stride - 1) / stride + 1;
+    float3 start = originSpacing.xyz;
+    float3 end;
+    if (lineId < counts.z)
     {
-        const float offset = (float(lineId % side) - parameters.x) * originSpacing.w;
-        start = originSpacing.xyz;
-        if (axis == 0) start.z += offset;
-        else start.x += offset;
+        start.yz += float2(min(uint2(lineId / nodes.z, lineId % nodes.z) * stride, gridCells.yz)) * originSpacing.w;
+        end = start + float3(gridCells.x * originSpacing.w, 0, 0);
     }
-    float3 end = start;
-    const float extent = parameters.x * originSpacing.w;
-    if (axis == 0)
+    else if (lineId - counts.z < counts.w)
     {
-        start.x = originSpacing.x - extent;
-        end.x = originSpacing.x + extent;
-    }
-    else if (axis == 1)
-    {
-        start.y = originSpacing.y - extent;
-        end.y = originSpacing.y + extent;
+        const uint localId = lineId - counts.z;
+        start.xz += float2(min(uint2(localId / nodes.z, localId % nodes.z) * stride, gridCells.xz)) * originSpacing.w;
+        end = start + float3(0, gridCells.y * originSpacing.w, 0);
     }
     else
     {
-        start.z = originSpacing.z - extent;
-        end.z = originSpacing.z + extent;
+        const uint localId = lineId - counts.z - counts.w;
+        start.xy += float2(min(uint2(localId / nodes.y, localId % nodes.y) * stride, gridCells.xy)) * originSpacing.w;
+        end = start + float3(0, 0, gridCells.z * originSpacing.w);
     }
-
     float4 clipA = mul(float4(start, 1.0f), viewProjection);
     float4 clipB = mul(float4(end, 1.0f), viewProjection);
     bool validW;
@@ -145,5 +115,15 @@ VSOutput VSMain(uint vertexId : SV_VertexID)
 
 float4 PSMain(VSOutput input) : SV_TARGET
 {
-    return input.color;
+    if (parameters.x <= 0)
+        return input.color;
+    const float3 rgb = saturate(input.color.rgb);
+    const float3 linear709 = lerp(pow((rgb + 0.055) / 1.055, 2.4), rgb / 12.92, rgb <= 0.04045);
+    const float3x3 rec709ToRec2020 = float3x3(
+        0.6274040, 0.3292820, 0.0433136,
+        0.0690970, 0.9195400, 0.0113612,
+        0.0163916, 0.0880132, 0.8955950);
+    const float3 l = pow(saturate(mul(rec709ToRec2020, linear709) * parameters.x), 2610.0 / 16384.0);
+    return float4(pow((3424.0 / 4096.0 + (2413.0 / 128.0) * l) /
+                      (1.0 + (2392.0 / 128.0) * l), 2523.0 / 32.0), input.color.a);
 }

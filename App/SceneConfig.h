@@ -101,7 +101,7 @@ public:
                           const Engine::SampleScene& scene);
 
     // Saves current scene state as the default (overwrites defaults file entry)
-    void SaveAsDefault(int sceneIndex,
+    bool SaveAsDefault(int sceneIndex,
                        RtPbrSurveyApp& app,
                        RtPbrSurveyEngine& engine,
                        const Engine::SampleScene& scene);
@@ -127,6 +127,7 @@ public:
     ConfigSource ActiveSource(const std::string& sceneName) const;
     ConfigSource ActiveSourceForScene(const Engine::SampleScene& scene, int sceneIndex) const;
 
+    const std::string& DefaultsPath() const { return m_defaultsPath; }
     const std::string& UserConfigPath() const { return m_userConfigPath; }
 
     std::string CaptureCurrentSceneJson(const RtPbrSurveyApp& app,

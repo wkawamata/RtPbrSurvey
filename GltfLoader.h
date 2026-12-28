@@ -3,6 +3,7 @@
 
 #include <DirectXMath.h>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -44,6 +45,11 @@ struct GltfMaterial
     bool alphaMask = false;
     bool doubleSided = false;
     float alphaCutoff = 0.5f;
+    bool specularGlossiness = false;
+    DirectX::XMFLOAT3 specularFactor = {1.0f, 1.0f, 1.0f};
+    float glossinessFactor = 1.0f;
+    int specularGlossinessTexIndex = -1;
+    std::string name;
 };
 
 struct GltfTextureData
@@ -82,7 +88,8 @@ struct GltfImportDiagnostic
 };
 
 bool LoadGltfMesh(const std::string& path, GltfMeshData& outMesh,
-                  std::vector<GltfImportDiagnostic>* diagnostics = nullptr);
+                  std::vector<GltfImportDiagnostic>* diagnostics = nullptr,
+                  const std::function<void(int)>& reportProgress = {});
 
 namespace Engine
 {

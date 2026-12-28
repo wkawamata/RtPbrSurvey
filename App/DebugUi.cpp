@@ -15,9 +15,14 @@
 #include <cmath>
 #include <ctime>
 #include <iomanip>
+#include <commdlg.h>
+#include <filesystem>
+#include <fstream>
 #include <sstream>
 #include <limits>
 #include "Scene/SceneDocumentRuntimeScene.h"
+
+#pragma comment(lib, "Comdlg32.lib")
 
 void RunStagedAllocatorTests(ID3D12Device* device);
 
@@ -500,7 +505,7 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
     using CameraMode = RtPbrSurvey::DebugCameraController::Mode;
     static bool renderGraphWindowOpen = false;
     static bool workMeterWindowOpen = false;
-    static bool evaluationCasesWindowOpen = true;
+    static bool evaluationCasesWindowOpen = false;
     static bool arrangeDebugTexturePreviewsRequested = false;
     static uint64_t activeDiagnosticInspectorId = 0;
 
@@ -519,8 +524,11 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
 
     if (app.m_appMode == RtPbrSurveyApp::AppMode::TopMenu)
     {
-        App::DrawSceneSelectUi(app);
-        App::DrawEvaluationCasesWindow(app, App::EvaluationCaseScope::AllScenes);
+        App::DrawSceneSelectUi(app, evaluationCasesWindowOpen);
+        if (evaluationCasesWindowOpen)
+        {
+            App::DrawEvaluationCasesWindow(app, App::EvaluationCaseScope::AllScenes);
+        }
         return;
     }
 
@@ -539,30 +547,46 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
 
     ImGui::SetNextWindowSize(ImVec2(400, 140), ImGuiCond_FirstUseEver);
     ImGui::Begin("Debug", nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    bool vsync = app.m_sceneRenderer.EngineForDebugTools().VSyncEnabled();
+    if (ImGui::Checkbox("VSync", &vsync))
+    {
+        app.m_sceneRenderer.EngineForDebugTools().SetVSyncEnabled(vsync);
+    }
     Engine::SampleScene& loadedScene = app.LoadedScene();
     Engine::SceneMesh& sceneMesh = loadedScene.GetMesh();
 
+    bool collapseAllRequested = false;
     if (ImGui::CollapsingHeader("Scene", ImGuiTreeNodeFlags_DefaultOpen))
     {
         const char* sceneName = loadedScene.Name();
         const char* sceneNameBreak = strchr(sceneName, ':');
-        bool closeSceneRequested = false;
-        if (sceneNameBreak != nullptr && sceneNameBreak[1] == ' ')
+        const bool splitSceneName = sceneNameBreak != nullptr && sceneNameBreak[1] == ' ';
+        if (splitSceneName)
         {
             ImGui::TextColored(ImVec4(0.65f, 0.78f, 0.95f, 1.0f), "%.*s",
                                static_cast<int>(sceneNameBreak - sceneName),
                                sceneName);
             ImGui::Indent();
-            ImGui::TextColored(ImVec4(0.95f, 0.82f, 0.35f, 1.0f), "%s", sceneNameBreak + 2);
-            ImGui::SameLine(0.0f, 12.0f);
-            closeSceneRequested = ImGui::Button("Close Scene");
-            ImGui::Unindent();
         }
-        else
+        ImGui::TextColored(ImVec4(0.95f, 0.82f, 0.35f, 1.0f), "%s",
+                           splitSceneName ? sceneNameBreak + 2 : sceneName);
+
+        constexpr const char* closeSceneLabel = "Close Scene";
+        constexpr const char* collapseAllLabel = "Collapse All";
+        const ImGuiStyle& style = ImGui::GetStyle();
+        const float buttonsWidth = ImGui::CalcTextSize(closeSceneLabel).x + ImGui::CalcTextSize(collapseAllLabel).x +
+                                   style.FramePadding.x * 4.0f + style.ItemSpacing.x;
+        const float rightEdge = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+        if (ImGui::GetItemRectMax().x + 12.0f + buttonsWidth <= rightEdge)
         {
-            ImGui::TextColored(ImVec4(0.95f, 0.82f, 0.35f, 1.0f), "%s", sceneName);
             ImGui::SameLine(0.0f, 12.0f);
-            closeSceneRequested = ImGui::Button("Close Scene");
+        }
+        const bool closeSceneRequested = ImGui::Button(closeSceneLabel);
+        ImGui::SameLine();
+        collapseAllRequested = ImGui::Button(collapseAllLabel);
+        if (splitSceneName)
+        {
+            ImGui::Unindent();
         }
         if (closeSceneRequested)
         {
@@ -610,10 +634,30 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
 
     ImGui::Separator();
     ImGui::BeginChild("DebugControls");
+    if (collapseAllRequested)
+    {
+        // Use the section IDs directly so conditional sections close even while hidden.
+        constexpr const char* headers[] = {
+            "Basic Settings###Scene", "Camera", "Direct Lighting###PBR Lighting",
+            "Image Based Lighting (IBL)", "Rendering", "Path Tracing Ray Settings##RenderingPtRaySettings", "Hybrid Reflection",
+            "Material Controls", "RayQuery Shadow", "DLSS", "DLSS Input Debug", "Tone Mapping",
+            "Pixel Pick (Ctrl+Click)", "Specular Debug Lines", "Scene Config",
+        };
+        ImGuiStorage* storage = ImGui::GetStateStorage();
+        for (const char* header : headers)
+        {
+            storage->SetInt(ImGui::GetID(header), 0);
+        }
+    }
 
     struct WorkMeterHistory
     {
-        enum { Capacity = 240 };
+        enum { Capacity = 4096 };
+        enum class RrImage { None, New, Repeated };
+        std::array<double, Capacity> sampleTimes{};
+        std::array<RrImage, Capacity> rrImages{};
+        uint64_t lastRrImageCount = 0;
+        float historySeconds = 2.0f;
         std::array<float, Capacity> cpu{}, renderGraphDocument{}, gpu{}, fps{}, frameFps{}, rrSdk{}, rrConversion{};
         int count = 0;
         int next = 0;
@@ -643,6 +687,8 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
         bool collecting = false;
         std::string description;
         std::vector<Value> values;
+        std::filesystem::path outputPath;
+        std::string status;
 
         void Add(const std::string& name, double value)
         {
@@ -721,7 +767,19 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
                        << " (samples=" << value.samples << ")\n";
             }
             output << "[WorkMeter Average End]\n";
-            OutputDebugStringA(output.str().c_str());
+            const std::string result = output.str();
+            if (average.outputPath.empty())
+            {
+                OutputDebugStringA(result.c_str());
+                average.status = "Sent to debugger";
+            }
+            else
+            {
+                std::ofstream file(average.outputPath, std::ios::binary);
+                file << result;
+                file.close();
+                average.status = file ? "Saved to text file" : "Could not save the text file";
+            }
         }
     }
     if (!workMeterHistory.frozen && workMeterHistory.lastFrame != workMeterFrame)
@@ -736,6 +794,17 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
         // Win32 NewFrame measures wall-clock time, including frame waits.
         // This is independent of scene simulation time and CPU work duration.
         const float frameSeconds = ImGui::GetIO().DeltaTime;
+        const auto& engine = app.m_sceneRenderer.EngineForDebugTools();
+        const uint64_t rrImageCount = engine.RrImagesPresented();
+        const double now = ImGui::GetTime();
+        history.sampleTimes[index] = now;
+        history.rrImages[index] = WorkMeterHistory::RrImage::None;
+        if (history.count != 0 && engine.LastPresentUsedRr())
+        {
+            history.rrImages[index] = rrImageCount != history.lastRrImageCount
+                ? WorkMeterHistory::RrImage::New : WorkMeterHistory::RrImage::Repeated;
+        }
+        history.lastRrImageCount = rrImageCount;
         history.frameFps[index] = std::isfinite(frameSeconds) && frameSeconds > 0.0f ? 1.0f / frameSeconds : 0.0f;
         const float missing = std::numeric_limits<float>::quiet_NaN();
         const uint64_t packet = context.gpuCheckPoints.size() >= 2 ? context.gpuCheckPoints.front().frameId : 0;
@@ -754,6 +823,12 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
     {
         auto& history = workMeterHistory;
         const ImVec4 renderGraphCpuColor(1.0f, 0.68f, 0.25f, 1.0f);
+        if (app.m_titleFpsRrSelected)
+        {
+            ImGui::Text("New RR images presented: %.1f FPS", app.m_rrImageFps);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Distinct RR images in successful Present calls per elapsed second.");
+        }
         if (ImGui::TreeNode("Graphs##WorkMeter"))
         {
             if (ImGui::Checkbox("Freeze graphs", &history.frozen) && !history.frozen)
@@ -766,13 +841,14 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
                          "Gaps\0Hold last (stale)\0Zero (execution cadence)\0");
             ImGui::SliderFloat("Time range (ms)", &history.timeRange, 1.0f, 200.0f, "%.1f");
             ImGui::SliderFloat("FPS range", &history.fpsRange, 10.0f, 500.0f, "%.0f");
-            ImGui::Text("X: Frame (last %d of %d), Y: ms / FPS", history.count, WorkMeterHistory::Capacity);
+            ImGui::SliderFloat("History span (s)", &history.historySeconds, 0.25f, 10.0f, "%.2f");
+            ImGui::Text("X: -%.2f to 0 s, Y: ms / FPS", history.historySeconds);
             ImGui::TextWrapped("No smoothing. GPU/RR samples use completed GPU packet IDs. Gaps mean no new "
                                "readback or a stage absent from that packet. Hold last shows stale data; Zero shows cadence.");
             ImGui::Text("Latest GPU packet: %llu (%s)", static_cast<unsigned long long>(history.lastGpuPacket),
                         history.frozen ? "frozen" : history.newGpuPacket ? "new readback" : "no new readback");
             const auto plot = [&history](const char* label, const auto& values, float maximum,
-                                         bool gpuSignal = false, const ImVec4* color = nullptr)
+                                         bool gpuSignal = false, const ImVec4* color = nullptr, bool markRrImages = false)
             {
                 if (color)
                     ImGui::TextColored(*color, "%s", label);
@@ -781,6 +857,9 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
                 if (history.count == 0)
                     return;
                 const int offset = history.count == WorkMeterHistory::Capacity ? history.next : 0;
+                const int newest = (offset + history.count - 1) % WorkMeterHistory::Capacity;
+                const double endTime = history.sampleTimes[newest];
+                const double startTime = endTime - history.historySeconds;
                 const ImVec2 start = ImGui::GetCursorScreenPos();
                 const ImVec2 size((std::max)(ImGui::GetContentRegionAvail().x, 1.0f), 72.0f);
                 ImGui::PushID(label);
@@ -793,7 +872,10 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
                 int latestMeasured = -1;
                 for (int i = 0; i < history.count; ++i)
                 {
-                    const float raw = values[(offset + i) % WorkMeterHistory::Capacity];
+                    const int sample = (offset + i) % WorkMeterHistory::Capacity;
+                    if (history.sampleTimes[sample] < startTime)
+                        continue;
+                    const float raw = values[sample];
                     float value = raw;
                     if (std::isfinite(raw))
                     {
@@ -806,16 +888,22 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
                         value = 0;
                     const auto point = [&](int x, float y)
                     {
-                        return ImVec2(start.x + size.x * x / (std::max)(history.count - 1, 1),
+                        const double elapsed = history.sampleTimes[(offset + x) % WorkMeterHistory::Capacity] - startTime;
+                        return ImVec2(start.x + size.x * static_cast<float>(elapsed / history.historySeconds),
                                       start.y + size.y * (1.0f - std::clamp(y / maximum, 0.0f, 1.0f)));
                     };
                     if (std::isfinite(value))
                     {
+                        ImU32 sampleColor = lineColor;
+                        if (markRrImages && history.rrImages[sample] == WorkMeterHistory::RrImage::Repeated)
+                            sampleColor = IM_COL32(145, 150, 158, 255);
+                        else if (markRrImages && history.rrImages[sample] == WorkMeterHistory::RrImage::New)
+                            sampleColor = IM_COL32(85, 181, 255, 255);
                         const ImVec2 p = point(i, value);
                         if (i > 0 && std::isfinite(previous))
-                            draw->AddLine(point(i - 1, previous), p, lineColor);
+                            draw->AddLine(point(i - 1, previous), p, sampleColor);
                         else
-                            draw->AddCircleFilled(p, 1.5f, lineColor);
+                            draw->AddCircleFilled(p, 1.5f, sampleColor);
                     }
                     previous = value;
                 }
@@ -828,9 +916,12 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
                 draw->AddText(ImVec2(start.x + 5, start.y + 3), ImGui::GetColorU32(ImGuiCol_Text), overlay);
                 ImGui::PopID();
             };
-            plot("FPS (wall-clock frame interval)", history.frameFps, history.fpsRange);
+            plot("FPS (wall-clock frame interval)", history.frameFps, history.fpsRange, false, nullptr, true);
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("1 / elapsed time between UI frames, including waits. This is not the RR output update rate.");
+            if (context.pathTracingDiagnostics.reconstructionPresentation.requested ==
+                Engine::PathTracingReconstructionBackend::Rr)
+                ImGui::TextUnformatted("Blue: new RR image   Gray: repeated RR image");
             plot("CPU Frame Time (ms)", history.cpu, history.timeRange);
             plot(renderGraphCpuLabel, history.renderGraphDocument, history.timeRange, false, &renderGraphCpuColor);
             plot("GPU Total Time (ms)", history.gpu, history.timeRange, true);
@@ -844,8 +935,7 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
                 plot("RR SDK (ms)", history.rrSdk, history.timeRange, true);
                 plot("RR Input Conversion (ms)", history.rrConversion, history.timeRange, true);
             }
-            ImGui::Text("Frame: %d -> %d (left -> right)", history.count > 0 ? history.lastFrame - history.count + 1 : 0,
-                        history.count > 0 ? history.lastFrame : 0);
+
             ImGui::TreePop();
         }
         const auto& presentation = app.m_sceneRenderer.EngineForDebugTools();
@@ -857,8 +947,36 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
             ImGui::BeginDisabled(average.collecting);
             ImGuiWidgets::SliderIntWithControls("FrameCount", &average.frameCount, 1, 1000000, 1, 120);
             average.frameCount = (std::clamp)(average.frameCount, 1, 1000000);
-            if (ImGui::Button("OutputAverage"))
+            bool startCollection = ImGui::Button("OutputAverage");
+            if (startCollection)
             {
+                average.outputPath.clear();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Save Average to File"))
+            {
+                wchar_t fileName[32768] = L"workmeter-average.txt";
+                OPENFILENAMEW dialog{};
+                dialog.lStructSize = sizeof(dialog);
+                dialog.hwndOwner = GetActiveWindow();
+                dialog.lpstrFilter = L"Text files (*.txt)\0*.txt\0All files (*.*)\0*.*\0";
+                dialog.lpstrFile = fileName;
+                dialog.nMaxFile = static_cast<DWORD>(std::size(fileName));
+                dialog.lpstrDefExt = L"txt";
+                dialog.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+                if (GetSaveFileNameW(&dialog))
+                {
+                    average.outputPath = fileName;
+                    startCollection = true;
+                }
+                else if (CommDlgExtendedError() != 0)
+                {
+                    average.status = "Could not open the save dialog";
+                }
+            }
+            if (startCollection)
+            {
+                average.status.clear();
                 average.targetFrames = average.frameCount;
                 average.collectedFrames = 0;
                 average.lastFrame = ImGui::GetFrameCount();
@@ -872,6 +990,10 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
                             << ", instancing=" << (presentation.GeometryInstancingEnabled() ? "On" : "Off")
                             << ", presentFlags=" << presentation.LastPresentFlags()
                             << ", tearingSupported=" << presentation.TearingSupported();
+                if (app.m_renderingPath == RenderingPath::PathTracing)
+                {
+                    description << ", throughputThreshold=" << app.m_sceneRenderer.GetPathTracingSettings().throughputThreshold;
+                }
                 average.description = description.str();
                 average.collecting = true;
             }
@@ -880,12 +1002,12 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
             {
                 ImGui::Text("Collecting: %d / %d", average.collectedFrames, average.targetFrames);
             }
-            else if (average.collectedFrames > 0)
+            else if (!average.status.empty())
             {
-                ImGui::Text("Output complete: %d frames", average.collectedFrames);
+                ImGui::TextUnformatted(average.status.c_str());
             }
-            ImGui::TextWrapped("Collects the following UI frames, independent of Freeze graphs. "
-                               "Keep the scene and settings unchanged. Results go to the debugger Output window.");
+            ImGui::TextWrapped("Collects the next UI frames, independent of Freeze graphs. "
+                               "Keep the scene and settings unchanged.");
             ImGui::TreePop();
         }
         ImGui::Separator();
@@ -1002,14 +1124,8 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
             ImGui::TextUnformatted("GPU Total: 0.000000 ms");
     };
 
-    if (ImGui::CollapsingHeader("Basic Settings###Scene", ImGuiTreeNodeFlags_DefaultOpen))
+    if (ImGui::CollapsingHeader("Basic Settings###Scene"))
     {
-        bool vsync = app.m_sceneRenderer.EngineForDebugTools().VSyncEnabled();
-        if (ImGui::Checkbox("VSync##BasicSettings", &vsync))
-        {
-            app.m_sceneRenderer.EngineForDebugTools().SetVSyncEnabled(vsync);
-        }
-
         if (dynamic_cast<const Engine::GltfGridBenchmarkScene*>(&loadedScene) != nullptr)
         {
             bool instancing = app.m_sceneRenderer.EngineForDebugTools().GeometryInstancingEnabled();
@@ -1025,7 +1141,7 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
         ImGuiWidgets::SliderFloatWithControls("Mesh Scale", &app.m_meshScale, 0.1f, 2.0f, 0.05f, 0.5f);
         ImGui::ColorEdit4("Background Color", app.m_backBufferClearColor.data());
     }
-    if (ImGui::CollapsingHeader("Camera", ImGuiTreeNodeFlags_DefaultOpen))
+    if (ImGui::CollapsingHeader("Camera"))
     {
         ImGui::BeginDisabled(app.IsCaptureOrbitActive());
         int cameraMode = static_cast<int>(app.DebugCamera().GetMode());
@@ -1083,13 +1199,16 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
         }
         ImGui::EndDisabled();
     }
-    if (ImGui::CollapsingHeader("Direct Lighting###PBR Lighting", ImGuiTreeNodeFlags_DefaultOpen))
+    if (ImGui::CollapsingHeader("Direct Lighting###PBR Lighting"))
     {
         RtPbrSurvey::DrawDirectLightControls(app.m_lightingParams,
             app.m_renderingPath != RtPbrSurveyEngine::RenderingPath::PathTracing);
         ImGui::Checkbox("Emissive", &app.m_lightingParams.emissiveEnabled);
+        ImGuiWidgets::SliderFloatWithControls(
+            "Emissive Multiplier", &app.m_lightingParams.emissiveMultiplier, 0.0f, 20.0f, 0.1f, 1.0f,
+            "%.3f", ImGuiSliderFlags_AlwaysClamp, true);
     }
-    if (ImGui::CollapsingHeader("Image Based Lighting (IBL)", ImGuiTreeNodeFlags_DefaultOpen))
+    if (ImGui::CollapsingHeader("Image Based Lighting (IBL)"))
     {
         RtPbrSurvey::EnvironmentMappingUiState environmentUi;
         environmentUi.settings = app.m_environmentSettings;
@@ -1104,7 +1223,29 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
         app.m_environmentAutoUpdate = environmentUi.autoUpdate;
         app.m_environmentReloadPending = environmentUi.reloadPending;
     }
-    if (ImGui::CollapsingHeader("Rendering", ImGuiTreeNodeFlags_DefaultOpen))
+    const auto showReconstructionTimings = [&context](bool rrStages)
+    {
+        const auto& reconstructionTiming = context.pathTracingDiagnostics.reconstructionTimings;
+        ImGui::Text("Completed GPU frame: %s%s",
+                    Engine::PathTracingReconstructionBackendName(
+                        context.pathTracingDiagnostics.completedReconstructionPlan.backend),
+                    context.pathTracingDiagnostics.completedReconstructionPlan.diagnosticWork ? " (diagnostic work)"
+                                                                                              : "");
+        const auto showStage = [](const char* name, const Engine::PathTracingStageTiming& timing)
+        {
+            if (timing.available)
+                ImGui::Text("%s: %.3f ms", name, timing.milliseconds);
+            else
+                ImGui::Text("%s: -- (not executed)", name);
+        };
+        for (const auto& stage : Engine::kPathTracingReconstructionStages)
+        {
+            if (std::string_view(stage.key).starts_with("rr") == rrStages)
+                showStage(stage.label, reconstructionTiming.*(stage.timing));
+        }
+    };
+
+    if (ImGui::CollapsingHeader("Rendering"))
     {
         DrawWireframeOverlay(app.m_sceneRenderer.EngineForDebugTools(), true);
         using ReconstructionBackend = Engine::PathTracingReconstructionBackend;
@@ -1123,11 +1264,53 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
         };
 
         RtPbrSurveyEngine::PathTracingSettings pathTracingSettings = app.m_sceneRenderer.GetPathTracingSettings();
-        const bool rrSelected =
-            Engine::EffectivePathTracingBackend(pathTracingSettings.reconstructionBackend,
-                                                pathTracingSettings.nrdPreview) == ReconstructionBackend::Rr;
+        const auto selectedBackend = [&pathTracingSettings]()
+        {
+            return Engine::EffectivePathTracingBackend(pathTracingSettings.reconstructionBackend,
+                                                       pathTracingSettings.nrdPreview);
+        };
+        const bool rrSelected = selectedBackend() == ReconstructionBackend::Rr;
         const bool ptSelected = app.m_renderingPath == RenderingPath::PathTracing;
         bool pathTracingSettingsChanged = false;
+        const auto leaveRr = [&]()
+        {
+            if (app.m_pathTracingBeforeRr)
+            {
+                pathTracingSettings = app.m_pathTracingBeforeRr->settings;
+                const bool nonblocking = app.m_pathTracingBeforeRr->nonblockingFrameAcquisition;
+                app.m_commandLineOptions.nonblockingFrameAcquisition = nonblocking;
+                app.m_sceneRenderer.EngineForDebugTools().SetNonblockingFrameAcquisition(nonblocking);
+                app.m_pathTracingBeforeRr.reset();
+            }
+            else
+            {
+                pathTracingSettings.reconstructionBackend = ReconstructionBackend::Native;
+                pathTracingSettings.nrdPreview = false;
+            }
+            pathTracingSettingsChanged = true;
+        };
+        const auto enterRr = [&]()
+        {
+            if (selectedBackend() != ReconstructionBackend::Rr)
+            {
+                app.m_pathTracingBeforeRr = RtPbrSurveyApp::PathTracingBeforeRr{
+                    pathTracingSettings, app.m_commandLineOptions.nonblockingFrameAcquisition};
+            }
+            pathTracingSettings.reconstructionBackend = ReconstructionBackend::Rr;
+            pathTracingSettings.nrdPreview = false;
+            pathTracingSettings.rrContinuous = true;
+            pathTracingSettings.debugOutput = RtPbrSurveyEngine::PathTracingDebugOutput::Radiance;
+            pathTracingSettings.denoiserDistanceDiagnostics = true;
+            if (strcmp(app.LoadedScene().Name(), "Bistro") == 0 || strcmp(app.LoadedScene().Name(), "Bistro Night") == 0)
+            {
+                pathTracingSettings.rrThinExperiment = true;
+                pathTracingSettings.rrTransmissionMotionExperiment = true;
+            }
+            pathTracingSettingsChanged = true;
+            enableDlssForPathTracingRr();
+            app.m_commandLineOptions.nonblockingFrameAcquisition = true;
+            app.m_sceneRenderer.EngineForDebugTools().SetNonblockingFrameAcquisition(true);
+        };
         int renderingPath = static_cast<int>(app.m_renderingPath);
         ImGui::RadioButton("Forward", &renderingPath, static_cast<int>(RenderingPath::Forward));
         ImGui::SameLine();
@@ -1138,22 +1321,14 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
             renderingPath = static_cast<int>(RenderingPath::PathTracing);
             if (rrSelected)
             {
-                pathTracingSettings.reconstructionBackend = ReconstructionBackend::Native;
-                pathTracingSettings.nrdPreview = false;
-                pathTracingSettingsChanged = true;
+                leaveRr();
             }
         }
         ImGui::SameLine();
         if (ImGui::RadioButton("PT + RR", ptSelected && rrSelected))
         {
             renderingPath = static_cast<int>(RenderingPath::PathTracing);
-            pathTracingSettings.reconstructionBackend = ReconstructionBackend::Rr;
-            pathTracingSettings.nrdPreview = false;
-            pathTracingSettings.rrContinuous = true;
-            pathTracingSettingsChanged = true;
-            enableDlssForPathTracingRr();
-            app.m_commandLineOptions.nonblockingFrameAcquisition = true;
-            app.m_sceneRenderer.EngineForDebugTools().SetNonblockingFrameAcquisition(true);
+            enterRr();
         }
         app.m_renderingPath = static_cast<RenderingPath>(renderingPath);
 
@@ -1203,124 +1378,151 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
                     static_cast<RtPbrSurveyEngine::PathTracingDebugOutput>(debugOutput);
                 pathTracingSettingsChanged = true;
             }
-            pathTracingSettingsChanged |= ImGui::Checkbox("Accumulate", &pathTracingSettings.accumulate);
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Maintains the Native PT accumulator. RR always receives the current frame, not the accumulated image.");
-            ImGui::SameLine();
+            enum DenoiserChoice
+            {
+                None,
+                Accumulation,
+                NrdRelax,
+                Svgf,
+                DlssRr
+            };
+            const auto currentBackend = selectedBackend();
+            int denoiser = currentBackend == ReconstructionBackend::Nrd ? NrdRelax
+                           : currentBackend == ReconstructionBackend::Svgf ? Svgf
+                           : currentBackend == ReconstructionBackend::Rr ? DlssRr
+                           : pathTracingSettings.accumulate ? Accumulation
+                                                            : None;
+            constexpr const char* denoisers[] = {
+                "None (Native PT)", "Accumulation", "NRD RELAX", "SVGF (built-in)", "DLSS Ray Reconstruction"};
+            if (ImGui::Combo("Denoiser", &denoiser, denoisers, IM_ARRAYSIZE(denoisers)))
+            {
+                if (denoiser == DlssRr)
+                {
+                    enterRr();
+                }
+                else
+                {
+                    if (currentBackend == ReconstructionBackend::Rr)
+                    {
+                        leaveRr();
+                    }
+                    pathTracingSettings.reconstructionBackend = denoiser == NrdRelax ? ReconstructionBackend::Nrd
+                                                                : denoiser == Svgf ? ReconstructionBackend::Svgf
+                                                                                   : ReconstructionBackend::Native;
+                    pathTracingSettings.nrdPreview = denoiser == NrdRelax;
+                    if (denoiser == None || denoiser == Accumulation)
+                    {
+                        pathTracingSettings.accumulate = denoiser == Accumulation;
+                    }
+                    else
+                    {
+                        pathTracingSettings.debugOutput = RtPbrSurveyEngine::PathTracingDebugOutput::Radiance;
+                    }
+                    if (denoiser == NrdRelax)
+                    {
+                        pathTracingSettings.samplesPerFrame = 1;
+                        pathTracingSettings.pixelCenterPrimary = true;
+                        pathTracingSettings.denoiserDistanceDiagnostics = true;
+                    }
+                    pathTracingSettingsChanged = true;
+                }
+            }
+            const ReconstructionBackend effectiveBackend = selectedBackend();
             const bool accumulationPaused = context.pathTracingRuntimeState.accumulationPaused;
-            ImGui::PushStyleColor(ImGuiCol_Text, accumulationPaused ? ImVec4(1.0f, 0.2f, 0.2f, 1.0f)
-                                                                  : ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
-            if (ImGui::Button(accumulationPaused ? "Pausing...##Acuumlation" : "Pause##Acuumlation"))
+            if (ImGui::Button(accumulationPaused ? "Resume###PtHistoryPause" : "Pause###PtHistoryPause"))
             {
                 app.m_sceneRenderer.SetPathTracingAccumulationPaused(!accumulationPaused);
             }
-            ImGui::PopStyleColor();
+            if (ImGui::IsItemHovered())
+            {
+                ImGui::SetTooltip("Pause new path-traced samples and denoiser updates. In-flight RR work can finish.");
+            }
             ImGui::SameLine();
-            if (ImGui::Button("Reset##Acuumlation"))
+            ImGui::BeginDisabled(!accumulationPaused || context.pathTracingRuntimeState.stepPending);
+            if (ImGui::Button(">##PtHistoryStep"))
+            {
+                app.m_sceneRenderer.StepPathTracingFrame();
+            }
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            {
+                ImGui::SetTooltip("Render and denoise one frame while paused.");
+            }
+            ImGui::SameLine();
+            const bool resetHistory = ImGui::Button("Reset##PtHistory");
+            if (resetHistory)
             {
                 app.m_sceneRenderer.ResetPathTracingAccumulation();
+                if (accumulationPaused)
+                {
+                    app.m_sceneRenderer.StepPathTracingFrame();
+                }
             }
-            int reconstructionBackend =
-                static_cast<int>(Engine::EffectivePathTracingBackend(pathTracingSettings.reconstructionBackend,
-                                                                     pathTracingSettings.nrdPreview)) -
-                1;
-            if (reconstructionBackend != 2 && ImGui::Combo("Reconstruction", &reconstructionBackend, "Native PT\0NRD RELAX\0"))
+            if (ImGui::IsItemHovered())
             {
-                pathTracingSettings.reconstructionBackend =
-                    static_cast<ReconstructionBackend>(reconstructionBackend + 1);
-                pathTracingSettings.nrdPreview =
-                    pathTracingSettings.reconstructionBackend == ReconstructionBackend::Nrd;
-                pathTracingSettingsChanged = true;
+                ImGui::SetTooltip("Reset path tracing and denoiser histories. While paused, render one fresh frame and stay paused.");
             }
-            const auto& presentation = context.pathTracingDiagnostics.reconstructionPresentation;
+            const auto& reconstruction = context.pathTracingDiagnostics;
+            const char* countLabel = nullptr;
+            uint64_t count = 0;
+            switch (effectiveBackend)
+            {
+                case ReconstructionBackend::Native:
+                    if (pathTracingSettings.accumulate)
+                    {
+                        countLabel = "PT Accumulated Samples";
+                        count = context.pathTracingRuntimeState.accumulatedSampleCount;
+                    }
+                    break;
+                case ReconstructionBackend::Nrd:
+                    countLabel = "NRD History Frames";
+                    count = reconstruction.nrdHistoryFrameCount;
+                    break;
+                case ReconstructionBackend::Svgf:
+                    countLabel = "SVGF History Frames";
+                    count = reconstruction.svgfHistoryFrameCount;
+                    break;
+                case ReconstructionBackend::Rr:
+                    countLabel = "RR History Outputs";
+                    count = reconstruction.rrHistoryOutputCount;
+                    break;
+                case ReconstructionBackend::Legacy:
+                    break;
+            }
+            if (countLabel != nullptr)
+            {
+                ImGui::SameLine();
+                ImGui::Text("%s: %llu", countLabel,
+                            static_cast<unsigned long long>(resetHistory || pathTracingSettingsChanged ? 0 : count));
+            }
+            const auto& presentation = reconstruction.reconstructionPresentation;
             ImGui::Text("Reconstruction output: %s (%s)",
                         Engine::PathTracingReconstructionBackendName(presentation.output),
                         Engine::PathTracingReconstructionStatusName(presentation.status));
-            if (reconstructionBackend == 2 && ImGui::TreeNode("RR Settings"))
+            if (effectiveBackend != ReconstructionBackend::Rr && ImGui::TreeNode("Reconstruction Details"))
             {
-                pathTracingSettingsChanged |=
-                    ImGui::Checkbox("Continuous RR (camera motion)", &pathTracingSettings.rrContinuous);
-                if (ImGui::Checkbox("Nonblocking frame acquisition (experimental)",
-                                    &app.m_commandLineOptions.nonblockingFrameAcquisition))
+                if (effectiveBackend == ReconstructionBackend::Svgf)
                 {
-                    app.m_sceneRenderer.EngineForDebugTools().SetNonblockingFrameAcquisition(
-                        app.m_commandLineOptions.nonblockingFrameAcquisition);
+                    int historyCap = static_cast<int>(pathTracingSettings.svgfHistoryCap);
+                    if (ImGui::SliderInt("SVGF History Cap", &historyCap, 1, 64))
+                    {
+                        pathTracingSettings.svgfHistoryCap = static_cast<UINT>(historyCap);
+                        pathTracingSettingsChanged = true;
+                    }
+                    int iterations = static_cast<int>(pathTracingSettings.svgfIterations);
+                    if (ImGui::SliderInt("SVGF A-Trous Iterations", &iterations, 1, 5))
+                    {
+                        pathTracingSettings.svgfIterations = static_cast<UINT>(iterations);
+                        pathTracingSettingsChanged = true;
+                    }
+                    pathTracingSettingsChanged |= ImGui::SliderFloat(
+                        "SVGF Luminance Sigma", &pathTracingSettings.svgfSigmaLuminance, 0.5f, 16.0f, "%.2f");
                 }
-                if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip("Return to Windows input processing while frame resources are busy. "
-                                      "Process-local; not saved in Evaluation Cases.");
-                if (!pathTracingSettings.rrTransmissionMotionExperiment)
-                    ImGui::TextWrapped("Glass camera/object motion resets RR history: transmission motion experiment is OFF.");
-                if (ImGui::TreeNode("RR Transmission Experiments"))
-                {
-                    pathTracingSettingsChanged |=
-                        ImGui::Checkbox("Thin glass RR", &pathTracingSettings.rrThinExperiment);
-                    pathTracingSettingsChanged |=
-                        ImGui::Checkbox("Smooth volume glass RR", &pathTracingSettings.rrSmoothVolumeExperiment);
-                    pathTracingSettingsChanged |=
-                        ImGui::Checkbox("Rough volume glass RR", &pathTracingSettings.rrRoughVolumeExperiment);
-                    pathTracingSettingsChanged |=
-                        ImGui::Checkbox("Preserve RR during transmission motion", &pathTracingSettings.rrTransmissionMotionExperiment);
-                    ImGui::TextWrapped("Experimental. Warm Glass Table needs thin glass, smooth volume glass, "
-                                       "and transmission motion enabled. Continuous RR must also be ON.");
-                    ImGui::TreePop();
-                }
-                ImGui::TreePop();
-            }
-            if (ImGui::TreeNode("Reconstruction Details"))
-            {
-                if (reconstructionBackend == 2)
-                    ImGui::TextWrapped("RR coherent primary: 1-16 spp; first-sample guides; "
-                                       "native opt-in required.");
-                if (reconstructionBackend == 1)
+                if (effectiveBackend == ReconstructionBackend::Nrd)
                     ImGui::TextWrapped(
                         "NRD Presentation: %s",
                         Engine::NrdRelaxPresentationStatusText(context.pathTracingDiagnostics.nrdPresentationStatus));
-                if (reconstructionBackend == 2)
-                {
-                    ImGui::Text("RR: %s", context.pathTracingDiagnostics.rrLivePhase.c_str());
-                    ImGui::Text("RR completed: %llu, continuous: %llu, resets: %llu",
-                                static_cast<unsigned long long>(context.pathTracingDiagnostics.rrCompletedCount),
-                                static_cast<unsigned long long>(context.pathTracingDiagnostics.rrContinuousCount),
-                                static_cast<unsigned long long>(context.pathTracingDiagnostics.rrResetCount));
-                    ImGui::Text("RR cancelled: %llu, input rejected: %llu",
-                                static_cast<unsigned long long>(context.pathTracingDiagnostics.rrCancelledCount),
-                                static_cast<unsigned long long>(context.pathTracingDiagnostics.rrInputRejectionCount));
-                    if (context.pathTracingDiagnostics.rrChainedPacket)
-                    {
-                        const auto& rr = context.pathTracingDiagnostics;
-                        ImGui::Text("RR output rejected: %llu; SDK failures: %llu",
-                                    static_cast<unsigned long long>(rr.rrOutputRejected),
-                                    static_cast<unsigned long long>(rr.rrSdkFailures));
-                        ImGui::Text("RR retained: %s, %.0f ms; history: %s",
-                                    !rr.rrRetainedOutputVerified ? "none"
-                                    : rr.rrLiveFailure.empty()   ? "verified"
-                                                                 : "rejected packet",
-                                    rr.rrRetainedAgeMs,
-                                    rr.rrHistoryDirty ? "reset required" : "valid");
-                        ImGui::Text("RR packet issue: %s",
-                                    rr.rrLiveFailure.empty() ? "none" : rr.rrLiveFailure.c_str());
-                    }
-                    else if (!context.pathTracingDiagnostics.rrLiveFailure.empty())
-                        ImGui::TextWrapped("RR fallback: %s", context.pathTracingDiagnostics.rrLiveFailure.c_str());
-                }
-                const auto& reconstructionTiming = context.pathTracingDiagnostics.reconstructionTimings;
-                ImGui::Text("Completed GPU frame: %s%s",
-                            Engine::PathTracingReconstructionBackendName(
-                                context.pathTracingDiagnostics.completedReconstructionPlan.backend),
-                            context.pathTracingDiagnostics.completedReconstructionPlan.diagnosticWork ? " (diagnostic work)"
-                                                                                                      : "");
-                const auto showStage = [](const char* name, const Engine::PathTracingStageTiming& timing)
-                {
-                    if (timing.available)
-                        ImGui::Text("%s: %.3f ms", name, timing.milliseconds);
-                    else
-                        ImGui::Text("%s: -- (not executed)", name);
-                };
-                for (const auto& stage : Engine::kPathTracingReconstructionStages)
-                {
-                    showStage(stage.label, reconstructionTiming.*(stage.timing));
-                }
+                showReconstructionTimings(false);
                 if (!context.pathTracingDiagnostics.nrdFailureReason.empty())
                 {
                     ImGui::TextWrapped("NRD Failure: %s", context.pathTracingDiagnostics.nrdFailureReason.c_str());
@@ -1331,8 +1533,14 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
                 ImGui::Checkbox("Pixel Center Primary", &pathTracingSettings.pixelCenterPrimary);
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("OFF: Native uses per-pixel random primary; RR uses frame-wide projection jitter.");
+            pathTracingSettingsChanged |= ImGui::Checkbox("Reset Sampling Sequence on Camera Motion",
+                                                          &pathTracingSettings.resetSamplingSequenceOnCameraMotion);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Restart the random sequence for each camera change in Native PT or NRD with continuous camera history.");
             pathTracingSettingsChanged |=
                 ImGui::Checkbox("Denoiser Distance Diagnostics", &pathTracingSettings.denoiserDistanceDiagnostics);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Controls optional denoiser probes. PT + RR generates its required guides automatically.");
             const RtPbrSurveyEngine::PathTracingSettings defaults;
             int samplesPerFrame = static_cast<int>(pathTracingSettings.samplesPerFrame);
             if (ImGuiWidgets::SliderIntWithControls("Samples / Frame", &samplesPerFrame, 1, 16, 1,
@@ -1384,11 +1592,34 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
                 pathTracingSettings.environmentSamplingMode = static_cast<UINT>(environmentSamplingMode);
                 pathTracingSettingsChanged = true;
             }
-            pathTracingSettingsChanged |=
-                ImGui::Checkbox("Russian Roulette (bounce 3+)", &pathTracingSettings.russianRouletteEnabled);
+            pathTracingSettingsChanged |= ImGuiWidgets::SliderFloatWithControls(
+                "Throughput Threshold", &pathTracingSettings.throughputThreshold, 0.0f, 1.0f, 0.001f,
+                defaults.throughputThreshold, "%.4f", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+            if (ImGui::IsItemHovered())
+            {
+                ImGui::SetTooltip("Stops BSDF paths below this luminance. Zero disables the threshold.");
+            }
+            int rouletteMode = pathTracingSettings.russianRouletteEnabled
+                ? (pathTracingSettings.russianRouletteLuminanceEarly ? 3 :
+                   pathTracingSettings.russianRouletteRtxgi ? 2 : 1)
+                : 0;
+            constexpr const char* rouletteModes[] = {"Off", "Max RGB", "RTXGI (Luminance)", "Luminance (Early)"};
+            if (ImGui::Combo("Russian Roulette", &rouletteMode, rouletteModes, IM_ARRAYSIZE(rouletteModes)))
+            {
+                pathTracingSettings.russianRouletteEnabled = rouletteMode != 0;
+                pathTracingSettings.russianRouletteRtxgi = rouletteMode == 2;
+                pathTracingSettings.russianRouletteLuminanceEarly = rouletteMode == 3;
+                pathTracingSettingsChanged = true;
+            }
             if (pathTracingSettingsChanged)
             {
                 app.m_sceneRenderer.SetPathTracingSettings(pathTracingSettings);
+            }
+
+            if (ImGui::TreeNode("Path Tracing Ray Settings##RenderingPtRaySettings"))
+            {
+                RtPbrSurvey::SceneRendererDebugUi::DrawPathTracingRaySettings(app.m_sceneRenderer);
+                ImGui::TreePop();
             }
         }
 
@@ -1583,12 +1814,6 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
         }
     }
 
-    if (app.m_renderingPath == RenderingPath::PathTracing &&
-        ImGui::CollapsingHeader("Path Tracing Ray Settings", ImGuiTreeNodeFlags_DefaultOpen))
-    {
-        RtPbrSurvey::SceneRendererDebugUi::DrawPathTracingRaySettings(app.m_sceneRenderer);
-    }
-
     if (app.m_renderingPath != RenderingPath::PathTracing)
     {
         RtPbrSurvey::SceneRendererDebugUi::DrawDiffuseEnvironmentVisibility(app.m_sceneRenderer);
@@ -1596,7 +1821,7 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
 
     const auto drawHybridReflectionUi = [&]()
     {
-        if (ImGui::CollapsingHeader("Hybrid Reflection", ImGuiTreeNodeFlags_DefaultOpen))
+        if (ImGui::CollapsingHeader("Hybrid Reflection"))
         {
             auto reflectionSettings = app.m_sceneRenderer.GetHybridReflectionSettings();
             bool changed = RtPbrSurvey::SceneRendererDebugUi::DrawSpecularIblOcclusion(reflectionSettings);
@@ -1819,7 +2044,7 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
 
     if (!sceneMesh.materials.empty())
     {
-        if (ImGui::CollapsingHeader("Material Controls", ImGuiTreeNodeFlags_DefaultOpen))
+        if (ImGui::CollapsingHeader("Material Controls"))
         {
             const auto* savedScene = dynamic_cast<const Engine::SceneDocumentRuntimeScene*>(&app.LoadedScene());
             if (savedScene != nullptr && savedScene->Document().turntable)
@@ -1907,7 +2132,7 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
     }
 
     if (app.m_renderingPath != RenderingPath::PathTracing &&
-        ImGui::CollapsingHeader("RayQuery Shadow", ImGuiTreeNodeFlags_DefaultOpen))
+        ImGui::CollapsingHeader("RayQuery Shadow"))
     {
         auto shadowSettings = app.m_sceneRenderer.GetShadowSettings();
         bool changed = false;
@@ -1978,27 +2203,137 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
 
         auto temporalUpscalerSettings = app.m_sceneRenderer.GetTemporalUpscalerSettings();
         auto rayReconstructionSettings = app.m_sceneRenderer.GetRayReconstructionSettings();
+        auto pathTracingSettings = app.m_sceneRenderer.GetPathTracingSettings();
+        const bool deferredDlss = app.m_renderingPath == RenderingPath::Deferred;
+        const bool ptRrSelected = app.m_renderingPath == RenderingPath::PathTracing &&
+            Engine::EffectivePathTracingBackend(pathTracingSettings.reconstructionBackend, pathTracingSettings.nrdPreview) ==
+                Engine::PathTracingReconstructionBackend::Rr;
+        const bool deferredDlssAvailable =
+            deferredDlss && (context.temporalUpscalerAvailable || context.rayReconstructionAvailable);
+        const bool rrSettingsAvailable =
+            (ptRrSelected || deferredDlss) && context.rayReconstructionAvailable;
         ImGui::Separator();
-        ImGui::TextUnformatted("DLSS SR");
-        if (ImGuiWidgets::SimpleDetailMode("DlssSrDebugMode", &debugUiPreferences.dlssSrDetailed))
+        if (deferredDlss)
+            ImGui::TextUnformatted("DLSS SR / Hybrid Shared Settings");
+        const char* inactiveSrLabel = ptRrSelected ? "DLSS SR (inactive in PT + RR)##InactiveSr" :
+                                                    "DLSS SR (inactive in this rendering path)##InactiveSr";
+        if (deferredDlss || ImGui::TreeNode(inactiveSrLabel))
         {
-            RtPbrSurvey::MarkDebugUiPreferencesDirty();
-        }
+            if (ImGuiWidgets::SimpleDetailMode("DlssSrDebugMode", &debugUiPreferences.dlssSrDetailed))
+            {
+                RtPbrSurvey::MarkDebugUiPreferencesDirty();
+            }
 
-        if (!debugUiPreferences.dlssSrDetailed)
-        {
+            if (!debugUiPreferences.dlssSrDetailed)
+            {
+                bool temporalUpscalerSettingsChanged = false;
+                ImGui::BeginDisabled(!deferredDlssAvailable);
+                ImGui::BeginDisabled(!context.temporalUpscalerAvailable);
+                temporalUpscalerSettingsChanged |=
+                    ImGui::Checkbox("DLSS SR Enabled##Simple", &temporalUpscalerSettings.enabled);
+                ImGui::EndDisabled();
+                int temporalUpscalerQualityMode = static_cast<int>(temporalUpscalerSettings.qualityMode);
+                if (ImGui::Combo("Quality##SharedSimple",
+                                 &temporalUpscalerQualityMode,
+                                 "Native (DLAA)\0Quality\0Balanced\0Performance\0Ultra Performance\0"))
+                {
+                    temporalUpscalerSettings.qualityMode =
+                        static_cast<Engine::TemporalUpscalerQualityMode>(temporalUpscalerQualityMode);
+                    temporalUpscalerSettingsChanged = true;
+                }
+                ImGui::EndDisabled();
+                if (temporalUpscalerSettingsChanged)
+                {
+                    temporalUpscalerSettings.backend = Engine::TemporalUpscalerBackend::Streamline;
+                    app.m_sceneRenderer.SetTemporalUpscalerSettings(temporalUpscalerSettings);
+                }
+
+            }
+            else
+            {
+            const Engine::StreamlineDlssDiagnostics& diagnostics = context.dlssDiagnostics;
+            ImGui::Text("Streamline SDK: %u.%u.%u", diagnostics.sdkMajor, diagnostics.sdkMinor, diagnostics.sdkPatch);
+            if (diagnostics.featureVersionAvailable)
+            {
+                ImGui::Text("DLSS Plugin SL: %u.%u.%u",
+                            diagnostics.pluginMajor,
+                            diagnostics.pluginMinor,
+                            diagnostics.pluginPatch);
+                ImGui::Text("NGX Runtime: %u.%u.%u", diagnostics.ngxMajor, diagnostics.ngxMinor, diagnostics.ngxPatch);
+            }
+            else
+            {
+                ImGui::TextUnformatted("DLSS Plugin SL: Unavailable");
+                ImGui::TextUnformatted("NGX Runtime: Unavailable");
+            }
+            ImGui::Text("Requested Preset: %s", Engine::TemporalUpscalerPresetName(temporalUpscalerSettings.preset));
+            ImGui::TextUnformatted("Resolved Preset: Unavailable");
+            if (diagnostics.optimalSettingsAvailable)
+            {
+                ImGui::Text("Optimal Render Size: %u x %u",
+                            diagnostics.optimalRenderWidth,
+                            diagnostics.optimalRenderHeight);
+                ImGui::Text("Render Size Range: %u x %u - %u x %u",
+                            diagnostics.minRenderWidth,
+                            diagnostics.minRenderHeight,
+                            diagnostics.maxRenderWidth,
+                            diagnostics.maxRenderHeight);
+            }
+            else
+            {
+                ImGui::TextUnformatted("Optimal Render Size: Unavailable");
+            }
+            if (diagnostics.stateAvailable)
+            {
+                const double estimatedVramMiB =
+                    static_cast<double>(diagnostics.estimatedVramUsageInBytes) / (1024.0 * 1024.0);
+                ImGui::Text("Estimated DLSS VRAM: %.1f MiB", estimatedVramMiB);
+            }
+            else
+            {
+                ImGui::TextUnformatted("Estimated DLSS VRAM: Unavailable until DLSS context creation");
+            }
+
             bool temporalUpscalerSettingsChanged = false;
+            ImGui::BeginDisabled(!deferredDlssAvailable);
             ImGui::BeginDisabled(!context.temporalUpscalerAvailable);
-            temporalUpscalerSettingsChanged |=
-                ImGui::Checkbox("DLSS##Simple", &temporalUpscalerSettings.enabled);
+            temporalUpscalerSettingsChanged |= ImGui::Checkbox("DLSS SR Enabled", &temporalUpscalerSettings.enabled);
+            ImGui::EndDisabled();
             int temporalUpscalerQualityMode = static_cast<int>(temporalUpscalerSettings.qualityMode);
-            if (ImGui::Combo("DLSS SR Mode##Simple",
+            if (ImGui::Combo("Quality##SharedDetail",
                              &temporalUpscalerQualityMode,
                              "Native (DLAA)\0Quality\0Balanced\0Performance\0Ultra Performance\0"))
             {
                 temporalUpscalerSettings.qualityMode =
                     static_cast<Engine::TemporalUpscalerQualityMode>(temporalUpscalerQualityMode);
                 temporalUpscalerSettingsChanged = true;
+            }
+            int temporalUpscalerPreset = static_cast<int>(temporalUpscalerSettings.preset);
+            if (ImGui::Combo("Preset##SharedDetail", &temporalUpscalerPreset, "Default\0J\0K\0L\0M\0"))
+            {
+                temporalUpscalerSettings.preset =
+                    static_cast<Engine::TemporalUpscalerPreset>(temporalUpscalerPreset);
+                temporalUpscalerSettingsChanged = true;
+            }
+            temporalUpscalerSettingsChanged |= ImGui::SliderFloat2(
+                "Jitter Scale", temporalUpscalerSettings.jitterScale.data(), -2.0f, 2.0f, "%.2f");
+            temporalUpscalerSettingsChanged |= ImGui::SliderFloat2(
+                "Motion Vector Scale", temporalUpscalerSettings.motionVectorScale.data(), -2.0f, 2.0f, "%.3f");
+            temporalUpscalerSettingsChanged |= ImGui::SliderFloat2(
+                "Motion Vector Value Offset (NDC)",
+                temporalUpscalerSettings.motionVectorValueOffset.data(),
+                -0.02f,
+                0.02f,
+                "%.5f");
+            if (deferredDlss)
+            {
+                ImGui::Text("Jitter Sample: %u / 32", context.temporalJitterSampleIndex);
+                ImGui::Text("Halton (3,2): %.4f, %.4f",
+                            context.temporalJitterHalton.x,
+                            context.temporalJitterHalton.y);
+                ImGui::Text("Jitter Pixels: %.4f, %.4f",
+                            context.temporalJitterOffsetPixels.x,
+                            context.temporalJitterOffsetPixels.y);
             }
             ImGui::EndDisabled();
             if (temporalUpscalerSettingsChanged)
@@ -2007,176 +2342,198 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
                 app.m_sceneRenderer.SetTemporalUpscalerSettings(temporalUpscalerSettings);
             }
 
-        }
-        else
-        {
-        const Engine::StreamlineDlssDiagnostics& diagnostics = context.dlssDiagnostics;
-        ImGui::Text("Streamline SDK: %u.%u.%u", diagnostics.sdkMajor, diagnostics.sdkMinor, diagnostics.sdkPatch);
-        if (diagnostics.featureVersionAvailable)
-        {
-            ImGui::Text("DLSS Plugin SL: %u.%u.%u",
-                        diagnostics.pluginMajor,
-                        diagnostics.pluginMinor,
-                        diagnostics.pluginPatch);
-            ImGui::Text("NGX Runtime: %u.%u.%u", diagnostics.ngxMajor, diagnostics.ngxMinor, diagnostics.ngxPatch);
-        }
-        else
-        {
-            ImGui::TextUnformatted("DLSS Plugin SL: Unavailable");
-            ImGui::TextUnformatted("NGX Runtime: Unavailable");
-        }
-        ImGui::Text("Requested Preset: %s", Engine::TemporalUpscalerPresetName(temporalUpscalerSettings.preset));
-        ImGui::TextUnformatted("Resolved Preset: Unavailable");
-        if (diagnostics.optimalSettingsAvailable)
-        {
-            ImGui::Text("Optimal Render Size: %u x %u",
-                        diagnostics.optimalRenderWidth,
-                        diagnostics.optimalRenderHeight);
-            ImGui::Text("Render Size Range: %u x %u - %u x %u",
-                        diagnostics.minRenderWidth,
-                        diagnostics.minRenderHeight,
-                        diagnostics.maxRenderWidth,
-                        diagnostics.maxRenderHeight);
-        }
-        else
-        {
-            ImGui::TextUnformatted("Optimal Render Size: Unavailable");
-        }
-        if (diagnostics.stateAvailable)
-        {
-            const double estimatedVramMiB =
-                static_cast<double>(diagnostics.estimatedVramUsageInBytes) / (1024.0 * 1024.0);
-            ImGui::Text("Estimated DLSS VRAM: %.1f MiB", estimatedVramMiB);
-        }
-        else
-        {
-            ImGui::TextUnformatted("Estimated DLSS VRAM: Unavailable until DLSS context creation");
-        }
-
-        bool temporalUpscalerSettingsChanged = false;
-        ImGui::BeginDisabled(!context.temporalUpscalerAvailable);
-        temporalUpscalerSettingsChanged |= ImGui::Checkbox("DLSS Enabled", &temporalUpscalerSettings.enabled);
-        int temporalUpscalerQualityMode = static_cast<int>(temporalUpscalerSettings.qualityMode);
-        if (ImGui::Combo("DLSS Quality",
-                         &temporalUpscalerQualityMode,
-                         "Native (DLAA)\0Quality\0Balanced\0Performance\0Ultra Performance\0"))
-        {
-            temporalUpscalerSettings.qualityMode =
-                static_cast<Engine::TemporalUpscalerQualityMode>(temporalUpscalerQualityMode);
-            temporalUpscalerSettingsChanged = true;
-        }
-        int temporalUpscalerPreset = static_cast<int>(temporalUpscalerSettings.preset);
-        if (ImGui::Combo("DLSS Profile", &temporalUpscalerPreset, "Default\0J\0K\0L\0M\0"))
-        {
-            temporalUpscalerSettings.preset =
-                static_cast<Engine::TemporalUpscalerPreset>(temporalUpscalerPreset);
-            temporalUpscalerSettingsChanged = true;
-        }
-        temporalUpscalerSettingsChanged |= ImGui::SliderFloat2(
-            "Jitter Scale", temporalUpscalerSettings.jitterScale.data(), -2.0f, 2.0f, "%.2f");
-        temporalUpscalerSettingsChanged |= ImGui::SliderFloat2(
-            "Motion Vector Scale", temporalUpscalerSettings.motionVectorScale.data(), -2.0f, 2.0f, "%.3f");
-        temporalUpscalerSettingsChanged |= ImGui::SliderFloat2(
-            "Motion Vector Value Offset (NDC)",
-            temporalUpscalerSettings.motionVectorValueOffset.data(),
-            -0.02f,
-            0.02f,
-            "%.5f");
-        ImGui::Text("Jitter Sample: %u / 32", context.temporalJitterSampleIndex);
-        ImGui::Text("Halton (3,2): %.4f, %.4f",
-                    context.temporalJitterHalton.x,
-                    context.temporalJitterHalton.y);
-        ImGui::Text("Jitter Pixels: %.4f, %.4f",
-                    context.temporalJitterOffsetPixels.x,
-                    context.temporalJitterOffsetPixels.y);
-        ImGui::EndDisabled();
-        if (temporalUpscalerSettingsChanged)
-        {
-            temporalUpscalerSettings.backend = Engine::TemporalUpscalerBackend::Streamline;
-            app.m_sceneRenderer.SetTemporalUpscalerSettings(temporalUpscalerSettings);
-        }
-
-        }
-
-        ImGui::Separator();
-        ImGui::TextUnformatted("DLSS RR");
-        if (ImGuiWidgets::SimpleDetailMode("DlssRrDebugMode", &debugUiPreferences.dlssRrDetailed))
-        {
-            RtPbrSurvey::MarkDebugUiPreferencesDirty();
-        }
-
-        if (!debugUiPreferences.dlssRrDetailed)
-        {
-            bool nativeRayReconstructionEnabled =
-                rayReconstructionSettings.enabled && rayReconstructionSettings.experimentalNativeEvaluationEnabled;
-            ImGui::BeginDisabled(!context.rayReconstructionAvailable);
-            const bool rayReconstructionSettingsChanged =
-                ImGui::Checkbox("DLSS RR##Simple", &nativeRayReconstructionEnabled);
-            ImGui::EndDisabled();
-            if (rayReconstructionSettingsChanged)
-            {
-                rayReconstructionSettings.enabled = nativeRayReconstructionEnabled;
-                rayReconstructionSettings.experimentalNativeEvaluationEnabled = nativeRayReconstructionEnabled;
-                rayReconstructionSettings.backend = Engine::RayReconstructionBackend::Streamline;
-                app.m_sceneRenderer.SetRayReconstructionSettings(rayReconstructionSettings);
             }
-        }
-        else
-        {
 
-        const Engine::RayReconstructionDiagnostics& rayReconstructionDiagnostics =
-            context.rayReconstructionDiagnostics;
+            if (!deferredDlss)
+                ImGui::TreePop();
+        }
+
         ImGui::Separator();
-        ImGui::Text("DLSS Ray Reconstruction: %s (Status: %s)",
-                    context.rayReconstructionAvailable ? "Available" : "Unavailable",
-                    rayReconstructionDiagnostics.StatusText());
-        ImGui::Text("RR Support Query: %s", rayReconstructionDiagnostics.supportQueryResultName);
-        if (rayReconstructionDiagnostics.featureVersionAvailable)
+        const char* rrNodeLabel = ptRrSelected ? "DLSS RR (Path Tracing)###DlssRr" : "DLSS RR###DlssRr";
+        if (ImGui::TreeNodeEx(rrNodeLabel, ImGuiTreeNodeFlags_DefaultOpen))
         {
-            ImGui::Text("RR Plugin SL: %u.%u.%u",
-                        rayReconstructionDiagnostics.pluginMajor,
-                        rayReconstructionDiagnostics.pluginMinor,
-                        rayReconstructionDiagnostics.pluginPatch);
-            ImGui::Text("RR NGX Runtime: %u.%u.%u",
-                        rayReconstructionDiagnostics.ngxMajor,
-                        rayReconstructionDiagnostics.ngxMinor,
-                        rayReconstructionDiagnostics.ngxPatch);
-        }
-        else
-        {
-            ImGui::TextUnformatted("RR Plugin SL: Unavailable");
-            ImGui::TextUnformatted("RR NGX Runtime: Unavailable");
-        }
-        if (rayReconstructionDiagnostics.inputReadinessAvailable)
-        {
-            ImGui::Text("RR Input Readiness: %s (%s)",
-                        rayReconstructionDiagnostics.inputReady ? "Ready" : "Not Ready",
-                        rayReconstructionDiagnostics.InputReadinessText());
-        }
-        if (rayReconstructionDiagnostics.lastEvaluateAvailable)
-        {
-            ImGui::Text("RR Last Evaluate: %s (%s)",
-                        rayReconstructionDiagnostics.lastEvaluateOutputAvailable ? "Native Output" : "Copy Fallback",
-                        rayReconstructionDiagnostics.LastEvaluateStatusText());
-            ImGui::Text("RR Last Result: %s", rayReconstructionDiagnostics.lastEvaluateResultName);
-        }
-        bool rayReconstructionSettingsChanged = false;
-        ImGui::BeginDisabled(!context.rayReconstructionAvailable);
-        rayReconstructionSettingsChanged |= ImGui::Checkbox("RR Enabled", &rayReconstructionSettings.enabled);
-        ImGui::EndDisabled();
-        ImGui::BeginDisabled(!context.rayReconstructionAvailable || !rayReconstructionSettings.enabled);
-        rayReconstructionSettingsChanged |= ImGui::Checkbox(
-            "Experimental Native Evaluate", &rayReconstructionSettings.experimentalNativeEvaluationEnabled);
-        ImGui::EndDisabled();
-        ImGui::TextWrapped(
-            "Native RR is experimental and opt-in. If readiness or SDK evaluation fails, the pass copies "
-            "ReflectionEvaluatedRadiance into ReflectionResolvedRadiance for the same frame.");
-        if (rayReconstructionSettingsChanged)
-        {
-            rayReconstructionSettings.backend = Engine::RayReconstructionBackend::Streamline;
-            app.m_sceneRenderer.SetRayReconstructionSettings(rayReconstructionSettings);
-        }
+            if (ImGuiWidgets::SimpleDetailMode("DlssRrDebugMode", &debugUiPreferences.dlssRrDetailed))
+            {
+                RtPbrSurvey::MarkDebugUiPreferencesDirty();
+            }
 
+            if (!debugUiPreferences.dlssRrDetailed)
+            {
+                bool nativeRayReconstructionEnabled =
+                    rayReconstructionSettings.enabled && rayReconstructionSettings.experimentalNativeEvaluationEnabled;
+                ImGui::BeginDisabled(!rrSettingsAvailable);
+                const bool rayReconstructionSettingsChanged =
+                    ImGui::Checkbox("DLSS RR##Simple", &nativeRayReconstructionEnabled);
+                ImGui::EndDisabled();
+                if (rayReconstructionSettingsChanged)
+                {
+                    rayReconstructionSettings.enabled = nativeRayReconstructionEnabled;
+                    rayReconstructionSettings.experimentalNativeEvaluationEnabled = nativeRayReconstructionEnabled;
+                    rayReconstructionSettings.backend = Engine::RayReconstructionBackend::Streamline;
+                    app.m_sceneRenderer.SetRayReconstructionSettings(rayReconstructionSettings);
+                }
+            }
+
+            if (ptRrSelected)
+            {
+                bool pathTracingSettingsChanged = false;
+                int rrQuality = static_cast<int>(pathTracingSettings.rrQualityMode);
+                if (ImGui::Combo("RR Quality",
+                                 &rrQuality,
+                                 "Native (DLAA)\0Quality\0Balanced\0Performance\0Ultra Performance\0"))
+                {
+                    pathTracingSettings.rrQualityMode = static_cast<Engine::TemporalUpscalerQualityMode>(rrQuality);
+                    pathTracingSettingsChanged = true;
+                }
+                ImGui::Text("Render %u x %u -> Output %u x %u",
+                            context.renderWidth, context.renderHeight, context.outputWidth, context.outputHeight);
+                if (rrQuality != static_cast<int>(Engine::TemporalUpscalerQualityMode::Native) &&
+                    context.renderWidth == context.outputWidth && context.renderHeight == context.outputHeight)
+                {
+                    ImGui::TextDisabled("RR upscaling inactive");
+                }
+                if (debugUiPreferences.dlssRrDetailed)
+                {
+                    ImGui::Text("RR Schedule: %s",
+                                context.pathTracingDiagnostics.rrChainedPacket ? "chained" : "safe-serial");
+                    if (ImGui::TreeNode("RR Settings"))
+                    {
+                        pathTracingSettingsChanged |=
+                            ImGui::Checkbox("Continuous RR (camera motion)", &pathTracingSettings.rrContinuous);
+                        if (ImGui::Checkbox("Nonblocking frame acquisition (experimental)",
+                                            &app.m_commandLineOptions.nonblockingFrameAcquisition))
+                        {
+                            app.m_sceneRenderer.EngineForDebugTools().SetNonblockingFrameAcquisition(
+                                app.m_commandLineOptions.nonblockingFrameAcquisition);
+                        }
+                        if (ImGui::IsItemHovered())
+                            ImGui::SetTooltip("Return to Windows input processing while frame resources are busy. "
+                                              "Process-local; not saved in Evaluation Cases.");
+                        if (!pathTracingSettings.rrTransmissionMotionExperiment)
+                            ImGui::TextWrapped("Glass camera/object motion resets RR history: transmission motion experiment is OFF.");
+                        if (ImGui::TreeNode("RR Transmission Experiments"))
+                        {
+                            pathTracingSettingsChanged |=
+                                ImGui::Checkbox("Thin glass RR", &pathTracingSettings.rrThinExperiment);
+                            pathTracingSettingsChanged |=
+                                ImGui::Checkbox("Smooth volume glass RR", &pathTracingSettings.rrSmoothVolumeExperiment);
+                            pathTracingSettingsChanged |=
+                                ImGui::Checkbox("Rough volume glass RR", &pathTracingSettings.rrRoughVolumeExperiment);
+                            pathTracingSettingsChanged |=
+                                ImGui::Checkbox("Preserve RR during transmission motion", &pathTracingSettings.rrTransmissionMotionExperiment);
+                            ImGui::TextWrapped("Experimental. Warm Glass Table needs thin glass, smooth volume glass, "
+                                               "and transmission motion enabled. Continuous RR must also be ON.");
+                            ImGui::TreePop();
+                        }
+                        ImGui::TreePop();
+                    }
+                    if (ImGui::TreeNode("Reconstruction Details"))
+                    {
+                        ImGui::TextWrapped("RR coherent primary: 1-16 spp; first-sample guides; "
+                                           "native opt-in required.");
+                        ImGui::TextUnformatted("Jitter scale: 1, 1 (when frame jitter is enabled)");
+                        ImGui::TextUnformatted("Motion vector scale: 1, 1");
+                        ImGui::Text("Jitter Sample: %u / 32", context.temporalJitterSampleIndex);
+                        ImGui::Text("Halton (3,2): %.4f, %.4f",
+                                    context.temporalJitterHalton.x,
+                                    context.temporalJitterHalton.y);
+                        ImGui::Text("Jitter Pixels: %.4f, %.4f",
+                                    context.temporalJitterOffsetPixels.x,
+                                    context.temporalJitterOffsetPixels.y);
+                        ImGui::Text("RR: %s", context.pathTracingDiagnostics.rrLivePhase.c_str());
+                        ImGui::Text("RR completed: %llu, continuous: %llu, resets: %llu",
+                                    static_cast<unsigned long long>(context.pathTracingDiagnostics.rrCompletedCount),
+                                    static_cast<unsigned long long>(context.pathTracingDiagnostics.rrContinuousCount),
+                                    static_cast<unsigned long long>(context.pathTracingDiagnostics.rrResetCount));
+                        ImGui::Text("RR cancelled: %llu, input rejected: %llu",
+                                    static_cast<unsigned long long>(context.pathTracingDiagnostics.rrCancelledCount),
+                                    static_cast<unsigned long long>(context.pathTracingDiagnostics.rrInputRejectionCount));
+                        if (context.pathTracingDiagnostics.rrChainedPacket)
+                        {
+                            const auto& rr = context.pathTracingDiagnostics;
+                            ImGui::Text("RR output rejected: %llu; SDK failures: %llu",
+                                        static_cast<unsigned long long>(rr.rrOutputRejected),
+                                        static_cast<unsigned long long>(rr.rrSdkFailures));
+                            ImGui::Text("RR retained: %s, %.0f ms; history: %s",
+                                        !rr.rrRetainedOutputVerified ? "none"
+                                        : rr.rrLiveFailure.empty()   ? "verified"
+                                                                     : "rejected packet",
+                                        rr.rrRetainedAgeMs,
+                                        rr.rrHistoryDirty ? "reset required" : "valid");
+                            ImGui::Text("RR packet issue: %s",
+                                        rr.rrLiveFailure.empty() ? "none" : rr.rrLiveFailure.c_str());
+                        }
+                        else if (!context.pathTracingDiagnostics.rrLiveFailure.empty())
+                            ImGui::TextWrapped("RR fallback: %s", context.pathTracingDiagnostics.rrLiveFailure.c_str());
+                        showReconstructionTimings(true);
+                        ImGui::TreePop();
+                    }
+                }
+                if (pathTracingSettingsChanged)
+                    app.m_sceneRenderer.SetPathTracingSettings(pathTracingSettings);
+            }
+            else if (deferredDlss)
+                ImGui::TextDisabled("Hybrid reflections use the shared Quality and Preset above.");
+
+            if (debugUiPreferences.dlssRrDetailed)
+            {
+                const Engine::RayReconstructionDiagnostics& rayReconstructionDiagnostics =
+                    context.rayReconstructionDiagnostics;
+                ImGui::Separator();
+                ImGui::Text("DLSS Ray Reconstruction: %s (Status: %s)",
+                            context.rayReconstructionAvailable ? "Available" : "Unavailable",
+                            rayReconstructionDiagnostics.StatusText());
+                ImGui::Text("RR Support Query: %s", rayReconstructionDiagnostics.supportQueryResultName);
+                if (rayReconstructionDiagnostics.featureVersionAvailable)
+                {
+                    ImGui::Text("RR Plugin SL: %u.%u.%u",
+                                rayReconstructionDiagnostics.pluginMajor,
+                                rayReconstructionDiagnostics.pluginMinor,
+                                rayReconstructionDiagnostics.pluginPatch);
+                    ImGui::Text("RR NGX Runtime: %u.%u.%u",
+                                rayReconstructionDiagnostics.ngxMajor,
+                                rayReconstructionDiagnostics.ngxMinor,
+                                rayReconstructionDiagnostics.ngxPatch);
+                }
+                else
+                {
+                    ImGui::TextUnformatted("RR Plugin SL: Unavailable");
+                    ImGui::TextUnformatted("RR NGX Runtime: Unavailable");
+                }
+                if (rayReconstructionDiagnostics.inputReadinessAvailable)
+                {
+                    ImGui::Text("RR Input Readiness: %s (%s)",
+                                rayReconstructionDiagnostics.inputReady ? "Ready" : "Not Ready",
+                                rayReconstructionDiagnostics.InputReadinessText());
+                }
+                if (rayReconstructionDiagnostics.lastEvaluateAvailable)
+                {
+                    ImGui::Text("RR Last Evaluate: %s (%s)",
+                                rayReconstructionDiagnostics.lastEvaluateOutputAvailable ? "Native Output" : "Copy Fallback",
+                                rayReconstructionDiagnostics.LastEvaluateStatusText());
+                    ImGui::Text("RR Last Result: %s", rayReconstructionDiagnostics.lastEvaluateResultName);
+                }
+                bool rayReconstructionSettingsChanged = false;
+                ImGui::BeginDisabled(!rrSettingsAvailable);
+                rayReconstructionSettingsChanged |= ImGui::Checkbox("RR Enabled", &rayReconstructionSettings.enabled);
+                ImGui::EndDisabled();
+                ImGui::BeginDisabled(!rrSettingsAvailable || !rayReconstructionSettings.enabled);
+                rayReconstructionSettingsChanged |= ImGui::Checkbox(
+                    "Experimental Native Evaluate", &rayReconstructionSettings.experimentalNativeEvaluationEnabled);
+                ImGui::EndDisabled();
+                if (deferredDlss)
+                {
+                    ImGui::TextWrapped(
+                        "Native RR is experimental and opt-in. If readiness or SDK evaluation fails, the pass copies "
+                        "ReflectionEvaluatedRadiance into ReflectionResolvedRadiance for the same frame.");
+                }
+                if (rayReconstructionSettingsChanged)
+                {
+                    rayReconstructionSettings.backend = Engine::RayReconstructionBackend::Streamline;
+                    app.m_sceneRenderer.SetRayReconstructionSettings(rayReconstructionSettings);
+                }
+            }
+            ImGui::TreePop();
         }
 
         if (ImGui::CollapsingHeader("DLSS Input Debug"))
@@ -2315,7 +2672,7 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
         }
     }
 
-    if (ImGui::CollapsingHeader("Tone Mapping", ImGuiTreeNodeFlags_DefaultOpen))
+    if (ImGui::CollapsingHeader("Tone Mapping"))
     {
         const bool hdr10Output = app.m_sceneRenderer.EngineForDebugTools().IsHdr10OutputActive();
         ImGui::TextUnformatted(hdr10Output ? "Output: HDR10 (PQ / Rec.2020)" : "Output: SDR (Rec.709)");
@@ -2324,7 +2681,10 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
         ImGui::RadioButton("Reinhard", &app.m_toneMapParams.operatorIndex, 1);
         ImGui::SameLine();
         ImGui::RadioButton("ACES", &app.m_toneMapParams.operatorIndex, 2);
+        ImGui::SameLine();
+        ImGui::RadioButton("ACES RRT/ODT", &app.m_toneMapParams.operatorIndex, 3);
         ImGuiWidgets::SliderFloatWithControls("Exposure", &app.m_toneMapParams.exposure, 0.0f, 1000.0f, 0.1f, 1.0f);
+        ImGuiWidgets::ExposureEvSlider(&app.m_toneMapParams.exposure);
         ImGuiWidgets::SliderFloatWithControls("Paper White", &app.m_toneMapParams.paperWhiteNits, 80.0f, 500.0f, 10.f,
                                               300.0f, "%.0f nits");
         ImGuiWidgets::SliderFloatWithControls("Display Max", &app.m_toneMapParams.maxDisplayNits, 100.0f, 4000.0f, 50.f,
@@ -2340,7 +2700,7 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
     }
 
     if (app.m_renderingPath == RenderingPath::Deferred &&
-        ImGui::CollapsingHeader("Pixel Pick (Ctrl+Click)", ImGuiTreeNodeFlags_DefaultOpen))
+        ImGui::CollapsingHeader("Pixel Pick (Ctrl+Click)"))
     {
         const auto& pick = app.m_sceneRenderer.GetPixelPickResult();
         if (pick.valid)
@@ -2389,7 +2749,7 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
     }
 
     if (app.m_renderingPath != RenderingPath::PathTracing &&
-        ImGui::CollapsingHeader("Specular Debug Lines", ImGuiTreeNodeFlags_DefaultOpen))
+        ImGui::CollapsingHeader("Specular Debug Lines"))
     {
         auto debugLines = app.m_sceneRenderer.GetSpecularDebugLineSettings();
 
@@ -2450,11 +2810,12 @@ void DrawDebugUi(RtPbrSurveyApp& app, const RtPbrSurveyEngine::UiFrameContext& c
         // Collapsible section for Reset / Save as Default
         if (ImGui::TreeNode("Reset / Save as Default"))
         {
+            ImGui::TextWrapped("Defaults: %s", app.m_sceneConfig.DefaultsPath().c_str());
             if (ImGui::Button("Save as Default"))
             {
-                app.m_sceneConfig.SaveAsDefault(
+                const bool saved = app.m_sceneConfig.SaveAsDefault(
                     app.m_loadedSceneIndex, app, app.m_sceneRenderer.EngineForDebugTools(), app.LoadedScene());
-                statusMsg = "Saved as default.";
+                statusMsg = saved ? "Saved as default." : "Could not write the defaults file.";
                 statusFrames = 120;
             }
 

@@ -63,6 +63,7 @@ bool SceneBuilder::LoadGltfMesh(const std::string& path)
     m_mesh.materialIndex = gltfMesh.materialIndex;
 
     m_mesh.materials.clear();
+    m_mesh.materialNames.clear();
     m_mesh.materials.reserve(gltfMesh.materials.size());
     for (const GltfMaterial& gltfMaterial : gltfMesh.materials)
     {
@@ -91,10 +92,15 @@ bool SceneBuilder::LoadGltfMesh(const std::string& path)
         material.transmissionIor = gltfMaterial.transmissionIor;
         material.transmissionTexIndex = gltfMaterial.transmissionTexIndex;
         material.transmissionTintTexIndex = gltfMaterial.transmissionTintTexIndex;
+        material.specularGlossiness = gltfMaterial.specularGlossiness;
+        material.specularFactor = gltfMaterial.specularFactor;
+        material.glossinessFactor = gltfMaterial.glossinessFactor;
+        material.specularGlossinessTexIndex = gltfMaterial.specularGlossinessTexIndex;
         material.alphaMask = gltfMaterial.alphaMask;
         material.doubleSided = gltfMaterial.doubleSided;
         material.alphaCutoff = gltfMaterial.alphaCutoff;
         m_mesh.materials.push_back(material);
+        m_mesh.materialNames.push_back(gltfMaterial.name);
     }
 
     m_mesh.textures.clear();
@@ -188,6 +194,12 @@ std::optional<SceneMeshId> SceneBuilder::AddGltfMeshData(GltfMeshData gltfMesh)
         return textureIndex >= 0 ? static_cast<int>(textureBase) + textureIndex : -1;
     };
     const uint32_t materialBase = static_cast<uint32_t>(m_mesh.materials.size());
+    if (m_mesh.materialNames.size() != materialBase)
+    {
+        // Keep the name list parallel to materials even when procedural
+        // materials were added before this mesh.
+        m_mesh.materialNames.resize(materialBase);
+    }
     for (const GltfMaterial& gltfMaterial : gltfMesh.materials)
     {
         SceneMaterial material = {};
@@ -215,10 +227,15 @@ std::optional<SceneMeshId> SceneBuilder::AddGltfMeshData(GltfMeshData gltfMesh)
         material.transmissionIor = gltfMaterial.transmissionIor;
         material.transmissionTexIndex = remapTextureIndex(gltfMaterial.transmissionTexIndex);
         material.transmissionTintTexIndex = remapTextureIndex(gltfMaterial.transmissionTintTexIndex);
+        material.specularGlossiness = gltfMaterial.specularGlossiness;
+        material.specularFactor = gltfMaterial.specularFactor;
+        material.glossinessFactor = gltfMaterial.glossinessFactor;
+        material.specularGlossinessTexIndex = remapTextureIndex(gltfMaterial.specularGlossinessTexIndex);
         material.alphaMask = gltfMaterial.alphaMask;
         material.doubleSided = gltfMaterial.doubleSided;
         material.alphaCutoff = gltfMaterial.alphaCutoff;
         m_mesh.materials.push_back(material);
+        m_mesh.materialNames.push_back(gltfMaterial.name);
     }
 
     SceneMesh mesh = {};
@@ -271,6 +288,10 @@ void SceneBuilder::SetMesh(SceneMesh mesh)
 uint32_t SceneBuilder::AddMaterial(const SceneMaterial& material)
 {
     m_mesh.materials.push_back(material);
+    if (!m_mesh.materialNames.empty())
+    {
+        m_mesh.materialNames.emplace_back();
+    }
     return static_cast<uint32_t>(m_mesh.materials.size() - 1);
 }
 

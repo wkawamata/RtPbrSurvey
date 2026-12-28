@@ -242,7 +242,7 @@ static_assert(offsetof(Engine::InstanceData, meshId) == 132,
               "CPU and HLSL InstanceData meshId layouts must match.");
 static_assert(sizeof(Engine::SceneMesh::Range) == 16,
               "Hybrid reflection reads SceneMesh::Range as four uint values.");
-static_assert(sizeof(Engine::Material) == 140, "Material.hlsli must match Engine::Material structured buffer layout.");
+static_assert(sizeof(Engine::Material) == 160, "Material.hlsli must match Engine::Material structured buffer layout.");
 static_assert(offsetof(Engine::Material, baseColorFactor) == 60,
               "CPU and HLSL base color factor offsets must match.");
 static_assert(offsetof(Engine::Material, uvScale) == 44, "Material UV scale offset must match Material.hlsli.");
@@ -275,6 +275,15 @@ const wchar_t* EnvironmentSourceName(Engine::EnvironmentSource source)
         default:
             return L"Unknown";
     }
+}
+
+
+void WriteNullPathTracingGuideUav(ID3D12Device* device, D3D12_CPU_DESCRIPTOR_HANDLE descriptor)
+{
+    D3D12_UNORDERED_ACCESS_VIEW_DESC view = {};
+    view.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+    view.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+    device->CreateUnorderedAccessView(nullptr, nullptr, &view, descriptor);
 }
 
 } // namespace
@@ -340,9 +349,32 @@ void RtPbrSurveyEngine::Initialize(UINT width, UINT height)
     InitializeFrameResources();
 }
 
-void RtPbrSurveyEngine::ResolveRenderDimensions(
-    UINT outputWidth, UINT outputHeight, UINT& renderWidth, UINT& renderHeight) const
+Engine::TemporalUpscalerQualityMode RtPbrSurveyEngine::RequestedPtRrRenderQuality() const
 {
+#ifdef RTPBRSURVEY_RR_CONVERSION_DIAGNOSTICS
+    if (IsPtRrNativeRequested() && m_rayReconstructionSupport.IsAvailable())
+    {
+        return m_pathTracingSettings.rrQualityMode;
+    }
+#endif
+    return Engine::TemporalUpscalerQualityMode::Native;
+}
+
+void RtPbrSurveyEngine::RequestResizeForPtRrQualityChange(Engine::TemporalUpscalerQualityMode previousQuality)
+{
+    if (m_width > 0 && m_height > 0 && previousQuality != RequestedPtRrRenderQuality())
+    {
+        const UINT resizeWidth = m_pendingResize ? m_pendingResizeWidth : m_width;
+        const UINT resizeHeight = m_pendingResize ? m_pendingResizeHeight : m_height;
+        RequestResize(resizeWidth, resizeHeight);
+    }
+}
+
+void RtPbrSurveyEngine::ResolveRenderDimensions(
+    UINT outputWidth, UINT outputHeight, UINT& renderWidth, UINT& renderHeight)
+{
+    using Quality = Engine::TemporalUpscalerQualityMode;
+    m_ptRrRenderQuality = Quality::Native;
     if (outputWidth == 0 || outputHeight == 0)
     {
         renderWidth = 0;
@@ -354,6 +386,14 @@ void RtPbrSurveyEngine::ResolveRenderDimensions(
     {
         renderWidth = outputWidth;
         renderHeight = outputHeight;
+        const Quality requested = RequestedPtRrRenderQuality();
+        if (requested != Quality::Native &&
+            Engine::QueryStreamlineRayReconstructionRenderSize(
+                {outputWidth, outputHeight, requested}, renderWidth, renderHeight) &&
+            (renderWidth < outputWidth || renderHeight < outputHeight))
+        {
+            m_ptRrRenderQuality = requested;
+        }
         return;
     }
 
@@ -391,7 +431,9 @@ void RtPbrSurveyEngine::UpdateRenderDimensions()
         return;
     }
 
-    m_aspectRatio = static_cast<float>(m_renderWidth) / static_cast<float>(m_renderHeight);
+    m_aspectRatio = m_renderingPath == RenderingPath::PathTracing
+        ? static_cast<float>(output.width) / static_cast<float>(output.height)
+        : static_cast<float>(m_renderWidth) / static_cast<float>(m_renderHeight);
 }
 
 bool RtPbrSurveyEngine::IsPtRrFrameJitterEnabled() const
@@ -602,6 +644,7 @@ RtPbrSurveyEngine::UiFrameContext RtPbrSurveyEngine::GetUiFrameContext() const
     pathTracingDiagnostics.emissiveTableStatus = m_emissiveTableStatus;
 #ifdef RTPBRSURVEY_NRD_SDK_DIAGNOSTICS
     pathTracingDiagnostics.nrdPreviewBuilt = true;
+    pathTracingDiagnostics.nrdHistoryFrameCount = m_nrdFrameIndex;
     pathTracingDiagnostics.nrdFailureReason = m_nrdFailureReason;
     pathTracingDiagnostics.nrdEvaluationRecorded = m_nrdLastEvaluationRecorded;
     pathTracingDiagnostics.nrdRecordedDispatches = m_nrdLastDispatchCount;
@@ -610,6 +653,7 @@ RtPbrSurveyEngine::UiFrameContext RtPbrSurveyEngine::GetUiFrameContext() const
     pathTracingDiagnostics.nrdFailureCount = m_nrdFailureCount;
 #endif
     pathTracingDiagnostics.reconstructionPresentation = ResolvePathTracingReconstructionPresentation();
+    pathTracingDiagnostics.svgfHistoryFrameCount = m_svgfHistoryFrameCount;
 #ifdef RTPBRSURVEY_RR_CONVERSION_DIAGNOSTICS
     if (m_ptRrLive)
     {
@@ -618,6 +662,11 @@ RtPbrSurveyEngine::UiFrameContext RtPbrSurveyEngine::GetUiFrameContext() const
         pathTracingDiagnostics.rrRetainedFrameId = m_ptRrLive->FrameId();
         pathTracingDiagnostics.rrInputFrameId = m_ptRrLive->InputFrameId();
         pathTracingDiagnostics.rrCompletedCount = m_ptRrLive->CompletedCount();
+        if (m_ptRrLive->Epoch() ==
+            m_pathTracingReconstructionHistory.Epoch(Engine::PathTracingReconstructionBackend::Rr))
+        {
+            pathTracingDiagnostics.rrHistoryOutputCount = m_ptRrLive->HistoryOutputCount();
+        }
         pathTracingDiagnostics.rrContinuousCount = m_ptRrLive->ContinuousCount();
         pathTracingDiagnostics.rrResetCount = m_ptRrLive->ResetCount();
         pathTracingDiagnostics.rrCancelledCount = m_ptRrLive->CancelledCount();
@@ -695,7 +744,41 @@ void RtPbrSurveyEngine::SetLightingParams(const LightingParams& params)
 {
     LightingParams validated = params;
     RtPbrSurvey::ValidateDirectLights(validated.lights);
+    if (!std::isfinite(validated.emissiveMultiplier) || validated.emissiveMultiplier < 0.0f)
+    {
+        validated.emissiveMultiplier = 1.0f;
+    }
+    for (LightingParams::EmissiveOverride& emissiveOverride : validated.emissiveOverrides)
+    {
+        // Invalid override values fail safe to no emission.
+        for (float& channel : emissiveOverride.emissiveFactor)
+        {
+            if (!std::isfinite(channel) || channel < 0.0f)
+            {
+                channel = 0.0f;
+            }
+        }
+        if (!std::isfinite(emissiveOverride.emissiveScale) || emissiveOverride.emissiveScale < 0.0f)
+        {
+            emissiveOverride.emissiveScale = 0.0f;
+        }
+    }
+    const bool emissiveMultiplierChanged = m_lightingParams.emissiveMultiplier != validated.emissiveMultiplier;
+    bool emissiveOverridesChanged =
+        m_lightingParams.emissiveOverrides.size() != validated.emissiveOverrides.size();
+    for (size_t index = 0; !emissiveOverridesChanged && index < validated.emissiveOverrides.size(); ++index)
+    {
+        const LightingParams::EmissiveOverride& current = m_lightingParams.emissiveOverrides[index];
+        const LightingParams::EmissiveOverride& next = validated.emissiveOverrides[index];
+        emissiveOverridesChanged = current.materialName != next.materialName ||
+            current.emissiveTextureFromMaterial != next.emissiveTextureFromMaterial ||
+            current.emissiveScale != next.emissiveScale || current.emissiveFactor[0] != next.emissiveFactor[0] ||
+            current.emissiveFactor[1] != next.emissiveFactor[1] ||
+            current.emissiveFactor[2] != next.emissiveFactor[2];
+    }
+    const bool emissiveSettingsChanged = emissiveMultiplierChanged || emissiveOverridesChanged;
     const bool reflectionHistoryChanged =
+        emissiveSettingsChanged ||
         m_lightingParams.lights != validated.lights ||
         m_lightingParams.primaryShadowLightId != validated.primaryShadowLightId ||
         m_lightingParams.iblIntensity != params.iblIntensity ||
@@ -707,6 +790,12 @@ void RtPbrSurveyEngine::SetLightingParams(const LightingParams& params)
         reflectionHistoryChanged || m_lightingParams.skyboxEnabled != params.skyboxEnabled;
 
     m_lightingParams = std::move(validated);
+    if (emissiveSettingsChanged && m_materialBuffer.Resource() != nullptr)
+    {
+        WaitForGpu();
+        ResolveEmissiveOverrides();
+        m_materialBuffer.Update(m_materialData, m_lightingParams.emissiveMultiplier, m_resolvedEmissiveOverrides);
+    }
     if (reflectionHistoryChanged)
     {
         InvalidateReflectionHistory();
@@ -759,6 +848,7 @@ void RtPbrSurveyEngine::SetTemporalUpscalerSettings(const Engine::TemporalUpscal
 
 void RtPbrSurveyEngine::SetRayReconstructionSettings(const Engine::RayReconstructionSettings& settings)
 {
+    const auto previousQuality = RequestedPtRrRenderQuality();
     if (m_rayReconstructionSettings.enabled != settings.enabled ||
         m_rayReconstructionSettings.experimentalNativeEvaluationEnabled !=
             settings.experimentalNativeEvaluationEnabled)
@@ -770,16 +860,19 @@ void RtPbrSurveyEngine::SetRayReconstructionSettings(const Engine::RayReconstruc
             InvalidatePathTracingHistory(PathTracingResetReason::Settings);
     }
     m_rayReconstructionSettings = settings;
+    RequestResizeForPtRrQualityChange(previousQuality);
 }
 
 void RtPbrSurveyEngine::SetPathTracingSettings(const PathTracingSettings& settings)
 {
+    const auto previousQuality = RequestedPtRrRenderQuality();
     PathTracingSettings validated = settings;
     const bool reconstructionChanged =
         Engine::EffectivePathTracingBackend(m_pathTracingSettings.reconstructionBackend,
                                             m_pathTracingSettings.nrdPreview) !=
             Engine::EffectivePathTracingBackend(validated.reconstructionBackend, validated.nrdPreview) ||
         m_pathTracingSettings.reconstructionDiagnostics != validated.reconstructionDiagnostics ||
+        m_pathTracingSettings.rrQualityMode != validated.rrQualityMode ||
         m_pathTracingSettings.rrContinuous != validated.rrContinuous ||
         m_pathTracingSettings.rrThinExperiment != validated.rrThinExperiment ||
         m_pathTracingSettings.rrSmoothVolumeExperiment != validated.rrSmoothVolumeExperiment ||
@@ -789,8 +882,15 @@ void RtPbrSurveyEngine::SetPathTracingSettings(const PathTracingSettings& settin
     validated.emissiveSamplingMode = (std::min)(validated.emissiveSamplingMode, 2u);
     validated.samplesPerFrame = (std::clamp)(validated.samplesPerFrame, 1u, 16u);
     validated.maxBounces = (std::clamp)(validated.maxBounces, 1u, 16u);
+    validated.svgfHistoryCap = (std::clamp)(validated.svgfHistoryCap, 1u, 256u);
+    validated.svgfIterations = (std::clamp)(validated.svgfIterations, 1u, 5u);
+    validated.svgfSigmaLuminance = std::isfinite(validated.svgfSigmaLuminance)
+        ? (std::clamp)(validated.svgfSigmaLuminance, 0.1f, 64.0f) : 4.0f;
     validated.primaryGlassMaxBounces = (std::clamp)(validated.primaryGlassMaxBounces, 1u, 16u);
+    validated.throughputThreshold = std::isfinite(validated.throughputThreshold)
+        ? (std::clamp)(validated.throughputThreshold, 0.0f, 1.0f) : 0.0f;
     const bool changed =
+        m_pathTracingSettings.throughputThreshold != validated.throughputThreshold ||
         m_pathTracingSettings.accumulate != validated.accumulate ||
         m_pathTracingSettings.pixelCenterPrimary != validated.pixelCenterPrimary ||
         m_pathTracingSettings.denoiserDistanceDiagnostics != validated.denoiserDistanceDiagnostics ||
@@ -805,6 +905,8 @@ void RtPbrSurveyEngine::SetPathTracingSettings(const PathTracingSettings& settin
         m_pathTracingSettings.emissiveSamplingMode != validated.emissiveSamplingMode ||
         m_pathTracingSettings.emissiveEnabled != validated.emissiveEnabled ||
         m_pathTracingSettings.russianRouletteEnabled != validated.russianRouletteEnabled ||
+        m_pathTracingSettings.russianRouletteRtxgi != validated.russianRouletteRtxgi ||
+        m_pathTracingSettings.russianRouletteLuminanceEarly != validated.russianRouletteLuminanceEarly ||
         m_pathTracingSettings.debugOutput != validated.debugOutput;
 
     if (m_pathTracingSettings.samplesPerFrame != validated.samplesPerFrame)
@@ -822,6 +924,7 @@ void RtPbrSurveyEngine::SetPathTracingSettings(const PathTracingSettings& settin
                                         static_cast<uint64_t>(validated.reconstructionBackend));
     }
     m_pathTracingSettings = validated;
+    RequestResizeForPtRrQualityChange(previousQuality);
     if (changed || reconstructionChanged)
     {
         InvalidatePathTracingHistory(PathTracingResetReason::Settings);
@@ -836,6 +939,21 @@ void RtPbrSurveyEngine::ResetPathTracingAccumulation()
 void RtPbrSurveyEngine::SetPathTracingAccumulationPaused(bool paused)
 {
     m_pathTracingRuntimeState.accumulationPaused = paused;
+    m_pathTracingRuntimeState.stepPending = false;
+}
+
+void RtPbrSurveyEngine::StepPathTracingFrame()
+{
+    if (m_pathTracingRuntimeState.accumulationPaused)
+    {
+        m_pathTracingRuntimeState.stepPending = true;
+    }
+}
+
+bool RtPbrSurveyEngine::ShouldAdvancePathTracingFrame() const
+{
+    return m_pathTracingFrameAdvance &&
+           (!m_pathTracingRuntimeState.accumulationPaused || m_pathTracingRuntimeState.stepPending);
 }
 
 bool RtPbrSurveyEngine::ShouldRunTemporalUpscaler() const
@@ -859,12 +977,6 @@ Engine::NrdRelaxPresentationStatus RtPbrSurveyEngine::ResolvePathTracingNrdPrese
     {
         return Engine::NrdRelaxPresentationStatus::UnsupportedVolume;
     }
-    if (nrdRequested && m_sceneHasAlphaMask)
-    {
-        return Engine::NrdRelaxPresentationStatus::UnsupportedAlphaMask;
-    }
-    if (nrdRequested && m_sceneHasThinTransmission)
-        return Engine::NrdRelaxPresentationStatus::UnsupportedTransmission;
     const auto presentation = ResolvePathTracingReconstructionPresentation();
     return presentation.requested == Engine::PathTracingReconstructionBackend::Nrd
                ? Engine::NrdRelaxPresentationFromCommon(presentation.status)
@@ -881,7 +993,6 @@ Engine::PathTracingReconstructionPresentation RtPbrSurveyEngine::ResolvePathTrac
             IsPtRrNativeRequested() && m_rayReconstructionSupport.IsAvailable() && m_ptRrLive != nullptr;
         const bool compatible = SupportsPtRrSurfaces() && m_pathTracingSettings.samplesPerFrame >= 1 && m_pathTracingSettings.samplesPerFrame <= 16 &&
                                 (m_pathTracingSettings.pixelCenterPrimary || IsPtRrFrameJitterEnabled()) &&
-                                m_pathTracingSettings.denoiserDistanceDiagnostics &&
                                 m_pathTracingSettings.debugOutput == PathTracingDebugOutput::Radiance &&
                                 m_ptRrLive != nullptr && (m_ptRrLive->Failure().empty() ||
                                     (m_rrChainedSchedule && m_ptRrLive->OutputReady()));
@@ -897,6 +1008,14 @@ Engine::PathTracingReconstructionPresentation RtPbrSurveyEngine::ResolvePathTrac
 #else
         return Engine::ResolvePathTracingReconstructionPresentation(backend, false, false, false, false);
 #endif
+    }
+    if (backend == Engine::PathTracingReconstructionBackend::Svgf)
+    {
+        // Built-in backend: always built, no SDK or surface restrictions.
+        const bool compatible = m_renderingPath == RenderingPath::PathTracing && m_sceneResourcesAvailable &&
+                                m_pathTracingSettings.debugOutput == PathTracingDebugOutput::Radiance;
+        return Engine::ResolvePathTracingReconstructionPresentation(backend, true, true, compatible,
+                                                                    m_svgfOutputValid);
     }
     const bool compatible = m_renderingPath == RenderingPath::PathTracing && m_sceneResourcesAvailable &&
                             SupportsPathTracingReconstructionSurfaces() &&
@@ -964,6 +1083,43 @@ D3D12_GPU_DESCRIPTOR_HANDLE RtPbrSurveyEngine::ResolveToneMapSceneColorSrv() con
     }
 
     return m_lightPassColorSrv.gpu;
+}
+
+RtPbrSurveyEngine::PreToneMapCaptureSource RtPbrSurveyEngine::ResolvePreToneMapCaptureSource() const
+{
+    if (m_renderingPath != RenderingPath::PathTracing)
+    {
+        return {kLightPassRenderTargetResourceName, m_lightPassRenderTarget.Get(), false};
+    }
+
+#ifdef RTPBRSURVEY_RR_CONVERSION_DIAGNOSTICS
+    if (ResolvePathTracingReconstructionPresentation().output == Engine::PathTracingReconstructionBackend::Rr &&
+        m_ptRrLive != nullptr)
+    {
+        const UINT index = PathTracingGuideRrOutput + m_ptRrLive->PublishedSlot();
+        return {kPathTracingGuideTextureResourceNames[index], m_pathTracingGuideTextures[index].Get(), false};
+    }
+#endif
+#ifdef RTPBRSURVEY_NRD_SDK_DIAGNOSTICS
+    if (ResolvePathTracingReconstructionPresentation().output == Engine::PathTracingReconstructionBackend::Nrd)
+    {
+        return {kPathTracingGuideTextureResourceNames[PathTracingGuideNrdSceneColor],
+                m_pathTracingGuideTextures[PathTracingGuideNrdSceneColor].Get(),
+                false};
+    }
+#endif
+
+    if (ResolvePathTracingReconstructionPresentation().output == Engine::PathTracingReconstructionBackend::Svgf)
+    {
+        // SVGF writes its denoised result into SceneColor (the same surface
+        // ResolveToneMapSceneColorSrv presents), already normalized.
+        return {kPathTracingSceneColorResourceName, m_pathTracingSceneColor.Get(), false};
+    }
+
+    // Native PT presentation is the normalized accumulation image. Capture the
+    // float32 accumulation directly instead of the half-float SceneColor copy
+    // so ground-truth EXR files do not lose precision before encoding.
+    return {kPathTracingAccumulationResourceName, m_pathTracingAccumulation.Get(), true};
 }
 
 D3D12_GPU_DESCRIPTOR_HANDLE RtPbrSurveyEngine::ResolveDebugTexturePreviewSourceSrv(UINT previewIndex) const
@@ -1299,7 +1455,7 @@ void RtPbrSurveyEngine::SetMaterialParams(UINT materialIndex, const MaterialPara
         material.transmissionIor = params.transmissionIor;
         material.volumeAbsorption = params.volumeAbsorption;
     }
-    m_materialBuffer.Update(m_materialData);
+    m_materialBuffer.Update(m_materialData, m_lightingParams.emissiveMultiplier, m_resolvedEmissiveOverrides);
     if (reflectionHistoryChanged)
     {
         InvalidateReflectionHistory();
@@ -1878,6 +2034,16 @@ void RtPbrSurveyEngine::RequestScreenshot(RtPbrSurvey::ScreenshotRequest request
             m_screenshotRequestQueue.AddResult(std::move(result));
             return;
         }
+        if (request.path.extension() == L".exr" &&
+            (request.outputFormat != RtPbrSurvey::ScreenshotOutputFormat::Exr ||
+             request.source != RtPbrSurvey::ScreenshotCaptureSource::PreToneMapSceneColor))
+        {
+            RtPbrSurvey::ScreenshotResult result = {
+                request.path, false, "EXR capture requires the pre-tone-map scene color request contract."};
+            result.requestId = request.requestId;
+            m_screenshotRequestQueue.AddResult(std::move(result));
+            return;
+        }
         if (request.outputFormat == RtPbrSurvey::ScreenshotOutputFormat::Mp4)
         {
             std::string error;
@@ -2291,9 +2457,27 @@ void RtPbrSurveyEngine::InvalidatePathTracingHistory(PathTracingResetReason reas
     const bool preserveCamera = preserveNrdCameraHistory && reason == PathTracingResetReason::Camera;
     const bool preserveRr = preserveRrCameraHistory &&
         (reason == PathTracingResetReason::Camera || reason == PathTracingResetReason::Scene);
-    m_pathTracingReconstructionHistory.Invalidate(preserveRr       ? Engine::PathTracingReconstructionBackend::Rr
-                                                  : preserveCamera ? Engine::PathTracingReconstructionBackend::Nrd
-                                                                   : Engine::PathTracingReconstructionBackend::Native);
+    {
+        // SVGF reprojects with motion vectors, so camera motion alone keeps
+        // its history; scene/settings changes still reset it.
+        std::array<Engine::PathTracingReconstructionBackend, 3> preserved = {
+            Engine::PathTracingReconstructionBackend::Native, Engine::PathTracingReconstructionBackend::Native,
+            Engine::PathTracingReconstructionBackend::Native};
+        size_t preservedCount = 0;
+        if (preserveRr)
+            preserved[preservedCount++] = Engine::PathTracingReconstructionBackend::Rr;
+        if (preserveCamera)
+            preserved[preservedCount++] = Engine::PathTracingReconstructionBackend::Nrd;
+        if (reason == PathTracingResetReason::Camera)
+            preserved[preservedCount++] = Engine::PathTracingReconstructionBackend::Svgf;
+        m_pathTracingReconstructionHistory.InvalidatePreserving(
+            std::span<const Engine::PathTracingReconstructionBackend>(preserved.data(), preservedCount));
+        if (reason != PathTracingResetReason::Camera)
+        {
+            m_svgfOutputValid = false;
+            m_svgfHistoryFrameCount = 0;
+        }
+    }
 #ifdef RTPBRSURVEY_NRD_SDK_DIAGNOSTICS
     m_nrdComposedOutputValid = false;
     if (!preserveCamera)
@@ -2302,14 +2486,27 @@ void RtPbrSurveyEngine::InvalidatePathTracingHistory(PathTracingResetReason reas
     }
 #endif
     m_pathTracingRuntimeState.accumulatedSampleCount = 0;
-    if (!preserveRr)
+    // Reset image accumulation without repeating the same per-pixel samples
+    // when the temporal denoiser keeps its history across camera motion.
+    const auto backend = Engine::EffectivePathTracingBackend(m_pathTracingSettings.reconstructionBackend,
+                                                           m_pathTracingSettings.nrdPreview);
+    const bool preserveSampling = reason == PathTracingResetReason::Camera &&
+        !m_pathTracingSettings.resetSamplingSequenceOnCameraMotion &&
+        (backend == Engine::PathTracingReconstructionBackend::Native ||
+         (backend == Engine::PathTracingReconstructionBackend::Nrd && preserveCamera));
+    if (!preserveRr && !preserveSampling)
+    {
         m_pathTracingRuntimeState.frameSampleIndex = 0;
+    }
     m_pathTracingRuntimeState.historyValid = false;
     m_pathTracingRuntimeState.lastResetReason = reason;
     // Retained RR inputs/output may still be executing. Pose changes must not
     // clear those allocations or cancel the immutable packet in flight.
     if (!preserveRr)
+    {
+        m_ptGuidesCurrent = false;
         m_pathTracingHistoryClearRequired = true;
+    }
     m_pathTracingSampleCommitPending = false;
 }
 
@@ -2331,6 +2528,8 @@ void RtPbrSurveyEngine::CommitPathTracingFrame()
         m_pathTracingRuntimeState.historyValid = false;
     }
     m_pathTracingRuntimeState.frameSampleIndex += m_pathTracingPendingSampleCount;
+    // A committed RR input can finish asynchronously without starting another PT frame.
+    m_pathTracingRuntimeState.stepPending = false;
     m_pathTracingSampleCommitPending = false;
 }
 
@@ -3065,17 +3264,62 @@ void RtPbrSurveyEngine::LoadAssets()
     CreateSpecularDebugRayQueryRootSignature();
     CreateRayQueryTlasDebugRootSignature();
     {
-        const ShaderBytecode gridVs = LoadShaderBytecode(L"shaders_ProceduralGrid_VSMain.cso");
-        const ShaderBytecode gridPs = LoadShaderBytecode(L"shaders_ProceduralGrid_PSMain.cso");
-        m_proceduralGridPass.Create(m_graphicsDevice.Device(),
-                                    CD3DX12_SHADER_BYTECODE(gridVs.data, gridVs.size),
-                                    CD3DX12_SHADER_BYTECODE(gridPs.data, gridPs.size));
         const ShaderBytecode debugLineVs = LoadShaderBytecode(L"shaders_DebugLine_VSMain.cso");
         const ShaderBytecode debugLinePs = LoadShaderBytecode(L"shaders_DebugLine_PSMain.cso");
         m_debugLinePass.Create(
             m_graphicsDevice.Device(),
             CD3DX12_SHADER_BYTECODE(debugLineVs.data, debugLineVs.size),
-            CD3DX12_SHADER_BYTECODE(debugLinePs.data, debugLinePs.size));
+            CD3DX12_SHADER_BYTECODE(debugLinePs.data, debugLinePs.size), m_backBufferFormat, kFrameCount);
+    }
+    {
+        const ShaderBytecode particleVs = LoadShaderBytecode(L"shaders_Particle_VSMain.cso");
+        const ShaderBytecode particlePs = LoadShaderBytecode(L"shaders_Particle_PSMain.cso");
+        m_particlePass.Create(
+            m_graphicsDevice.Device(),
+            CD3DX12_SHADER_BYTECODE(particleVs.data, particleVs.size),
+            CD3DX12_SHADER_BYTECODE(particlePs.data, particlePs.size));
+#ifdef RTPBRSURVEY_WATER_SURFACE
+        m_waterDensityPass.Create(m_graphicsDevice.Device(),
+            {particleVs.data, particleVs.size}, {particlePs.data, particlePs.size}, m_backBufferFormat);
+#endif
+    }
+#ifdef RTPBRSURVEY_WATER_SURFACE
+    {
+        const auto splatVs = LoadShaderBytecode(L"shaders_WaterSurface_SplatVS.cso");
+        const auto splatPs = LoadShaderBytecode(L"shaders_WaterSurface_SplatPS.cso");
+        const auto fullscreenVs = LoadShaderBytecode(L"shaders_WaterSurface_FullscreenVS.cso");
+        const auto filterPs = LoadShaderBytecode(L"shaders_WaterSurface_FilterPS.cso");
+        const auto compositePs = LoadShaderBytecode(L"shaders_WaterSurface_CompositePS.cso");
+        m_waterSurface.Create(m_graphicsDevice.Device(),
+            {splatVs.data, splatVs.size}, {splatPs.data, splatPs.size},
+            {fullscreenVs.data, fullscreenVs.size}, {filterPs.data, filterPs.size},
+            {compositePs.data, compositePs.size});
+        const auto clear = LoadShaderBytecode(L"shaders_WaterMesh_Clear.cso");
+        const auto deposit = LoadShaderBytecode(L"shaders_WaterMesh_Deposit.cso");
+        const auto clearVertices = LoadShaderBytecode(L"shaders_WaterMesh_ClearVertices.cso");
+        const auto marching = LoadShaderBytecode(L"shaders_WaterMesh_MarchingCubes.cso");
+        const auto smoothDensity = LoadShaderBytecode(L"shaders_WaterMesh_SmoothDensityPass.cso");
+        const auto debugNodes = LoadShaderBytecode(L"shaders_WaterMesh_DebugNodes.cso");
+        m_waterMesh.Create(m_graphicsDevice.Device(),
+            {clear.data, clear.size}, {deposit.data, deposit.size},
+            {clearVertices.data, clearVertices.size}, {marching.data, marching.size},
+            {smoothDensity.data, smoothDensity.size}, {debugNodes.data, debugNodes.size});
+    }
+#endif
+    {
+        const ShaderBytecode gridVs = LoadShaderBytecode(L"shaders_ProceduralGrid_VSMain.cso");
+        const ShaderBytecode gridPs = LoadShaderBytecode(L"shaders_ProceduralGrid_PSMain.cso");
+        m_proceduralGridPass.Create(
+            m_graphicsDevice.Device(),
+            CD3DX12_SHADER_BYTECODE(gridVs.data, gridVs.size),
+            CD3DX12_SHADER_BYTECODE(gridPs.data, gridPs.size), m_backBufferFormat);
+    }
+    {
+        const ShaderBytecode svgfTemporal = LoadShaderBytecode(L"shaders_SvgfDenoiser_TemporalMain.cso");
+        const ShaderBytecode svgfAtrous = LoadShaderBytecode(L"shaders_SvgfDenoiser_AtrousMain.cso");
+        m_svgfDenoiser.Create(m_graphicsDevice.Device(),
+                              CD3DX12_SHADER_BYTECODE(svgfTemporal.data, svgfTemporal.size),
+                              CD3DX12_SHADER_BYTECODE(svgfAtrous.data, svgfAtrous.size));
     }
     CreateSpecularDebugRayQueryResources();
     CreatePipelineStates();
@@ -3313,7 +3557,7 @@ void RtPbrSurveyEngine::CreatePathTracingRootSignature()
         physicalSignalRanges[i].Init(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 13 + i, 0,
                                      D3D12_DESCRIPTOR_RANGE_FLAG_NONE, 2 * i);
     }
-    CD3DX12_ROOT_PARAMETER1 rootParameters[26] = {};
+    CD3DX12_ROOT_PARAMETER1 rootParameters[29] = {};
     rootParameters[0].InitAsDescriptorTable(1, &sceneColorUavRange);
     rootParameters[1].InitAsDescriptorTable(1, &accumulationUavRange);
     rootParameters[2].InitAsDescriptorTable(1, &normalRoughnessUavRange);
@@ -3331,7 +3575,7 @@ void RtPbrSurveyEngine::CreatePathTracingRootSignature()
     rootParameters[14].InitAsDescriptorTable(1, &textureSrvRange);
     rootParameters[15].InitAsShaderResourceView(5, 0);
     rootParameters[16].InitAsDescriptorTable(1, &environmentSrvRange);
-    rootParameters[17].InitAsConstants(34, 1, 0);
+    rootParameters[17].InitAsConstants(26, 1, 0);
     rootParameters[18].InitAsDescriptorTable(1, &lightCbvRange);
     rootParameters[19].InitAsShaderResourceView(7, 0);
     for (UINT i = 0; i < _countof(additionalGuideUavRanges); ++i)
@@ -3339,6 +3583,9 @@ void RtPbrSurveyEngine::CreatePathTracingRootSignature()
         rootParameters[20 + i].InitAsDescriptorTable(1, &additionalGuideUavRanges[i]);
     }
     rootParameters[25].InitAsDescriptorTable(_countof(physicalSignalRanges), physicalSignalRanges);
+    rootParameters[26].InitAsShaderResourceView(8, 0);
+    rootParameters[27].InitAsShaderResourceView(9, 0);
+    rootParameters[28].InitAsShaderResourceView(10, 0);
 
     UINT rootSignatureDwords = 0;
     for (const CD3DX12_ROOT_PARAMETER1& parameter : rootParameters)
@@ -3587,8 +3834,14 @@ auto RtPbrSurveyEngine::LoadPipelineShaderBytecode() -> PipelineShaderBytecode
     shaders.debugBufferPreview = {LoadShaderBytecode(L"shaders_DebugBufferPreview_VSMain.cso"),
                                   LoadShaderBytecode(L"shaders_DebugBufferPreview_PSMain.cso")};
     shaders.hybridReflection = LoadShaderBytecode(L"shaders_HybridReflection_CSMain.cso");
-    shaders.pathTracing = LoadShaderBytecode(L"shaders_PathTracing_CSMain.cso");
-    shaders.pathTracingThinShadows = LoadShaderBytecode(L"shaders_PathTracingThinShadows_CSMain.cso");
+    shaders.pathTracing = LoadShaderBytecode(m_pathTracingClassifiedPathRays
+        ? L"shaders_PathTracingClassified_CSMain.cso" : L"shaders_PathTracing_CSMain.cso");
+    shaders.pathTracingThinShadows = LoadShaderBytecode(m_pathTracingClassifiedPathRays
+        ? L"shaders_PathTracingThinShadowsClassified_CSMain.cso" : L"shaders_PathTracingThinShadows_CSMain.cso");
+    shaders.pathTracingNative = LoadShaderBytecode(m_pathTracingClassifiedPathRays
+        ? L"shaders_PathTracingNativeClassified_CSMain.cso" : L"shaders_PathTracingNative_CSMain.cso");
+    shaders.pathTracingNativeThinShadows = LoadShaderBytecode(m_pathTracingClassifiedPathRays
+        ? L"shaders_PathTracingThinShadowsNativeClassified_CSMain.cso" : L"shaders_PathTracingThinShadowsNative_CSMain.cso");
     shaders.proceduralEnv = LoadShaderBytecode(L"shaders_ProceduralEnvMap_CSMain.cso");
     shaders.rayQueryShadow = LoadShaderBytecode(L"shaders_RayQueryShadow_CSMain.cso");
     shaders.specularDebugRayQuery = LoadShaderBytecode(L"shaders_SpecularDebugRayQuery_CSMain.cso");
@@ -3855,6 +4108,13 @@ void RtPbrSurveyEngine::CreatePipelineStates()
         pathTracingDesc.CS = CD3DX12_SHADER_BYTECODE(shaders.pathTracingThinShadows.data, shaders.pathTracingThinShadows.size);
         ThrowIfFailed(m_graphicsDevice.Device()->CreateComputePipelineState(
             &pathTracingDesc, IID_PPV_ARGS(&m_pathTracingThinShadowPipeline)));
+        pathTracingDesc.CS = CD3DX12_SHADER_BYTECODE(shaders.pathTracingNative.data, shaders.pathTracingNative.size);
+        ThrowIfFailed(m_graphicsDevice.Device()->CreateComputePipelineState(
+            &pathTracingDesc, IID_PPV_ARGS(&m_pathTracingNativePipeline)));
+        pathTracingDesc.CS = CD3DX12_SHADER_BYTECODE(
+            shaders.pathTracingNativeThinShadows.data, shaders.pathTracingNativeThinShadows.size);
+        ThrowIfFailed(m_graphicsDevice.Device()->CreateComputePipelineState(
+            &pathTracingDesc, IID_PPV_ARGS(&m_pathTracingNativeThinShadowPipeline)));
     }
 
     D3D12_COMPUTE_PIPELINE_STATE_DESC rayQueryShadowDesc = {};
@@ -3992,17 +4252,21 @@ void RtPbrSurveyEngine::CreateSceneGeometryBuffers(std::vector<ComPtr<ID3D12Reso
         m_sceneMeshRanges.push_back(
             {0, static_cast<UINT>(mesh.vertices.size()), 0, static_cast<UINT>(mesh.indices.size())});
     }
-    m_accelerationStructureGeometries.clear();
-    m_accelerationStructureGeometries.reserve(m_sceneMeshRanges.size());
+    m_accelerationStructureMeshes.clear();
+    m_accelerationStructureMeshes.reserve(m_sceneMeshRanges.size());
+    const auto& materials = m_scene.mesh->materials;
+    const bool classifyOpacity = (m_pathTracingClassifiedShadows || m_pathTracingClassifiedPathRays) &&
+        std::any_of(materials.begin(), materials.end(),
+            [](const Engine::SceneMaterial& material) { return material.alphaMask; });
     for (const Engine::SceneMesh::Range& range : m_sceneMeshRanges)
     {
-        if (range.firstVertex + range.vertexCount > mesh.vertices.size() ||
-            range.firstIndex + range.indexCount > mesh.indices.size())
+        if (static_cast<size_t>(range.firstVertex) + range.vertexCount > mesh.vertices.size() ||
+            static_cast<size_t>(range.firstIndex) + range.indexCount > mesh.indices.size())
         {
             throw std::out_of_range("Scene mesh range exceeds packed geometry buffers.");
         }
-        m_accelerationStructureGeometries.push_back(
-            {range.firstVertex, range.vertexCount, range.firstIndex, range.indexCount});
+        m_accelerationStructureMeshes.push_back(Engine::BuildAccelerationStructureMesh(
+            *m_scene.mesh, {range.firstVertex, range.vertexCount, range.firstIndex, range.indexCount}, classifyOpacity));
     }
     const UINT vertexBufferSize = static_cast<UINT>(sizeof(Engine::SceneVertex) * mesh.vertices.size());
 
@@ -4045,12 +4309,45 @@ void RtPbrSurveyEngine::CreateSceneGeometryBuffers(std::vector<ComPtr<ID3D12Reso
         m_indexBufferView.SizeInBytes = indexBufferSize;
     }
 
-    const UINT meshRangeBufferSize =
-        static_cast<UINT>(sizeof(Engine::SceneMesh::Range) * m_sceneMeshRanges.size());
-    MyDx12Util::CreateUploadBuffer(m_graphicsDevice.Device(), meshRangeBufferSize, m_meshRangeBuffer);
+    // SceneRayQuery.hlsli reads five DWORDs per mesh, followed by the primitive bases for its extra geometries.
+    struct RayQueryMeshRange
+    {
+        Engine::SceneMesh::Range range;
+        UINT primitiveBasesByteOffset;
+    };
+    static_assert(sizeof(RayQueryMeshRange) == 5 * sizeof(UINT));
+    const size_t meshHeaderBytes = sizeof(RayQueryMeshRange) * m_sceneMeshRanges.size();
+    std::vector<RayQueryMeshRange> meshHeaders;
+    meshHeaders.reserve(m_sceneMeshRanges.size());
+    std::vector<UINT> primitiveBases;
+    for (size_t meshIndex = 0; meshIndex < m_sceneMeshRanges.size(); ++meshIndex)
+    {
+        const auto& geometries = m_accelerationStructureMeshes[meshIndex].geometries;
+        const size_t offset = meshHeaderBytes + primitiveBases.size() * sizeof(UINT);
+        if (offset > (std::numeric_limits<UINT>::max)())
+        {
+            throw std::overflow_error("Ray query mesh ranges exceed upload buffer capacity.");
+        }
+        meshHeaders.push_back({m_sceneMeshRanges[meshIndex], static_cast<UINT>(offset)});
+        for (size_t geometryIndex = 1; geometryIndex < geometries.size(); ++geometryIndex)
+        {
+            primitiveBases.push_back(geometries[geometryIndex].primitiveBase);
+        }
+    }
+    const size_t meshRangeBufferSize = meshHeaderBytes + primitiveBases.size() * sizeof(UINT);
+    if (meshRangeBufferSize > (std::numeric_limits<UINT>::max)())
+    {
+        throw std::overflow_error("Ray query mesh ranges exceed upload buffer capacity.");
+    }
+    MyDx12Util::CreateUploadBuffer(
+        m_graphicsDevice.Device(), static_cast<UINT>(meshRangeBufferSize), m_meshRangeBuffer);
     UINT8* meshRangeData = nullptr;
     ThrowIfFailed(m_meshRangeBuffer->Map(0, &readRange, reinterpret_cast<void**>(&meshRangeData)));
-    memcpy(meshRangeData, m_sceneMeshRanges.data(), meshRangeBufferSize);
+    memcpy(meshRangeData, meshHeaders.data(), meshHeaderBytes);
+    if (!primitiveBases.empty())
+    {
+        memcpy(meshRangeData + meshHeaderBytes, primitiveBases.data(), primitiveBases.size() * sizeof(UINT));
+    }
     m_meshRangeBuffer->Unmap(0, nullptr);
 
     m_pathTracingVertexBuffer.Reset();
@@ -4093,7 +4390,10 @@ void RtPbrSurveyEngine::CreateSceneTextureResources(std::vector<ComPtr<ID3D12Res
     m_sceneTextureCount = static_cast<UINT>(mesh.textures.size());
     const UINT semanticFallbackBaseIndex = m_sceneTextureCount;
     const UINT textureResourceCount = m_sceneTextureCount + Engine::kTextureSemanticCount;
-    assert(textureResourceCount <= kTextureDescriptorCapacity);
+    if (textureResourceCount > kTextureDescriptorCapacity)
+    {
+        throw std::out_of_range("Scene textures exceed the texture descriptor capacity.");
+    }
 
     // [0, m_sceneTextureCount)              : Scene textures (from glTF)
     // [m_sceneTextureCount, textureResourceCount) : Semantic fallback (5 types)
@@ -4271,6 +4571,19 @@ void RtPbrSurveyEngine::CreateSceneMaterialResources()
                 m.emissiveFactor[2] = gltfMaterial.emissiveFactor.z;
                 m.normalTextureScale = gltfMaterial.normalTextureScale;
                 m.alphaCutoff = gltfMaterial.alphaCutoff;
+                if (gltfMaterial.specularGlossiness)
+                {
+                    m.flags |= Engine::kMaterialFlagSpecularGlossiness;
+                    m.specularFactor[0] = gltfMaterial.specularFactor.x;
+                    m.specularFactor[1] = gltfMaterial.specularFactor.y;
+                    m.specularFactor[2] = gltfMaterial.specularFactor.z;
+                    m.glossinessFactor = gltfMaterial.glossinessFactor;
+                    if (gltfMaterial.specularGlossinessTexIndex >= 0)
+                    {
+                        m.specularGlossinessTexIndex =
+                            resolveTextureIndex(gltfMaterial.specularGlossinessTexIndex, Engine::TextureSemantic::BaseColor);
+                    }
+                }
                 if (gltfMaterial.volumeTransmission)
                 {
                     m.flags |= Engine::kMaterialFlagVolumeTransmission;
@@ -4314,7 +4627,57 @@ void RtPbrSurveyEngine::CreateSceneMaterialResources()
         m_materialData.push_back(m);
     }
 
-    m_materialBuffer.Create(m_graphicsDevice.Device(), m_descriptorHeapAllocator, m_materialData);
+    ResolveEmissiveOverrides();
+    m_materialBuffer.Create(m_graphicsDevice.Device(), m_descriptorHeapAllocator, m_materialData,
+                            m_lightingParams.emissiveMultiplier, m_resolvedEmissiveOverrides);
+}
+
+void RtPbrSurveyEngine::ResolveEmissiveOverrides()
+{
+    m_resolvedEmissiveOverrides.clear();
+    const Engine::SceneMesh* mesh = m_scene.mesh;
+    if (mesh == nullptr || m_lightingParams.emissiveOverrides.empty())
+    {
+        return;
+    }
+    const auto findMaterialIndex = [&mesh](const std::string& name) -> int
+    {
+        const size_t count = (std::min)(mesh->materialNames.size(), mesh->materials.size());
+        for (size_t index = 0; index < count; ++index)
+        {
+            if (mesh->materialNames[index] == name)
+            {
+                return static_cast<int>(index);
+            }
+        }
+        return -1;
+    };
+    for (const LightingParams::EmissiveOverride& emissiveOverride : m_lightingParams.emissiveOverrides)
+    {
+        const int materialIndex = findMaterialIndex(emissiveOverride.materialName);
+        if (materialIndex < 0 || materialIndex >= static_cast<int>(m_materialData.size()))
+        {
+            continue;
+        }
+        int textureMaterialIndex = materialIndex;
+        if (!emissiveOverride.emissiveTextureFromMaterial.empty())
+        {
+            const int donorIndex = findMaterialIndex(emissiveOverride.emissiveTextureFromMaterial);
+            if (donorIndex >= 0 && donorIndex < static_cast<int>(m_materialData.size()))
+            {
+                textureMaterialIndex = donorIndex;
+            }
+        }
+        Engine::EmissiveMaterialOverride resolved;
+        resolved.materialIndex = static_cast<uint32_t>(materialIndex);
+        resolved.emissiveFactor[0] = emissiveOverride.emissiveFactor[0];
+        resolved.emissiveFactor[1] = emissiveOverride.emissiveFactor[1];
+        resolved.emissiveFactor[2] = emissiveOverride.emissiveFactor[2];
+        resolved.emissiveScale = emissiveOverride.emissiveScale;
+        resolved.emissiveTexIndex = m_materialData[textureMaterialIndex].emissiveTexIndex;
+        resolved.emissiveSceneTexIndex = mesh->materials[textureMaterialIndex].emissiveTexIndex;
+        m_resolvedEmissiveOverrides.push_back(resolved);
+    }
 }
 
 void RtPbrSurveyEngine::UpdateEmissiveTriangleBuffer()
@@ -4331,9 +4694,27 @@ void RtPbrSurveyEngine::UpdateEmissiveTriangleBuffer()
             effectiveMaterials[index].emissiveScale = 0.0f;
             continue;
         }
-        effectiveMaterials[index].emissiveScale = m_materialData[index].emissiveScale;
+        effectiveMaterials[index].emissiveScale =
+            m_materialData[index].emissiveScale * m_lightingParams.emissiveMultiplier;
         effectiveMaterials[index].emissiveFactor = {m_materialData[index].emissiveFactor[0],
             m_materialData[index].emissiveFactor[1], m_materialData[index].emissiveFactor[2]};
+    }
+    // Keep the sampling table consistent with the material buffer: the same
+    // resolved overrides, including the borrowed emissive texture the table
+    // requires before a material can emit at all.
+    for (const Engine::EmissiveMaterialOverride& emissiveOverride : m_resolvedEmissiveOverrides)
+    {
+        if (emissiveOverride.materialIndex >= effectiveMaterials.size() ||
+            emissiveOverride.materialIndex >= m_materialData.size() ||
+            (m_materialData[emissiveOverride.materialIndex].flags & Engine::kMaterialFlagUnlit) != 0)
+        {
+            continue;
+        }
+        Engine::SceneMaterial& material = effectiveMaterials[emissiveOverride.materialIndex];
+        material.emissiveScale = emissiveOverride.emissiveScale * m_lightingParams.emissiveMultiplier;
+        material.emissiveFactor = {emissiveOverride.emissiveFactor[0], emissiveOverride.emissiveFactor[1],
+            emissiveOverride.emissiveFactor[2]};
+        material.emissiveTexIndex = emissiveOverride.emissiveSceneTexIndex;
     }
     bool changed = m_emissiveTriangleVersion == 0 || mesh != m_emissiveSourceMesh ||
         instanceCount != m_emissiveSourceInstances.size() ||
@@ -4483,8 +4864,9 @@ void RtPbrSurveyEngine::BuildAccelerationStructures()
         m_vertexBuffer.Get(),
         m_indexBuffer.Get(),
         m_vertexCountPerInstance,
-        m_accelerationStructureGeometries,
+        m_accelerationStructureMeshes,
         m_scene.instances.data(),
+        m_materialData,
         instanceCount,
         m_frameResources[m_currentFrameIndex].tlasInstanceBuffer.Get(),
         m_descriptorHeapAllocator);
@@ -4515,8 +4897,9 @@ void RtPbrSurveyEngine::RebuildAccelerationStructures()
     const bool recorded = m_accelerationStructures.RebuildTlas(
         m_graphicsDevice.Device(),
         m_commandList.Get(),
-        m_accelerationStructureGeometries,
+        m_accelerationStructureMeshes,
         m_scene.instances.data(),
+        m_materialData,
         instanceCount,
         m_frameResources[m_currentFrameIndex].tlasInstanceBuffer.Get());
     if (recorded && m_renderingPath == RenderingPath::PathTracing &&
@@ -4554,7 +4937,7 @@ void RtPbrSurveyEngine::ReleaseSceneResources()
     m_vertexBufferView = {};
     m_indexBufferView = {};
     m_sceneMeshRanges.clear();
-    m_accelerationStructureGeometries.clear();
+    m_accelerationStructureMeshes.clear();
     m_sceneGeometryDraws.clear();
 
     m_vertexCountPerInstance = 0;
@@ -4906,10 +5289,13 @@ void RtPbrSurveyEngine::CreateGBuffer()
         m_pathTracingAccumulationUav = m_descriptorHeapAllocator.AllocWithHandle();
         m_pathTracingSceneColorSrv = m_descriptorHeapAllocator.AllocWithHandle();
         m_pathTracingSceneColorUav = m_descriptorHeapAllocator.AllocWithHandle();
+        // The full PT shader binds a static table that includes optional guides.
+        // Keep its unused slots valid until the render graph allocates their textures.
         for (UINT i = 0; i < PathTracingGuideTextureCount; ++i)
         {
             m_pathTracingGuideTextureSrvs[i] = m_descriptorHeapAllocator.AllocWithHandle();
             m_pathTracingGuideTextureUavs[i] = m_descriptorHeapAllocator.AllocWithHandle();
+            WriteNullPathTracingGuideUav(m_graphicsDevice.Device(), m_pathTracingGuideTextureUavs[i].cpu);
         }
     }
     for (UINT i = 0; i < PathTracingGuideTextureCount - PathTracingGuidePhysicalDiffuse; ++i)
@@ -5266,6 +5652,10 @@ void RtPbrSurveyEngine::RegisterPathTracingResources()
                                ? DXGI_FORMAT_R32G32B32A32_FLOAT
                            : i == PathTracingGuideRrMotion ? DXGI_FORMAT_R32G32_FLOAT
                                                            : DXGI_FORMAT_R32_FLOAT;
+            if (i >= PathTracingGuideRrOutput)
+            {
+                guide.sizeClass = Engine::RenderTextureSizeClass::OutputSize;
+            }
         }
 #endif
         guide.flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
@@ -6279,10 +6669,18 @@ void RtPbrSurveyEngine::RenderFrame(const UiRenderHandler& uiRenderHandler,
         m_activeUiRenderHandler = nullptr;
         ID3D12CommandList* ppCommandLists[] = {m_commandList.Get()};
         trace.Record("execute_begin");
+#ifdef RTPBRSURVEY_RR_CONVERSION_DIAGNOSTICS
+        if (m_ptRrLive)
+            m_ptRrLive->LogEvaluateSubmission("rr.packet.execute.begin");
+#endif
         trace.MarkVerifiedProductionCpu(RtPbrSurvey::RrFenceTrace::ProductionCpuPoint::ExecuteBegin);
         m_graphicsDevice.ExecuteCommandLists(_countof(ppCommandLists), ppCommandLists);
         trace.MarkVerifiedProductionCpu(RtPbrSurvey::RrFenceTrace::ProductionCpuPoint::ExecuteEnd);
         trace.Record("execute_end");
+#ifdef RTPBRSURVEY_RR_CONVERSION_DIAGNOSTICS
+        if (m_ptRrLive)
+            m_ptRrLive->LogEvaluateSubmission("rr.packet.execute.end");
+#endif
 #ifdef RTPBRSURVEY_RR_CONVERSION_DIAGNOSTICS
         const bool submittedRrWork = m_ptRrLive && m_ptRrLive->HasUnsubmittedWork();
         if (m_rrCompletionFence && (usingRrAllocator || submittedRrWork))
@@ -6377,6 +6775,14 @@ void RtPbrSurveyEngine::RenderFrame(const UiRenderHandler& uiRenderHandler,
         presentResult = m_graphicsDevice.Present(m_vSyncEnabled ? 1u : 0u, 0);
     }
 
+    m_lastPresentUsedRr = presentResult == S_OK && presentedRr != 0;
+    if (m_lastPresentUsedRr && presentedRr != m_lastPresentedRrImage)
+    {
+        m_lastPresentedRrImage = presentedRr;
+        ++m_rrImagesPresented;
+    }
+
+    const uint64_t verifiedPresentEndQpc = verifiedPresentQpc ? trace.Now() : 0;
     trace.Record(
         "present_end", presentedRr, m_graphicsDevice.LastPresentInterval(), m_graphicsDevice.LastPresentFlags());
     if (passes != FramePasses::Presentation || presentResult == S_OK)
@@ -6385,7 +6791,8 @@ void RtPbrSurveyEngine::RenderFrame(const UiRenderHandler& uiRenderHandler,
     }
     if (passes == FramePasses::Presentation && presentResult == S_OK)
     {
-        trace.VerifiedPresentation(expectedRrInputId != 0 && presentedRr == expectedRrInputId, verifiedPresentQpc);
+        trace.VerifiedPresentation(expectedRrInputId != 0 && presentedRr == expectedRrInputId,
+                                   verifiedPresentQpc, verifiedPresentEndQpc);
     }
     trace.Record("resource_mode", m_nonblockingFrameAcquisition ? 1 : 0);
     UINT64 submittedFenceValue = MoveToNextFrame();
@@ -6446,6 +6853,176 @@ void RtPbrSurveyEngine::ReadCompletedFrameData(bool verifiedProduction)
 
 }
 
+void RtPbrSurveyEngine::SetParticleSystem(const RtPbrSurvey::ParticleSystemSettings& settings)
+{
+    if (settings == m_particleSettings && !m_particleSettingsDirty)
+    {
+        return;
+    }
+    m_particleSettings = settings;
+    m_particleSettingsDirty = true;
+}
+
+void RtPbrSurveyEngine::SetParticleGpuProducer(ParticleGpuProducer producer)
+{
+    m_particleGpuProducer = std::move(producer);
+    m_particleSettingsDirty = true;
+}
+
+#ifdef RTPBRSURVEY_WATER_SURFACE
+void RtPbrSurveyEngine::SetFluidGpuProducers(FluidStepProducer step, FluidDebugProducer debug)
+{
+    m_fluidStepProducer = std::move(step);
+    m_fluidDebugProducer = std::move(debug);
+    m_fluidSnapshotValid = false;
+    m_fluidDebugValid.fill(false);
+    m_waterDensityDebugValid = false;
+    m_waterMeshDirty = true;
+}
+
+void RtPbrSurveyEngine::SetWaterMeshSettings(const Engine::WaterMeshSettings& settings)
+{
+    if (m_waterMesh.Settings() == settings)
+        return;
+    if (m_waterMesh.HasResources() || m_waterDensityPass.HasBuffers())
+        WaitForGpu();
+    m_waterMesh.SetSettings(settings);
+    m_waterDensityPass.ReleaseBuffers();
+    m_waterMeshDirty = true;
+    m_waterDensityDebugValid = false;
+}
+
+void RtPbrSurveyEngine::SetFluidDebugGlyphs(
+    const std::array<FluidDebugGlyph, FluidDebugGlyphCount>& glyphs, bool depthTest)
+{
+    bool waited = false;
+    for (UINT field = 0; field < glyphs.size(); ++field)
+    {
+        const auto& settings = glyphs[field];
+        auto& pass = m_fluidDebugPasses[field];
+        if (!settings.enabled || !pass.HasBuffers() || pass.Capacity() == settings.capacity)
+            continue;
+
+        if (!waited)
+        {
+            WaitForGpu();
+            waited = true;
+        }
+        pass.CreateBuffers(m_graphicsDevice.Device(), settings.capacity);
+        m_fluidDebugValid[field] = false;
+    }
+    m_fluidDebugGlyphs = glyphs;
+    m_fluidDebugDepthTest = depthTest;
+}
+
+std::optional<UINT> RtPbrSurveyEngine::ReadFluidDebugInstanceCount(UINT field)
+{
+    if (field >= m_fluidDebugPasses.size() || !m_fluidDebugValid[field])
+        return std::nullopt;
+    const auto& pass = m_fluidDebugPasses[field];
+    if (!pass.HasBuffers())
+        return std::nullopt;
+
+    auto* device = m_graphicsDevice.Device();
+    ComPtr<ID3D12CommandAllocator> allocator;
+    ComPtr<ID3D12GraphicsCommandList> commands;
+    ComPtr<ID3D12Resource> readback;
+    ThrowIfFailed(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator)));
+    ThrowIfFailed(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                           allocator.Get(), nullptr, IID_PPV_ARGS(&commands)));
+    const CD3DX12_HEAP_PROPERTIES heap(D3D12_HEAP_TYPE_READBACK);
+    const auto desc = CD3DX12_RESOURCE_DESC::Buffer(sizeof(D3D12_DRAW_ARGUMENTS));
+    ThrowIfFailed(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+        D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&readback)));
+    auto* args = pass.ArgsBuffer();
+    auto barrier = CD3DX12_RESOURCE_BARRIER::Transition(
+        args, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    commands->ResourceBarrier(1, &barrier);
+    commands->CopyResource(readback.Get(), args);
+    barrier = CD3DX12_RESOURCE_BARRIER::Transition(
+        args, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+    commands->ResourceBarrier(1, &barrier);
+    ThrowIfFailed(commands->Close());
+    ID3D12CommandList* lists[] = {commands.Get()};
+    m_graphicsDevice.ExecuteCommandLists(1, lists);
+    WaitForGpu();
+    const D3D12_RANGE range{0, sizeof(D3D12_DRAW_ARGUMENTS)};
+    void* mapped = nullptr;
+    ThrowIfFailed(readback->Map(0, &range, &mapped));
+    const UINT count = static_cast<const D3D12_DRAW_ARGUMENTS*>(mapped)->InstanceCount;
+    const D3D12_RANGE noWrites{0, 0};
+    readback->Unmap(0, &noWrites);
+    return count;
+}
+
+std::optional<Engine::WaterMeshValidation> RtPbrSurveyEngine::ReadWaterMeshValidation()
+{
+    if (!m_waterMesh.Ready())
+        return std::nullopt;
+    auto* device = m_graphicsDevice.Device();
+    ComPtr<ID3D12CommandAllocator> allocator;
+    ComPtr<ID3D12GraphicsCommandList> commands;
+    ComPtr<ID3D12Resource> readback;
+    ThrowIfFailed(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator)));
+    ThrowIfFailed(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                          allocator.Get(), nullptr, IID_PPV_ARGS(&commands)));
+    const UINT64 bytes = m_waterMesh.ValidationBytes();
+    const CD3DX12_HEAP_PROPERTIES heap(D3D12_HEAP_TYPE_READBACK);
+    const auto desc = CD3DX12_RESOURCE_DESC::Buffer(bytes);
+    ThrowIfFailed(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+        D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&readback)));
+    m_waterMesh.RecordValidationCopy(commands.Get(), readback.Get());
+    ThrowIfFailed(commands->Close());
+    ID3D12CommandList* lists[] = {commands.Get()};
+    m_graphicsDevice.ExecuteCommandLists(1, lists);
+    WaitForGpu();
+    const D3D12_RANGE range{0, static_cast<SIZE_T>(bytes)};
+    void* mapped = nullptr;
+    ThrowIfFailed(readback->Map(0, &range, &mapped));
+    const auto stats = m_waterMesh.ValidateReadback(mapped);
+    const D3D12_RANGE noWrites{0, 0};
+    readback->Unmap(0, &noWrites);
+    return stats;
+}
+#endif
+
+void RtPbrSurveyEngine::ApplyPendingParticleSettings()
+{
+    if (!m_particleSettingsDirty)
+    {
+        return;
+    }
+    m_particleSettingsDirty = false;
+#ifdef RTPBRSURVEY_WATER_SURFACE
+    m_fluidSnapshotValid = false;
+#endif
+    if (m_particlePass.HasBuffers())
+    {
+        WaitForGpu();
+    }
+    m_particlePass.ReleaseBuffers();
+    if (!m_particleSettings.enabled || m_particleSettings.capacity == 0)
+    {
+        return;
+    }
+    m_particlePass.CreateBuffers(m_graphicsDevice.Device(), m_particleSettings.capacity);
+    if (m_particleGpuProducer)
+    {
+        return;
+    }
+
+    // Record the initial upload on the engine command list and wait for
+    // it, mirroring ReloadSceneResources. BeginFrame resets the list again
+    // before the frame graph is recorded.
+    ThrowIfFailed(m_commandList->Reset(m_frameResources[m_currentFrameIndex].commandAllocator.Get(), nullptr));
+    ID3D12GraphicsCommandList* commandList = m_commandList.Get();
+    m_particlePass.UploadParticles(commandList, m_particleSettings.particles);
+    ThrowIfFailed(m_commandList->Close());
+    ID3D12CommandList* commandLists[] = {commandList};
+    m_graphicsDevice.CommandQueue()->ExecuteCommandLists(1, commandLists);
+    WaitForGpu();
+}
+
 void RtPbrSurveyEngine::SetSceneViewport(UINT x, UINT y, UINT width, UINT height)
 {
     const Engine::SceneViewport previous = ResolvedSceneViewport();
@@ -6465,6 +7042,15 @@ void RtPbrSurveyEngine::RequestResize(UINT width, UINT height)
     m_pendingResize = true;
     m_pendingResizeWidth = width;
     m_pendingResizeHeight = height;
+}
+
+bool RtPbrSurveyEngine::HasPendingVerifiedRrFrame() const
+{
+#ifdef RTPBRSURVEY_RR_CONVERSION_DIAGNOSTICS
+    return m_rrVerifiedFrameFence != 0;
+#else
+    return false;
+#endif
 }
 
 bool RtPbrSurveyEngine::WaitForVerifiedRrProduction()
@@ -6518,6 +7104,7 @@ void RtPbrSurveyEngine::RunFrame(const UiRenderHandler& uiRenderHandler, bool ad
     // Direct diagnostic callers retain a safe blocking fallback. The normal
     // application loop tests readiness before entering this function.
     AcquireFrameResources(true);
+    ApplyPendingParticleSettings();
     RtPbrSurvey::g_rrFenceTrace.BeginFrame(m_graphicsDevice.CommandQueue());
     if (RtPbrSurvey::g_rrFenceTrace.Capturing())
     {
@@ -6542,8 +7129,8 @@ void RtPbrSurveyEngine::RunFrame(const UiRenderHandler& uiRenderHandler, bool ad
     if (m_ptRrLive)
         m_ptRrLive->Poll(CompletedRrFenceValue(),
                          m_pathTracingReconstructionHistory.Epoch(Engine::PathTracingReconstructionBackend::Rr),
-                         m_pathTracingSettings.rrContinuous && !m_pathTracingRuntimeState.accumulationPaused &&
-                             m_pathTracingFrameAdvance, m_rrEagerProduction);
+                         (m_pathTracingSettings.rrContinuous || m_pathTracingRuntimeState.stepPending) &&
+                             ShouldAdvancePathTracingFrame(), m_rrEagerProduction);
 #endif
 
     UpdateFrame(advanceFrame);
@@ -6560,8 +7147,8 @@ void RtPbrSurveyEngine::RunFrame(const UiRenderHandler& uiRenderHandler, bool ad
         m_pathTracingReconstructionHistory.Epoch(Engine::PathTracingReconstructionBackend::Rr);
     if (m_ptRrLive && rrEpochAfterUpdate != rrEpochBeforeUpdate)
         m_ptRrLive->Poll(CompletedRrFenceValue(), rrEpochAfterUpdate,
-            m_pathTracingSettings.rrContinuous && !m_pathTracingRuntimeState.accumulationPaused && advanceFrame,
-            m_rrEagerProduction);
+            (m_pathTracingSettings.rrContinuous || m_pathTracingRuntimeState.stepPending) &&
+                ShouldAdvancePathTracingFrame(), m_rrEagerProduction);
 #endif
     FramePasses passes = FramePasses::Combined;
 #ifdef RTPBRSURVEY_RR_CONVERSION_DIAGNOSTICS
@@ -6677,9 +7264,10 @@ void RtPbrSurveyEngine::ApplyResize(UINT width, UINT height)
     m_temporalUpscalerSceneColor.Reset();
     m_pathTracingAccumulation.Reset();
     m_pathTracingSceneColor.Reset();
-    for (ComPtr<ID3D12Resource>& resource : m_pathTracingGuideTextures)
+    for (UINT i = 0; i < PathTracingGuideTextureCount; ++i)
     {
-        resource.Reset();
+        m_pathTracingGuideTextures[i].Reset();
+        WriteNullPathTracingGuideUav(m_graphicsDevice.Device(), m_pathTracingGuideTextureUavs[i].cpu);
     }
     for (ComPtr<ID3D12Resource>& resource : m_debugTexturePreviews)
     {
@@ -6814,7 +7402,7 @@ void RtPbrSurveyEngine::DestroyFrameResources()
     // Ensure that the GPU is no longer referencing resources that are about to be
     // cleaned up by the destructor.
     RtPbrSurvey::g_rrCrashLog.Record("shutdown.drain.begin");
-    WaitForGpu();
+    WaitForGpu(true);
     RtPbrSurvey::g_rrCrashLog.Record("shutdown.drain.end");
 
     m_graphicsDevice.CloseFenceEvent();
@@ -7574,7 +8162,9 @@ void RtPbrSurveyEngine::ExecuteClearPass(const RenderPass& pass)
 
 void RtPbrSurveyEngine::ExecutePathTracingHistoryClearPass(const RenderPass& pass)
 {
-    UNREFERENCED_PARAMETER(pass);
+    m_ptGuidesCurrent = false;
+    m_ptNrdOnlyGuidesCurrent = false;
+    m_ptRrDistanceGuidesCurrent = false;
     static constexpr float clearColor[4] = {};
     Engine::RecordPathTracingUavClear(
         m_commandList.Get(),
@@ -7650,7 +8240,6 @@ void RtPbrSurveyEngine::ExecutePathTracingHistoryClearPass(const RenderPass& pas
         L"Path Tracing RR Alternate Output Clear",
 #endif
     };
-    const auto reconstructionPlan = MakePathTracingReconstructionPlan();
     for (UINT i = 0; i < PathTracingGuideTextureCount; ++i)
     {
 #ifdef RTPBRSURVEY_RR_CONVERSION_DIAGNOSTICS
@@ -7659,15 +8248,10 @@ void RtPbrSurveyEngine::ExecutePathTracingHistoryClearPass(const RenderPass& pas
 #else
         const float* guideClear = clearColor;
 #endif
-        if (!m_pathTracingHistoryClearRequired)
-        {
-            const std::string_view name = kPathTracingGuideTextureResourceNames[i];
-            if (name.starts_with("PathTracing.RrOutput"))
-                continue;
-            if ((!reconstructionPlan.runNrd && name.starts_with("PathTracing.Nrd")) ||
-                (!reconstructionPlan.runRrConversion && name.starts_with("PathTracing.Rr")))
-                continue;
-        }
+        const std::string_view name = kPathTracingGuideTextureResourceNames[i];
+        if (std::none_of(pass.writes.begin(), pass.writes.end(),
+                [name](const Engine::ResourceUsage& usage) { return usage.name == name; }))
+            continue;
         Engine::RecordPathTracingUavClear(
             m_commandList.Get(),
             {m_pathTracingGuideTextures[i].Get(),
@@ -7707,26 +8291,90 @@ UINT RtPbrSurveyEngine::GetPathTracingGuideIndex(Engine::PathTracingInputSignal 
     return guides[static_cast<size_t>(signal)];
 }
 
+bool RtPbrSurveyEngine::IsPtGuide(std::string_view name)
+{
+    for (UINT index = 0; index <= PathTracingGuideDenoiserPrimaryPosition; ++index)
+    {
+        if (name == kPathTracingGuideTextureResourceNames[index])
+            return true;
+    }
+    return false;
+}
+
+bool RtPbrSurveyEngine::ShouldWritePtGuides(const Engine::PathTracingReconstructionPlan& plan) const
+{
+    if (plan.backend != Engine::PathTracingReconstructionBackend::Native || plan.diagnosticWork ||
+        m_pathTracingSettings.denoiserDistanceDiagnostics ||
+        m_pathTracingSettings.debugOutput != PathTracingDebugOutput::Radiance)
+        return true;
+
+    for (UINT index = 0; index < kMaxDebugTextureOutputCount; ++index)
+    {
+        if ((m_debugTexturePreviewActiveSlotMask & (1u << index)) != 0 &&
+            IsPtGuide(m_debugTexturePreviewSources[index]))
+            return true;
+    }
+
+    const auto* request = m_screenshotRequestQueue.PeekNextCapture();
+    return request && request->path.extension() == L".ptbuf" && IsPtGuide(request->debugResourceName);
+}
+
+bool RtPbrSurveyEngine::IsPtNrdOnlyGuide(std::string_view name)
+{
+    for (UINT index : {PathTracingGuideStableRadiance,
+                       PathTracingGuideBackgroundRadiance,
+                       PathTracingGuidePhysicalDiffuse,
+                       PathTracingGuidePhysicalSpecular,
+                       PathTracingGuideDenoiserDiffuseDirection,
+                       PathTracingGuideDenoiserSpecularDirection,
+                       PathTracingGuideDenoiserDiffuseDistance})
+    {
+        if (name == kPathTracingGuideTextureResourceNames[index])
+            return true;
+    }
+    return false;
+}
+
+bool RtPbrSurveyEngine::ShouldWritePtNrdOnlyGuides(const Engine::PathTracingReconstructionPlan& plan) const
+{
+    if (plan.backend != Engine::PathTracingReconstructionBackend::Rr || plan.runNrd ||
+        m_pathTracingSettings.reconstructionDiagnostics)
+        return true;
+
+    for (UINT i = 0; i < kMaxDebugTextureOutputCount; ++i)
+    {
+        if ((m_debugTexturePreviewActiveSlotMask & (1u << i)) != 0 &&
+            IsPtNrdOnlyGuide(m_debugTexturePreviewSources[i]))
+            return true;
+    }
+    const auto* request = m_screenshotRequestQueue.PeekNextCapture();
+    return request && request->path.extension() == L".ptbuf" && IsPtNrdOnlyGuide(request->debugResourceName);
+}
+
 Engine::PathTracingInputResources RtPbrSurveyEngine::GetPathTracingReconstructionResources() const
 {
     Engine::PathTracingInputResources resources = {};
     for (size_t i = 0; i < resources.size(); ++i)
     {
-        if (i >= static_cast<size_t>(Engine::PathTracingInputSignal::PrimaryPosition) &&
-            i <= static_cast<size_t>(Engine::PathTracingInputSignal::SpecularDistance) &&
-            !m_pathTracingSettings.denoiserDistanceDiagnostics)
-        {
+        using Signal = Engine::PathTracingInputSignal;
+        const auto signal = static_cast<Signal>(i);
+        const UINT index = GetPathTracingGuideIndex(signal);
+        if (!m_ptNrdOnlyGuidesCurrent && IsPtNrdOnlyGuide(kPathTracingGuideTextureResourceNames[index]))
             continue;
-        }
-        resources[i] =
-            m_pathTracingGuideTextures[GetPathTracingGuideIndex(static_cast<Engine::PathTracingInputSignal>(i))].Get();
+        if (signal >= Signal::PrimaryPosition && signal <= Signal::SpecularDistance &&
+            !m_pathTracingSettings.denoiserDistanceDiagnostics &&
+            !(m_ptRrDistanceGuidesCurrent && (signal == Signal::PrimaryPosition || signal == Signal::SpecularDistance)))
+            continue;
+        resources[i] = m_pathTracingGuideTextures[index].Get();
     }
     return resources;
 }
 
 void RtPbrSurveyEngine::ExecutePathTracingPass(const RenderPass& pass)
 {
-    UNREFERENCED_PARAMETER(pass);
+    m_ptGuidesCurrent = false;
+    m_ptNrdOnlyGuidesCurrent = false;
+    m_ptRrDistanceGuidesCurrent = false;
     if (m_pathTracingPipeline == nullptr || m_frameResources[m_currentFrameIndex].emissiveTriangleBuffer == nullptr ||
         !m_importedVolumeStatus.empty())
     {
@@ -7742,9 +8390,36 @@ void RtPbrSurveyEngine::ExecutePathTracingPass(const RenderPass& pass)
 
     Engine::PathTracingPassDesc passDesc = {};
     passDesc.rootSignature = m_pathTracingRootSignature.Get();
-    passDesc.pipelineState =
-        (m_sceneHasThinTransmission || m_pathTracingSettings.debugOutput == PathTracingDebugOutput::ThinShadowStatus)
-            ? m_pathTracingThinShadowPipeline.Get() : m_pathTracingPipeline.Get();
+    passDesc.waterTlas = m_accelerationStructures.tlas->GetGPUVirtualAddress();
+    passDesc.waterDensity = m_vertexBuffer->GetGPUVirtualAddress();
+    passDesc.waterVertices = passDesc.waterDensity;
+#ifdef RTPBRSURVEY_WATER_SURFACE
+    if (m_waterPathTracingEnabled && m_fluidStepProducer && m_fluidSnapshotValid)
+    {
+        if (m_waterMeshDirty || !m_waterMesh.Ready())
+        {
+            m_waterMesh.Record(m_commandList.Get(), m_particlePass.ParticleBuffer(),
+                [this](const char* name) { m_gpuWorkMeter.SetCheckPoint(m_commandList.Get(), name); });
+            m_waterMeshDirty = false;
+            InvalidatePathTracingHistory(PathTracingResetReason::Scene);
+        }
+        passDesc.waterEnabled = true;
+        passDesc.waterTlas = m_waterMesh.Tlas();
+        passDesc.waterDensity = m_waterMesh.Density();
+        passDesc.waterVertices = m_waterMesh.Vertices();
+    }
+#endif
+    const bool writeGuides = std::any_of(pass.writes.begin(), pass.writes.end(),
+        [](const Engine::ResourceUsage& usage)
+        {
+            return usage.name == kPathTracingGuideTextureResourceNames[PathTracingGuideNormalRoughness];
+        });
+    const bool thinShadows =
+        m_sceneHasThinTransmission || m_pathTracingSettings.debugOutput == PathTracingDebugOutput::ThinShadowStatus;
+    if (writeGuides)
+        passDesc.pipelineState = thinShadows ? m_pathTracingThinShadowPipeline.Get() : m_pathTracingPipeline.Get();
+    else
+        passDesc.pipelineState = thinShadows ? m_pathTracingNativeThinShadowPipeline.Get() : m_pathTracingNativePipeline.Get();
     passDesc.sceneColorUav = m_pathTracingSceneColorUav.gpu;
     passDesc.accumulationUav = m_pathTracingAccumulationUav.gpu;
     passDesc.normalRoughnessUav = m_pathTracingGuideTextureUavs[PathTracingGuideNormalRoughness].gpu;
@@ -7798,16 +8473,35 @@ void RtPbrSurveyEngine::ExecutePathTracingPass(const RenderPass& pass)
     passDesc.directLightingEnabled =
         m_pathTracingSettings.directLightingEnabled && m_lightingParams.directLightEnabled ? 1u : 0u;
     passDesc.shadowEnabled = m_shadowSettings.enabled ? 1u : 0u;
-    passDesc.russianRouletteEnabled = m_pathTracingSettings.russianRouletteEnabled ? 1u : 0u;
+    passDesc.throughputThreshold = m_pathTracingSettings.throughputThreshold;
+    passDesc.russianRouletteMode = m_pathTracingSettings.russianRouletteEnabled
+        ? (m_pathTracingSettings.russianRouletteLuminanceEarly ? 3u :
+           m_pathTracingSettings.russianRouletteRtxgi ? 2u : 1u)
+        : 0u;
     passDesc.samplesPerFrame = m_pathTracingSettings.samplesPerFrame;
     passDesc.pixelCenterPrimary = m_pathTracingSettings.pixelCenterPrimary || IsPtRrFrameJitterEnabled();
     passDesc.thinTransmissionActive = m_sceneHasThinTransmission;
     passDesc.rrTransmissionPrimaryGuide =
         (m_sceneHasThinTransmission || m_sceneHasVolumeTransmission) && CanRunPtRrNative();
     passDesc.alphaMaskActive = m_sceneHasAlphaMask;
+    passDesc.classifiedBinaryShadows = m_pathTracingClassifiedShadows;
     passDesc.volumeTransmissionActive = m_sceneHasVolumeTransmission;
     passDesc.doubleSidedActive = m_sceneHasDoubleSided;
+    passDesc.writeGuides = writeGuides;
+    passDesc.writeNrdOnlyGuides = std::any_of(pass.writes.begin(), pass.writes.end(),
+        [](const Engine::ResourceUsage& usage) { return IsPtNrdOnlyGuide(usage.name); });
+#ifdef RTPBRSURVEY_RR_CONVERSION_DIAGNOSTICS
+    passDesc.rrDistanceGuides = CanRunPtRrNative();
+#endif
     passDesc.denoiserDistanceDiagnostics = m_pathTracingSettings.denoiserDistanceDiagnostics;
+    if (passDesc.waterEnabled)
+    {
+        // The test scene uses a constant environment for secondary rays.
+        // The raster debug scene keeps its IBL disabled.
+        passDesc.environmentEnabled = 1;
+        passDesc.environmentSamplingMode = 1;
+        passDesc.environmentIntensity = 0.5f;
+    }
     passDesc.sampleStartIndex = m_pathTracingRuntimeState.frameSampleIndex;
     passDesc.randomSeed = m_pathTracingSettings.randomSeed;
     passDesc.previousSampleCount =
@@ -7816,6 +8510,9 @@ void RtPbrSurveyEngine::ExecutePathTracingPass(const RenderPass& pass)
     passDesc.width = m_renderWidth;
     passDesc.height = m_renderHeight;
     Engine::RecordPathTracingPass(m_commandList.Get(), passDesc);
+    m_ptGuidesCurrent = writeGuides;
+    m_ptNrdOnlyGuidesCurrent = passDesc.writeNrdOnlyGuides;
+    m_ptRrDistanceGuidesCurrent = passDesc.rrDistanceGuides;
 #if defined(RTPBRSURVEY_NRD_CONVERSION_DIAGNOSTICS) || defined(RTPBRSURVEY_RR_CONVERSION_DIAGNOSTICS)
     Engine::PathTracingReconstructionFrame produced;
     produced.frameId = ++m_pathTracingProductionFrameId;
@@ -7862,7 +8559,8 @@ void RtPbrSurveyEngine::ExecutePathTracingPass(const RenderPass& pass)
                    produced.viewToClip,
                    produced.previousViewProjection};
     }
-    m_pathTracingProduction.Capture(produced, GetPathTracingReconstructionResources());
+    m_pathTracingProduction.Capture(produced,
+        writeGuides ? GetPathTracingReconstructionResources() : Engine::PathTracingInputResources{});
 #endif
     m_pathTracingGeometryToken = m_nrdGeometrySnapshot.Token();
     m_pathTracingPendingSampleCount = passDesc.samplesPerFrame;
@@ -7873,19 +8571,21 @@ void RtPbrSurveyEngine::ExecutePathTracingPass(const RenderPass& pass)
 bool RtPbrSurveyEngine::IsPtRrNativeRequested() const
 {
     return m_renderingPath == RenderingPath::PathTracing &&
-           MakePathTracingReconstructionPlan().backend == Engine::PathTracingReconstructionBackend::Rr &&
+           Engine::EffectivePathTracingBackend(m_pathTracingSettings.reconstructionBackend,
+                                               m_pathTracingSettings.nrdPreview) ==
+               Engine::PathTracingReconstructionBackend::Rr &&
            m_rayReconstructionSettings.enabled && m_rayReconstructionSettings.experimentalNativeEvaluationEnabled;
 }
 
 bool RtPbrSurveyEngine::SupportsPathTracingReconstructionSurfaces() const
 {
-    return !m_sceneHasThinTransmission && !m_sceneHasAlphaMask && !m_sceneHasVolumeTransmission &&
-        m_importedVolumeStatus.empty();
+    return !m_sceneHasVolumeTransmission && m_importedVolumeStatus.empty();
 }
 
 bool RtPbrSurveyEngine::SupportsPtRrSurfaces() const
 {
-    if (m_sceneHasAlphaMask || !m_importedVolumeStatus.empty() ||
+    // PT radiance and RR guides use the same committed hit after alpha testing.
+    if (!m_importedVolumeStatus.empty() ||
         (m_sceneHasThinTransmission && !m_pathTracingSettings.rrThinExperiment))
         return false;
     if (!m_sceneHasVolumeTransmission)
@@ -7914,7 +8614,7 @@ uint64_t RtPbrSurveyEngine::CompletedRrFenceValue() const
 bool RtPbrSurveyEngine::CanUseRrProductionAllocator() const
 {
     if (!m_rrProductionAllocator || !m_sceneResourcesAvailable ||
-        !m_pathTracingFrameAdvance || m_pathTracingRuntimeState.accumulationPaused ||
+        !ShouldAdvancePathTracingFrame() ||
         !m_ptRrLive || !m_ptRrLive->CanCapture() ||
         !CanRunPtRrNative() || !m_rayReconstructionSupport.IsAvailable())
     {
@@ -7961,7 +8661,6 @@ void RtPbrSurveyEngine::ExecutePtRrValidationPass(const RenderPass& pass)
     UNREFERENCED_PARAMETER(pass);
 #ifdef RTPBRSURVEY_RR_CONVERSION_DIAGNOSTICS
     if (!SupportsPtRrSurfaces() || m_rrConversionHostGate != 0 ||
-        !m_pathTracingSettings.denoiserDistanceDiagnostics ||
         m_pathTracingSettings.debugOutput != PathTracingDebugOutput::Radiance)
         return;
     const auto& frame = m_pathTracingProduction.Inputs().frame;
@@ -7972,8 +8671,10 @@ void RtPbrSurveyEngine::ExecutePtRrValidationPass(const RenderPass& pass)
     key.sampleStartIndex = frame.sampleStartIndex;
     key.samplesPerFrame = frame.samplesPerFrame;
     key.jitterPixels = frame.jitterPixels;
-    key.renderWidth = key.outputWidth = frame.renderWidth;
-    key.renderHeight = key.outputHeight = frame.renderHeight;
+    key.renderWidth = frame.renderWidth;
+    key.renderHeight = frame.renderHeight;
+    key.outputWidth = frame.outputWidth;
+    key.outputHeight = frame.outputHeight;
     XMFLOAT4X4 view, projection, combined;
     memcpy(&view, frame.worldToView.data(), sizeof(view));
     memcpy(&projection, frame.viewToClip.data(), sizeof(projection));
@@ -8005,6 +8706,7 @@ void RtPbrSurveyEngine::ExecutePtRrValidationPass(const RenderPass& pass)
     m_ptRrLive->RecordInput(m_commandList.Get(),
                             m_pathTracingGuideTextureSrvs[PathTracingGuideRrStatus].gpu,
                             key,
+                            m_ptRrRenderQuality,
                             constants,
                             inputs,
                             m_pathTracingGuideTextures[PathTracingGuideRrOutput + slot].Get(),
@@ -8296,6 +8998,70 @@ void RtPbrSurveyEngine::ExecuteNrdCompositionPass(const RenderPass& pass)
     m_nrdComposedOutputValid =
         m_nrdFailureReason.empty() && m_pathTracingSampleCommitPending && m_nrdLastDispatchCount > 0;
 #endif
+}
+
+Engine::SvgfDenoiserInputs RtPbrSurveyEngine::MakeSvgfDenoiserInputs() const
+{
+    Engine::SvgfDenoiserInputs inputs;
+    inputs.currentRadiance = m_pathTracingGuideTextures[PathTracingGuideCurrentFrameRadiance].Get();
+    inputs.normalRoughness = m_pathTracingGuideTextures[PathTracingGuideNormalRoughness].Get();
+    inputs.viewZ = m_pathTracingGuideTextures[PathTracingGuideViewZ].Get();
+    inputs.motionVectors = m_pathTracingGuideTextures[PathTracingGuideMotionVectors].Get();
+    inputs.sceneColor = m_pathTracingSceneColor.Get();
+    return inputs;
+}
+
+Engine::SvgfDenoiserSettings RtPbrSurveyEngine::MakeSvgfDenoiserSettings() const
+{
+    Engine::SvgfDenoiserSettings settings;
+    settings.historyCap = static_cast<UINT>(m_pathTracingSettings.svgfHistoryCap);
+    settings.iterations = static_cast<UINT>(m_pathTracingSettings.svgfIterations);
+    settings.sigmaLuminance = m_pathTracingSettings.svgfSigmaLuminance;
+    return settings;
+}
+
+void RtPbrSurveyEngine::RestoreDescriptorHeapAfterSvgf()
+{
+    // The SVGF pass binds its own descriptor heap and compute root
+    // signature; restore the engine heap for subsequent passes.
+    ID3D12DescriptorHeap* heaps[] = {m_heap.Get()};
+    m_commandList->SetDescriptorHeaps(1, heaps);
+    m_commandList->SetGraphicsRootSignature(m_rootSignature.Get());
+}
+
+void RtPbrSurveyEngine::ExecuteSvgfTemporalPass(const RenderPass& pass)
+{
+    UNREFERENCED_PARAMETER(pass);
+    const bool reset = m_pathTracingReconstructionHistory.ResetRequired(
+        Engine::PathTracingReconstructionBackend::Svgf);
+    const bool recorded = m_svgfDenoiser.RecordTemporal(m_commandList.Get(),
+                                                        MakeSvgfDenoiserInputs(),
+                                                        m_renderWidth,
+                                                        m_renderHeight,
+                                                        reset,
+                                                        MakeSvgfDenoiserSettings());
+    RestoreDescriptorHeapAfterSvgf();
+    if (recorded)
+    {
+        m_pathTracingReconstructionHistory.AcknowledgeReset(Engine::PathTracingReconstructionBackend::Svgf);
+    }
+    else
+    {
+        m_svgfOutputValid = false;
+    }
+}
+
+void RtPbrSurveyEngine::ExecuteSvgfAtrousPass(const RenderPass& pass)
+{
+    UNREFERENCED_PARAMETER(pass);
+    const bool recorded =
+        m_svgfDenoiser.RecordAtrous(m_commandList.Get(), MakeSvgfDenoiserInputs(), MakeSvgfDenoiserSettings());
+    RestoreDescriptorHeapAfterSvgf();
+    m_svgfOutputValid = recorded;
+    if (recorded)
+    {
+        ++m_svgfHistoryFrameCount;
+    }
 }
 
 void RtPbrSurveyEngine::ExecuteDepthPrePass(const RenderPass& pass)
@@ -8664,6 +9430,21 @@ void RtPbrSurveyEngine::ExecuteTemporalUpscalerPass(const RenderPass& pass)
 
 void RtPbrSurveyEngine::ExecuteDebugTexturePreviewPass(const RenderPass& pass)
 {
+    if (!pass.reads.empty())
+    {
+        const std::string_view source = pass.reads.front().name;
+        if ((!m_ptGuidesCurrent && IsPtGuide(source)) ||
+            (!m_ptNrdOnlyGuidesCurrent && IsPtNrdOnlyGuide(source)))
+        {
+            static constexpr float unavailable[4] = {};
+            for (RtvKey rtv : pass.renderTargets.rtvs)
+            {
+                m_commandList->ClearRenderTargetView(
+                    m_renderGraphRuntime.Bindings().ResolveRtv(rtv), unavailable, 0, nullptr);
+            }
+            return;
+        }
+    }
     ID3D12Resource* output = !pass.writes.empty()
         ? m_renderGraphRuntime.Resources().Resolve(pass.writes.front().name)
         : nullptr;
@@ -8742,18 +9523,8 @@ void RtPbrSurveyEngine::ExecuteShadowMaskDebugPass(const RenderPass& pass)
     Engine::RecordShadowMaskDebugPass(m_commandList.Get());
 }
 
-void RtPbrSurveyEngine::ExecuteProceduralGridPass(const RenderPass&)
-{
-    const Engine::SceneViewport viewport = ResolvedSceneViewport();
-    m_proceduralGridPass.RecordDraw(m_commandList.Get(), m_constantBufferData.viewProjection,
-                                   viewport.width, viewport.height, m_proceduralGridSettings);
-    m_commandList->SetGraphicsRootSignature(m_rootSignature.Get());
-}
-
 void RtPbrSurveyEngine::ExecuteDebugLinePass(const RenderPass& pass)
 {
-    UNREFERENCED_PARAMETER(pass);
-
     UpdateDebugLines();
     static size_t lastDepthTestedVertexCount = static_cast<size_t>(-1);
     static size_t lastOverlayVertexCount = static_cast<size_t>(-1);
@@ -8778,9 +9549,203 @@ void RtPbrSurveyEngine::ExecuteDebugLinePass(const RenderPass& pass)
         return;
     }
 
-    m_debugLinePass.UpdateLines(m_debugLineVertices.depthTested, m_debugLineVertices.overlay, m_commandList.Get());
+    m_debugLinePass.UpdateLines(m_debugLineVertices.depthTested, m_debugLineVertices.overlay, m_currentFrameIndex);
+    const bool presentation =
+        std::wstring_view(pass.name) == L"DebugLinePresentationPass";
     m_debugLinePass.RecordDraw(m_commandList.Get(),
-                                m_frameResources[m_currentFrameIndex].cameraCB.buffer->GetGPUVirtualAddress());
+                               m_frameResources[m_currentFrameIndex].cameraCB.buffer->GetGPUVirtualAddress(),
+                               presentation, presentation && IsHdr10OutputActive() ? m_toneMapPass.settings.paperWhiteNits / 10000.0f : 0.0f);
+    m_commandList->SetGraphicsRootSignature(m_rootSignature.Get());
+}
+
+void RtPbrSurveyEngine::ExecuteParticlePass(const RenderPass& pass)
+{
+    UNREFERENCED_PARAMETER(pass);
+
+    if (!m_particlePass.HasBuffers())
+    {
+        return;
+    }
+    // Reuse the frame's uploaded camera constants (already transposed for
+    // HLSL, including temporal jitter) and derive the billboard axes from
+    // the view matrix columns.
+    DirectX::XMFLOAT4X4 view;
+    DirectX::XMStoreFloat4x4(&view, Engine::CreateCameraViewMatrix(m_scene.camera));
+    Engine::ParticleDrawDesc drawDesc;
+    drawDesc.viewProjection = m_constantBufferData.viewProjection;
+    drawDesc.cameraRight = {view.m[0][0], view.m[1][0], view.m[2][0]};
+    drawDesc.cameraUp = {view.m[0][1], view.m[1][1], view.m[2][1]};
+    drawDesc.cameraPosition = m_constantBufferData.cameraPosition;
+    drawDesc.blendMode = m_particleSettings.blendMode;
+    drawDesc.arrows = m_particleArrows;
+    drawDesc.cells = m_particleCells;
+    drawDesc.depthTest = !m_particleArrows || m_particleArrowDepthTest;
+    drawDesc.arrowWidth = m_particleArrowWidth;
+    drawDesc.arrowLengthScale = m_particleArrowLengthScale;
+    drawDesc.arrowMaxLength = m_particleArrowMaxLength;
+    const auto viewport = ResolvedSceneViewport();
+    drawDesc.viewportSize = {static_cast<float>(viewport.width), static_cast<float>(viewport.height)};
+    if (m_particleGpuProducer
+#ifdef RTPBRSURVEY_WATER_SURFACE
+        && !m_fluidStepProducer
+#endif
+        )
+    {
+        m_particlePass.PrepareForExternalWrite(m_commandList.Get());
+        m_particleGpuProducer(*m_commandList.Get(), *m_particlePass.ParticleBuffer(), *m_particlePass.ArgsBuffer(),
+                              m_particlePass.Capacity());
+    }
+#ifdef RTPBRSURVEY_WATER_SURFACE
+    if (m_waterSurfaceEnabled && m_fluidSnapshotValid && m_renderingPath == RenderingPath::Deferred)
+    {
+        if (!m_waterSurface.Matches(m_depthStencil.Get(), m_lightPassRenderTarget.Get()))
+        {
+            WaitForGpu();
+            m_waterSurface.Resize(m_depthStencil.Get(), m_lightPassRenderTarget.Get());
+        }
+        m_particlePass.PrepareForIndirectDraw(m_commandList.Get());
+        const auto& water = m_waterMesh.Settings();
+        m_waterSurface.Record(m_commandList.Get(), drawDesc, m_constantBufferData.invViewProjection,
+            m_particlePass, water.splatRadius, water.extent, water.offset, [this](const char* name) { m_gpuWorkMeter.SetCheckPoint(m_commandList.Get(), name); });
+    }
+    else
+#endif
+    {
+        m_particlePass.RecordDraw(m_commandList.Get(), drawDesc);
+    }
+    ID3D12DescriptorHeap* heaps[] = {m_heap.Get()};
+    m_commandList->SetDescriptorHeaps(_countof(heaps), heaps);
+    m_commandList->SetGraphicsRootSignature(m_rootSignature.Get());
+}
+
+#ifdef RTPBRSURVEY_WATER_SURFACE
+void RtPbrSurveyEngine::ExecuteFluidSimulationPass(const RenderPass& pass)
+{
+    UNREFERENCED_PARAMETER(pass);
+    if (!m_fluidStepProducer)
+        return;
+    if (m_fluidStepProducer(*m_commandList.Get()))
+    {
+        m_fluidSnapshotValid = false;
+        m_fluidDebugValid.fill(false);
+        m_waterDensityDebugValid = false;
+        m_waterMeshDirty = true;
+    }
+    const bool needSnapshot = m_waterSurfaceEnabled || m_waterPathTracingEnabled ||
+        (m_waterDensityDebug.enabled && m_waterDensityDebug.showNodes && SupportsFluidDebugPresentation());
+    if (needSnapshot && !m_fluidSnapshotValid && m_particleGpuProducer && m_particlePass.HasBuffers())
+    {
+        m_particlePass.PrepareForExternalWrite(m_commandList.Get());
+        m_particleGpuProducer(*m_commandList.Get(), *m_particlePass.ParticleBuffer(), *m_particlePass.ArgsBuffer(),
+                              m_particlePass.Capacity());
+        m_particlePass.PrepareForIndirectDraw(m_commandList.Get());
+        m_fluidSnapshotValid = true;
+    }
+}
+
+void RtPbrSurveyEngine::ExecuteFluidDebugPresentationPass(const RenderPass& pass)
+{
+    UNREFERENCED_PARAMETER(pass);
+    const auto viewport = ResolvedSceneViewport();
+    DirectX::XMFLOAT4X4 view;
+    DirectX::XMStoreFloat4x4(&view, Engine::CreateCameraViewMatrix(m_scene.camera));
+    auto cameraDraw = [&](Engine::ParticleDrawDesc draw)
+    {
+        draw.viewProjection = m_constantBufferData.viewProjection;
+        draw.cameraRight = {view.m[0][0], view.m[1][0], view.m[2][0]};
+        draw.cameraUp = {view.m[0][1], view.m[1][1], view.m[2][1]};
+        draw.cameraPosition = m_constantBufferData.cameraPosition;
+        draw.viewportSize = {static_cast<float>(viewport.width), static_cast<float>(viewport.height)};
+        draw.presentation = true;
+        draw.depthTest = m_fluidDebugDepthTest;
+        draw.hdrWhiteScale = IsHdr10OutputActive() ? m_toneMapPass.settings.paperWhiteNits / 10000.0f : 0.0f;
+        return draw;
+    };
+    const auto defaultDraw = cameraDraw({});
+    auto checkpoint = [this](const char* name) { m_gpuWorkMeter.SetCheckPoint(m_commandList.Get(), name); };
+    static constexpr const char* exportNames[] = {"Fluid particle export", "Fluid grid velocity export",
+        "Fluid pressure export", "Fluid divergence export", "Fluid liquid cell export", "Fluid particle velocity export",
+        "Fluid solid cell export", "Fluid solid distance export", "Fluid boundary speed export"};
+    static constexpr const char* drawNames[] = {"Fluid particle draw", "Fluid grid velocity draw",
+        "Fluid pressure draw", "Fluid divergence draw", "Fluid liquid cell draw", "Fluid particle velocity draw",
+        "Fluid solid cell draw", "Fluid solid distance draw", "Fluid boundary speed draw"};
+    // Draw filled cells first, then scalar and particle glyphs, then vectors for readability.
+    static constexpr UINT order[] = {4, 6, 2, 3, 7, 8, 0, 1, 5};
+    static_assert(std::size(exportNames) == FluidDebugGlyphCount);
+    static_assert(std::size(drawNames) == FluidDebugGlyphCount);
+    static_assert(std::size(order) == FluidDebugGlyphCount);
+    for (UINT field : order)
+    {
+        const auto& settings = m_fluidDebugGlyphs[field];
+        if (!settings.enabled || settings.capacity == 0 || !m_fluidDebugProducer)
+            continue;
+        auto& glyph = m_fluidDebugPasses[field];
+        if (!glyph.HasBuffers())
+        {
+            const auto vs = LoadShaderBytecode(L"shaders_Particle_VSMain.cso");
+            const auto ps = LoadShaderBytecode(L"shaders_Particle_PSMain.cso");
+            glyph.Create(m_graphicsDevice.Device(), {vs.data, vs.size}, {ps.data, ps.size}, m_backBufferFormat);
+            glyph.CreateBuffers(m_graphicsDevice.Device(), settings.capacity);
+        }
+        if (!m_fluidDebugValid[field] || m_fluidDebugVersions[field] != settings.dataVersion)
+        {
+            glyph.PrepareForExternalWrite(m_commandList.Get());
+            m_fluidDebugProducer(field, *m_commandList.Get(), *glyph.ParticleBuffer(), *glyph.ArgsBuffer(), glyph.Capacity());
+            m_fluidDebugValid[field] = true;
+            m_fluidDebugVersions[field] = settings.dataVersion;
+            checkpoint(exportNames[field]);
+        }
+        glyph.RecordDraw(m_commandList.Get(), cameraDraw(settings.draw));
+        checkpoint(drawNames[field]);
+    }
+    if (m_waterDensityDebug.enabled && m_waterDensityDebug.showNodes && m_fluidSnapshotValid)
+    {
+        if (!m_waterDensityPass.HasBuffers())
+            m_waterDensityPass.CreateBuffers(m_graphicsDevice.Device(), m_waterMesh.DensityNodeCount());
+        if (m_waterMeshDirty || !m_waterMesh.DensityReady())
+        {
+            m_waterMesh.RecordDensity(m_commandList.Get(), m_particlePass.ParticleBuffer(), checkpoint);
+            m_waterMeshDirty = false;
+            m_waterDensityDebugValid = false;
+        }
+        if (!m_waterDensityDebugValid || m_waterDensityCache != m_waterDensityDebug)
+        {
+            m_waterDensityPass.PrepareForExternalWrite(m_commandList.Get());
+            m_waterMesh.RecordDebugNodes(m_commandList.Get(), m_waterDensityPass.ParticleBuffer(),
+                m_waterDensityPass.ArgsBuffer(), m_waterDensityPass.Capacity(), m_waterDensityDebug);
+            m_waterDensityDebugValid = true;
+            m_waterDensityCache = m_waterDensityDebug;
+            checkpoint("Water density debug export");
+        }
+        m_waterDensityPass.RecordDraw(m_commandList.Get(), defaultDraw);
+        checkpoint("Water density debug markers");
+    }
+    if (m_proceduralGridSettings.enabled)
+    {
+        m_proceduralGridPass.RecordDraw(m_commandList.Get(), defaultDraw.viewProjection,
+            viewport.width, viewport.height, m_proceduralGridSettings, true, m_fluidDebugDepthTest, defaultDraw.hdrWhiteScale);
+        checkpoint("Fluid PIC grid draw");
+    }
+    if (m_waterDensityGrid.enabled)
+    {
+        m_proceduralGridPass.RecordDraw(m_commandList.Get(), defaultDraw.viewProjection,
+            viewport.width, viewport.height, m_waterDensityGrid, true, m_fluidDebugDepthTest, defaultDraw.hdrWhiteScale);
+        checkpoint("Water density debug grid");
+    }
+    ID3D12DescriptorHeap* heaps[] = {m_heap.Get()};
+    m_commandList->SetDescriptorHeaps(_countof(heaps), heaps);
+    m_commandList->SetGraphicsRootSignature(m_rootSignature.Get());
+}
+#endif
+
+void RtPbrSurveyEngine::ExecuteProceduralGridPass(const RenderPass& pass)
+{
+    UNREFERENCED_PARAMETER(pass);
+
+    const Engine::SceneViewport viewport = ResolvedSceneViewport();
+    m_proceduralGridPass.RecordDraw(
+        m_commandList.Get(), m_constantBufferData.viewProjection, viewport.width, viewport.height,
+        m_proceduralGridSettings);
     m_commandList->SetGraphicsRootSignature(m_rootSignature.Get());
 }
 
@@ -8825,6 +9790,7 @@ void RtPbrSurveyEngine::ExecuteScreenshotPass(const RenderPass& pass)
         ID3D12Resource* source = nullptr;
         bool hdr10 = false;
         float paperWhiteNits = 300.0f;
+        bool normalizeAccumulation = false;
         std::string diagnosticSource;
         D3D12_RESOURCE_STATES diagnosticRestoreState = D3D12_RESOURCE_STATE_COMMON;
         if (capture.request.path.extension() == L".ptbuf")
@@ -8852,6 +9818,9 @@ void RtPbrSurveyEngine::ExecuteScreenshotPass(const RenderPass& pass)
                 if (m_renderingPath == RenderingPath::PathTracing &&
                     capture.request.debugResourceName == kPathTracingGuideTextureResourceNames[index])
                 {
+                    if ((!m_ptGuidesCurrent && IsPtGuide(capture.request.debugResourceName)) ||
+                        (!m_ptNrdOnlyGuidesCurrent && IsPtNrdOnlyGuide(capture.request.debugResourceName)))
+                        throw std::runtime_error("Requested PT guide was not written. Resume path tracing to capture it.");
                     source = m_pathTracingGuideTextures[index].Get();
                     diagnosticSource = kPathTracingGuideTextureResourceNames[index];
                     break;
@@ -8909,16 +9878,22 @@ void RtPbrSurveyEngine::ExecuteScreenshotPass(const RenderPass& pass)
                 break;
 
             case RtPbrSurvey::ScreenshotCaptureSource::PreToneMapSceneColor:
+            {
                 if (capture.request.outputFormat != RtPbrSurvey::ScreenshotOutputFormat::Exr)
                 {
                     throw std::invalid_argument("Pre-tone-map screenshot capture supports EXR only.");
                 }
-                if (m_renderingPath == RenderingPath::PathTracing || m_lightPassRenderTarget == nullptr)
+                const PreToneMapCaptureSource captureSource = m_resolveNrdScreenshotSourceAtExecution
+                    ? ResolvePreToneMapCaptureSource()
+                    : m_screenshotPreToneMapSource;
+                source = captureSource.resource;
+                normalizeAccumulation = captureSource.normalizeAccumulation;
+                if (source == nullptr)
                 {
                     throw std::runtime_error("Pre-tone-map scene color is unavailable for the active rendering path.");
                 }
-                source = m_lightPassRenderTarget.Get();
                 break;
+            }
             }
         }
 
@@ -8933,6 +9908,7 @@ void RtPbrSurveyEngine::ExecuteScreenshotPass(const RenderPass& pass)
                                         source,
                                         hdr10,
                                         paperWhiteNits,
+                                        normalizeAccumulation,
                                         capture.request.region,
                                         capture.readback);
         if (mp4)
@@ -8964,6 +9940,9 @@ void RtPbrSurveyEngine::ExecuteScreenshotPass(const RenderPass& pass)
                 {"primarySampling", IsPtRrFrameJitterEnabled() ? "frame-jitter" :
                                         m_pathTracingSettings.pixelCenterPrimary ? "pixel-center" : "random-per-pixel"},
                 {"denoiserDistanceDiagnostics", m_pathTracingSettings.denoiserDistanceDiagnostics},
+                {"rrDistanceGuidesProduced", m_ptRrDistanceGuidesCurrent},
+                {"pathTracingGuidesProduced", m_ptGuidesCurrent},
+                {"nrdOnlyGuidesProduced", m_ptNrdOnlyGuidesCurrent},
                 {"thinTransmissionActive", m_sceneHasThinTransmission},
                 {"alphaMaskActive", m_sceneHasAlphaMask},
                 {"volumeTransmissionActive", m_sceneHasVolumeTransmission},
@@ -9836,19 +10815,39 @@ void RtPbrSurveyEngine::EndFrame()
 }
 
 // Wait for pending GPU work to complete.
-void RtPbrSurveyEngine::WaitForGpu()
+void RtPbrSurveyEngine::WaitForGpu(bool logShutdownDrain)
 {
+    auto& crashLog = RtPbrSurvey::g_rrCrashLog;
+    const bool recordDrain = logShutdownDrain && crashLog.IsOpen();
+    if (recordDrain)
+        crashLog.Record("shutdown.drain.acquire.begin");
     AcquireFrameResources(true);
+    const UINT64 fenceValue = m_frameResources[m_currentFrameIndex].fenceValue;
+    if (recordDrain)
+    {
+#ifdef RTPBRSURVEY_RR_CONVERSION_DIAGNOSTICS
+        if (m_rrCompletionFence)
+        {
+            crashLog.Record("shutdown.drain.rr_fence", m_rrVerifiedFrameFence, m_rrCompletionFenceValue,
+                            CompletedRrFenceValue());
+        }
+#endif
+        crashLog.Record("shutdown.drain.signal.begin", fenceValue, m_graphicsDevice.CompletedFenceValue());
+    }
     PIXBeginEvent(3, L"WaitForGpu");
 
     // Schedule a Signal command in the queue.
-    m_graphicsDevice.SignalFence(m_frameResources[m_currentFrameIndex].fenceValue);
+    m_graphicsDevice.SignalFence(fenceValue);
+    if (recordDrain)
+        crashLog.Record("shutdown.drain.wait.begin", fenceValue, m_graphicsDevice.CompletedFenceValue());
 
     // Wait until the fence has been processed.
     {
         RtPbrSurvey::ScopedRendererCpuPhase timing(m_cpuFrameTimer, RtPbrSurvey::RendererCpuPhase::GpuWait);
-        m_graphicsDevice.WaitForFenceValue(m_frameResources[m_currentFrameIndex].fenceValue);
+        m_graphicsDevice.WaitForFenceValue(fenceValue, recordDrain);
     }
+    if (recordDrain)
+        crashLog.Record("shutdown.drain.wait.end", fenceValue, m_graphicsDevice.CompletedFenceValue());
 
     // Increment the fence value for the current frame.
     m_frameResources[m_currentFrameIndex].fenceValue++;

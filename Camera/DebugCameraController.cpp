@@ -191,6 +191,7 @@ void DebugCameraController::ResetInputState()
     m_isDragging = false;
     m_isMiddleDragging = false;
     m_isRightDragging = false;
+    m_rightDragMovedCamera = false;
 }
 
 void DebugCameraController::OnMouseDown(UINT8 button, int x, int y)
@@ -211,6 +212,7 @@ void DebugCameraController::OnMouseDown(UINT8 button, int x, int y)
     else if (button == VK_RBUTTON)
     {
         m_isRightDragging = true;
+        m_rightDragMovedCamera = false;
         m_lastMouseX = x;
         m_lastMouseY = y;
     }
@@ -228,12 +230,13 @@ void DebugCameraController::OnMouseUp(UINT8 button, int, int)
     }
     else if (button == VK_RBUTTON)
     {
-        const bool wasRightDragging = m_isRightDragging;
-        m_isRightDragging = false;
-        if (wasRightDragging && m_mode == Mode::Arcball)
+        Engine::CameraState* camera = Camera();
+        if (m_isRightDragging && m_rightDragMovedCamera && m_mode == Mode::Arcball && camera != nullptr)
         {
-            InitObjectViewerFromCamera();
+            InitObjectViewerFromCamera(camera->gazePoint);
         }
+        m_isRightDragging = false;
+        m_rightDragMovedCamera = false;
     }
 }
 
@@ -251,15 +254,17 @@ void DebugCameraController::OnMouseMove(int x, int y)
         const int dy = y - m_lastMouseY;
         m_lastMouseX = x;
         m_lastMouseY = y;
+        if (dx == 0 && dy == 0)
+        {
+            return;
+        }
 
-        camera->rot.x = std::clamp(camera->rot.x + static_cast<float>(dy) * kMouseCameraRotationSpeed,
-                                   -kCameraPitchLimit, kCameraPitchLimit);
-        camera->rot.y += static_cast<float>(dx) * kMouseCameraRotationSpeed;
-
-        const auto camRot = XMMatrixRotationRollPitchYaw(camera->rot.x, camera->rot.y, camera->rot.z);
-        const XMVECTOR fwd = XMVector3TransformNormal(XMVectorSet(0.0f, 0.0f, 1.0f, 0.0f), camRot);
-        XMStoreFloat3(&camera->gazePoint, XMVectorAdd(XMLoadFloat3(&camera->pos), fwd));
-        XMStoreFloat3(&camera->up, XMVector3TransformNormal(XMVectorSet(0, 1, 0, 0), camRot));
+        XMFLOAT3 rotation = Engine::GetCameraRotationRadians(*camera);
+        rotation.x = std::clamp(rotation.x + static_cast<float>(dy) * kMouseCameraRotationSpeed,
+                                -kCameraPitchLimit, kCameraPitchLimit);
+        rotation.y += static_cast<float>(dx) * kMouseCameraRotationSpeed;
+        Engine::SetCameraRotationRadians(*camera, rotation);
+        m_rightDragMovedCamera = true;
         return;
     }
 
@@ -411,6 +416,12 @@ void DebugCameraController::UpdateRightDragKeyboard(bool moveLeft,
         return;
     }
 
+    if (!moveLeft && !moveRight && !moveForward && !moveBackward &&
+        !moveUp && !moveDown && !zoomIn && !zoomOut)
+    {
+        return;
+    }
+
     if (zoomIn)
     {
         camera->fov = std::clamp(camera->fov - kCameraFovZoomSpeed, 20.0f, 150.0f);
@@ -434,8 +445,9 @@ void DebugCameraController::UpdateRightDragKeyboard(bool moveLeft,
     if (moveDown)
         localMove = XMVectorAdd(localMove, XMVectorSet(0.0f, -kCameraVerticalSpeed * m_speedMultiplier, 0.0f, 0.0f));
 
-    const float sy = std::sin(camera->rot.y);
-    const float cy = std::cos(camera->rot.y);
+    const float yaw = Engine::GetCameraRotationRadians(*camera).y;
+    const float sy = std::sin(yaw);
+    const float cy = std::cos(yaw);
     const XMVECTOR forward = XMVectorSet(sy, 0.0f, cy, 0.0f);
     const XMVECTOR right = XMVectorSet(cy, 0.0f, -sy, 0.0f);
     const XMVECTOR worldMove = XMVectorAdd(
@@ -445,14 +457,12 @@ void DebugCameraController::UpdateRightDragKeyboard(bool moveLeft,
         XMVectorSet(0.0f, DirectX::XMVectorGetY(localMove), 0.0f, 0.0f));
     XMFLOAT3 move = {};
     XMStoreFloat3(&move, worldMove);
-    camera->pos.x += move.x;
-    camera->pos.y += move.y;
-    camera->pos.z += move.z;
-
-    const auto camRot = XMMatrixRotationRollPitchYaw(camera->rot.x, camera->rot.y, camera->rot.z);
-    const XMVECTOR fwd = XMVector3TransformNormal(XMVectorSet(0.0f, 0.0f, 1.0f, 0.0f), camRot);
-    XMStoreFloat3(&camera->gazePoint, XMVectorAdd(XMLoadFloat3(&camera->pos), fwd));
-    XMStoreFloat3(&camera->up, XMVector3TransformNormal(XMVectorSet(0, 1, 0, 0), camRot));
+    if (move.x != 0.0f || move.y != 0.0f || move.z != 0.0f)
+    {
+        XMStoreFloat3(&camera->pos, XMVectorAdd(XMLoadFloat3(&camera->pos), worldMove));
+        XMStoreFloat3(&camera->gazePoint, XMVectorAdd(XMLoadFloat3(&camera->gazePoint), worldMove));
+        m_rightDragMovedCamera = true;
+    }
 }
 
 void DebugCameraController::UpdateFreeLookKeyboard(float,

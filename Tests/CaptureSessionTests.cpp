@@ -452,8 +452,19 @@ bool TestValidationAndLegacyCli()
     passed &= Check(reconstructionMissingRejected, "Missing reconstruction backend rejected");
     WCHAR* disableDebugLayerArgv[] = {executable, disableDebugLayer};
     const Platform::CommandLineOptions fastOptions = Platform::ParseCommandLineOptions(disableDebugLayerArgv, 2);
-    passed &= Check(fastOptions.disableD3D12DebugLayer && !fastOptions.enablePathTracing && !fastOptions.disableVSync,
+    passed &= Check(fastOptions.disableD3D12DebugLayer && !fastOptions.enablePathTracing && fastOptions.disableVSync,
                     "Disabling process-local D3D12 validation does not alter rendering or sampling options");
+    WCHAR enableVSync[] = L"-EnableVSync";
+    WCHAR disableVSync[] = L"-DisableVSync";
+    WCHAR* defaultVSyncArgv[] = {executable};
+    WCHAR* enableVSyncArgv[] = {executable, enableVSync};
+    WCHAR* disableVSyncArgv[] = {executable, enableVSync, disableVSync};
+    passed &= Check(Platform::ParseCommandLineOptions(defaultVSyncArgv, 1).disableVSync,
+                    "VSync is off by default");
+    passed &= Check(!Platform::ParseCommandLineOptions(enableVSyncArgv, 2).disableVSync,
+                    "EnableVSync overrides the default");
+    passed &= Check(Platform::ParseCommandLineOptions(disableVSyncArgv, 3).disableVSync,
+                    "DisableVSync can override EnableVSync");
     WCHAR nrdOption[] = L"-NrdPreview";
     WCHAR* nrdArgv[] = {executable, nrdOption};
     const auto nrdOptions = Platform::ParseCommandLineOptions(nrdArgv, 2);

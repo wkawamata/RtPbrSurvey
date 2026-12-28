@@ -1,0 +1,93 @@
+{
+  "assets": [
+    {
+      "id": "panels",
+      "path": "panels.gltf",
+      "type": "gltf"
+    }
+  ],
+  "camera": {
+    "farZ": 1000,
+    "nearZ": 0.1,
+    "orthographicHeight": 10,
+    "position": [
+      0,
+      0,
+      -6
+    ],
+    "projection": "perspective",
+    "target": [
+      0,
+      0,
+      0
+    ],
+    "up": [
+      0,
+      1,
+      0
+    ],
+    "verticalFovDegrees": 55
+  },
+  "description": "Purpose: show an emissive panel, an unlit panel, an ordinary lit panel, and background together to check the built-in SVGF denoiser for missing color, double addition, and color bleeding across edges.\nCheck: the center blue unlit panel keeps its color, the left emissive color and background are preserved, and the right panel is visibly denoised compared with Native PT at 1 spp.\nLimit: fixed-camera smoke fixture. It does not qualify general image quality or motion stability.",
+  "environment": {
+    "backgroundIntensity": 1,
+    "colorPanelIntensity": 0,
+    "fillIntensity": 0,
+    "groundColor": [
+      1,
+      1,
+      1
+    ],
+    "horizonSharpness": 0.08,
+    "iblEnabled": true,
+    "lightColor": [
+      1,
+      1,
+      1
+    ],
+    "lightDirection": [
+      0.35,
+      0.75,
+      0.25
+    ],
+    "lightIntensity": 0,
+    "lightSize": 0.12,
+    "skyColor": [
+      1,
+      1,
+      1
+    ],
+    "source": "procedural"
+  },
+  "materials": [],
+  "name": "PT SVGF Stable Radiance",
+  "nodes": [
+    {
+      "assetId": "panels",
+      "id": "panels",
+      "name": "Stable radiance panels",
+      "parentId": null,
+      "rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "translation": [
+        0,
+        0,
+        0
+      ],
+      "type": "gltf",
+      "visible": true
+    }
+  ],
+  "renderPreset": "render-preset.json",
+  "sceneId": "svgf-stable-radiance",
+  "schemaVersion": 1
+}

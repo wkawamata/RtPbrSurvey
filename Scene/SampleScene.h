@@ -3,6 +3,7 @@
 #include "Scene.h"
 
 #include <DirectXMath.h>
+#include <functional>
 
 namespace Engine
 {
@@ -20,6 +21,7 @@ struct GltfAssetDesc
     const char* path;       // nullptr if asset is not available
     float cameraDistance;   // negative = behind camera along -Z
     float meshScale;
+    const CameraState* viewerCamera = nullptr; // In engine coordinates with the asset at its original origin
 };
 
 class SampleScene
@@ -30,6 +32,11 @@ public:
     virtual const char* Name() const = 0;
     virtual bool Available() const { return true; }
     virtual void Load() = 0;
+    virtual void LoadWithProgress(const std::function<void(int)>& reportProgress)
+    {
+        reportProgress(5);
+        Load();
+    }
     virtual void Reset() = 0;
     virtual void Update(float deltaTime, const SampleSceneUpdateContext& context) = 0;
     virtual Scene& GetScene() = 0;
@@ -52,6 +59,7 @@ public:
     const char* Name() const override;
     bool Available() const override { return m_assetDesc.path != nullptr; }
     void Load() override;
+    void LoadWithProgress(const std::function<void(int)>& reportProgress) override;
     void Reset() override;
     void Update(float deltaTime, const SampleSceneUpdateContext& context) override;
     Scene& GetScene() override;
@@ -93,6 +101,7 @@ public:
     const char* Name() const override;
     bool Available() const override { return m_assetDesc.path != nullptr; }
     void Load() override;
+    void LoadWithProgress(const std::function<void(int)>& reportProgress) override;
     void Reset() override;
     void Update(float deltaTime, const SampleSceneUpdateContext& context) override;
     Scene& GetScene() override;
