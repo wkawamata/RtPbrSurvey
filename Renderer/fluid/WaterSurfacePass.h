@@ -6,6 +6,15 @@
 
 namespace Engine
 {
+struct WideWaterSurface
+{
+    std::array<float, 2> center{};
+    std::array<float, 2> halfSize{};
+    float level = 0;
+    float flowSpeed = 0;
+    bool ellipse = false;
+};
+
 class WaterSurfacePass
 {
 public:
@@ -13,12 +22,12 @@ public:
                 D3D12_SHADER_BYTECODE fullscreenVs, D3D12_SHADER_BYTECODE filterPs,
                 D3D12_SHADER_BYTECODE compositePs, D3D12_SHADER_BYTECODE splashVs, D3D12_SHADER_BYTECODE splashPs);
     void SetEffects(bool foam, bool splash) { foam_ = foam; splashEnabled_ = splash; }
-    bool Matches(ID3D12Resource* depth, ID3D12Resource* color) const;
-    void Resize(ID3D12Resource* depth, ID3D12Resource* color);
+    bool Matches(ID3D12Resource* depth, ID3D12Resource* color, bool wide) const;
+    void Resize(ID3D12Resource* depth, ID3D12Resource* color, bool wide);
     void Record(ID3D12GraphicsCommandList* commands, const ParticleDrawDesc& camera,
                 const DirectX::XMFLOAT4X4& inverseViewProjection, const ParticleRenderPass& particles,
                 float radius, const std::array<float, 3>& extent, const std::array<float, 3>& offset,
-                const std::function<void(const char*)>& checkpoint);
+                const std::function<void(const char*)>& checkpoint, const WideWaterSurface* wide = nullptr);
 private:
     struct Constants
     {
@@ -34,6 +43,10 @@ private:
         DirectX::XMFLOAT3 boundsMinimum;
         DirectX::XMFLOAT3 boundsMaximum;
         float foamEnabled;
+        UINT wideShape;
+        float wideTime;
+        float wideFlow;
+        float wideLevel;
     };
     D3D12_CPU_DESCRIPTOR_HANDLE Rtv(UINT index) const;
     D3D12_GPU_DESCRIPTOR_HANDLE Srv(UINT index) const;
@@ -45,6 +58,7 @@ private:
     UINT height_ = 0;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> root_;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> splat_, filter_, composite_, splash_;
+    bool wideTargets_ = false;
     bool foam_ = true;
     bool splashEnabled_ = false;
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> srvHeap_, rtvHeap_;

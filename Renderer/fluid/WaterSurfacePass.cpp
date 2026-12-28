@@ -4,6 +4,7 @@
 #include "MyDx12Utils.h"
 #include <d3dx12_core.h>
 #include <d3dx12_root_signature.h>
+#include <chrono>
 
 namespace Engine
 {
@@ -109,9 +110,9 @@ D3D12_GPU_DESCRIPTOR_HANDLE WaterSurfacePass::Srv(UINT i) const
         device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV));
 }
 
-bool WaterSurfacePass::Matches(ID3D12Resource* depth, ID3D12Resource* color) const
+bool WaterSurfacePass::Matches(ID3D12Resource* depth, ID3D12Resource* color, bool wide) const
 {
-    return depth_ == depth && color_ == color && textures_[0] &&
+    return depth_ == depth && color_ == color && textures_[4] && wideTargets_ == wide &&
            color->GetDesc().Width == width_ && color->GetDesc().Height == height_;
 }
 
@@ -133,16 +134,25 @@ void WaterSurfacePass::Texture(UINT i, DXGI_FORMAT format, bool renderTarget)
         device_->CreateRenderTargetView(textures_[i].Get(), nullptr, Rtv(i));
 }
 
-void WaterSurfacePass::Resize(ID3D12Resource* depth, ID3D12Resource* color)
+void WaterSurfacePass::Resize(ID3D12Resource* depth, ID3D12Resource* color, bool wide)
 {
     depth_ = depth;
     color_ = color;
     width_ = static_cast<UINT>(color->GetDesc().Width);
     height_ = color->GetDesc().Height;
-    Texture(0, DXGI_FORMAT_R32_FLOAT, true);
-    Texture(1, DXGI_FORMAT_R16G16_FLOAT, true);
-    Texture(2, DXGI_FORMAT_R32_FLOAT, true);
-    Texture(3, DXGI_FORMAT_R32_FLOAT, true);
+    wideTargets_ = wide;
+    if (wide)
+    {
+        for (UINT i = 0; i < 4; ++i)
+            textures_[i].Reset();
+    }
+    else
+    {
+        Texture(0, DXGI_FORMAT_R32_FLOAT, true);
+        Texture(1, DXGI_FORMAT_R16G16_FLOAT, true);
+        Texture(2, DXGI_FORMAT_R32_FLOAT, true);
+        Texture(3, DXGI_FORMAT_R32_FLOAT, true);
+    }
     Texture(4, DXGI_FORMAT_R16G16B16A16_FLOAT, false);
     D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
     srv.Format = DXGI_FORMAT_R32_FLOAT;
@@ -159,7 +169,7 @@ void WaterSurfacePass::Record(ID3D12GraphicsCommandList* commands, const Particl
                               const DirectX::XMFLOAT4X4& inverseViewProjection,
                               const ParticleRenderPass& particles,
                               float radius, const std::array<float, 3>& extent, const std::array<float, 3>& offset,
-                              const std::function<void(const char*)>& checkpoint)
+                              const std::function<void(const char*)>& checkpoint, const WideWaterSurface* wide)
 {
     constexpr auto Read = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
     constexpr auto Write = D3D12_RESOURCE_STATE_RENDER_TARGET;
@@ -182,8 +192,34 @@ void WaterSurfacePass::Record(ID3D12GraphicsCommandList* commands, const Particl
                         camera.cameraRight, float(width_), camera.cameraUp, float(height_), 0,
                         {-offset[0], -offset[1], -offset[2]},
                         {extent[0] - offset[0], extent[1] - offset[1], extent[2] - offset[2]}, foam_ ? 1.0f : 0.0f};
-    static_assert(sizeof(Constants) == 52 * sizeof(UINT));
+    if (wide)
+    {
+        constants.wideShape = wide->ellipse ? 2 : 1;
+        constants.wideLevel = wide->level;
+        constants.wideFlow = wide->flowSpeed;
+        static const auto start = std::chrono::steady_clock::now();
+        constants.wideTime = std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
+        constants.boundsMinimum = {wide->center[0] - wide->halfSize[0], wide->level, wide->center[1] - wide->halfSize[1]};
+        constants.boundsMaximum = {wide->center[0] + wide->halfSize[0], wide->level, wide->center[1] + wide->halfSize[1]};
+    }
+    static_assert(sizeof(Constants) == 56 * sizeof(UINT));
     commands->SetGraphicsRoot32BitConstants(0, sizeof(Constants) / sizeof(UINT), &constants, 0);
+    if (wide)
+    {
+        commands->SetGraphicsRootDescriptorTable(2, Srv(5));
+        commands->SetGraphicsRootDescriptorTable(3, Srv(4));
+        commands->SetGraphicsRootDescriptorTable(4, Srv(4));
+        commands->SetGraphicsRootDescriptorTable(5, Srv(4));
+        commands->SetPipelineState(composite_.Get());
+        commands->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        const auto target = Rtv(4);
+        commands->OMSetRenderTargets(1, &target, FALSE, nullptr);
+        commands->DrawInstanced(3, 1, 0, 0);
+        commands->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
+        Transition(commands, depth_, Read, D3D12_RESOURCE_STATE_DEPTH_READ);
+        checkpoint("Wide water");
+        return;
+    }
     commands->SetGraphicsRootShaderResourceView(1, particles.ParticleBuffer()->GetGPUVirtualAddress());
     commands->SetGraphicsRootDescriptorTable(2, Srv(5));
     commands->SetGraphicsRootDescriptorTable(3, Srv(4));

@@ -572,6 +572,7 @@ public:
         m_waterDensityGrid = grid;
     }
     void SetWaterSurfaceEnabled(bool enabled) { m_waterSurfaceEnabled = enabled; }
+    void SetWideWater(const std::optional<Engine::WideWaterSurface>& surface) { m_wideWater = surface; }
     void SetWaterPathTracingEnabled(bool enabled, bool dirty)
     {
         m_waterMeshDirty |= dirty || enabled != m_waterPathTracingEnabled;
@@ -1562,6 +1563,7 @@ private:
 #ifdef RTPBRSURVEY_WATER_SURFACE
     Engine::WaterSurfacePass m_waterSurface;
     bool m_waterSurfaceEnabled = false;
+    std::optional<Engine::WideWaterSurface> m_wideWater;
     Engine::WaterMeshPass m_waterMesh;
     Engine::ParticleRenderPass m_waterDensityPass;
     Engine::WaterDensityDebugDesc m_waterDensityDebug;

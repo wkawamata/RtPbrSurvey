@@ -9564,7 +9564,11 @@ void RtPbrSurveyEngine::ExecuteParticlePass(const RenderPass& pass)
 {
     UNREFERENCED_PARAMETER(pass);
 
-    if (!m_particlePass.HasBuffers())
+    if (!m_particlePass.HasBuffers()
+#ifdef RTPBRSURVEY_WATER_SURFACE
+        && !m_wideWater
+#endif
+        )
     {
         return;
     }
@@ -9598,17 +9602,21 @@ void RtPbrSurveyEngine::ExecuteParticlePass(const RenderPass& pass)
                               m_particlePass.Capacity());
     }
 #ifdef RTPBRSURVEY_WATER_SURFACE
-    if (m_waterSurfaceEnabled && m_fluidSnapshotValid && m_renderingPath == RenderingPath::Deferred)
+    if ((m_wideWater || (m_waterSurfaceEnabled && m_fluidSnapshotValid)) &&
+        m_renderingPath == RenderingPath::Deferred)
     {
-        if (!m_waterSurface.Matches(m_depthStencil.Get(), m_lightPassRenderTarget.Get()))
+        if (!m_waterSurface.Matches(m_depthStencil.Get(), m_lightPassRenderTarget.Get(), m_wideWater.has_value()))
         {
             WaitForGpu();
-            m_waterSurface.Resize(m_depthStencil.Get(), m_lightPassRenderTarget.Get());
+            m_waterSurface.Resize(m_depthStencil.Get(), m_lightPassRenderTarget.Get(), m_wideWater.has_value());
         }
-        m_particlePass.PrepareForIndirectDraw(m_commandList.Get());
+        if (!m_wideWater)
+            m_particlePass.PrepareForIndirectDraw(m_commandList.Get());
         const auto& water = m_waterMesh.Settings();
         m_waterSurface.Record(m_commandList.Get(), drawDesc, m_constantBufferData.invViewProjection,
-            m_particlePass, water.splatRadius, water.extent, water.offset, [this](const char* name) { m_gpuWorkMeter.SetCheckPoint(m_commandList.Get(), name); });
+            m_particlePass, water.splatRadius, water.extent, water.offset,
+            [this](const char* name) { m_gpuWorkMeter.SetCheckPoint(m_commandList.Get(), name); },
+            m_wideWater ? &*m_wideWater : nullptr);
     }
     else
 #endif

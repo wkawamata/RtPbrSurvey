@@ -13,6 +13,10 @@ cbuffer WaterConstants : register(b0)
     float3 boundsMinimum;
     float3 boundsMaximum;
     float foamEnabled;
+    uint wideShape;
+    float wideTime;
+    float wideFlow;
+    float wideLevel;
 };
 struct Particle
 {
@@ -203,8 +207,47 @@ float3 SurfacePoint(int2 p, float center)
     return cameraPosition + Ray(float2(p) + 0.5) * depth;
 }
 
+float4 CompositeWideWater(float2 pixel)
+{
+    const float3 ray = Ray(pixel);
+    if (abs(ray.y) < 1e-6)
+        discard;
+    const float distance = (wideLevel - cameraPosition.y) / ray.y;
+    const int2 p = int2(pixel);
+    const float opaque = SceneDistance(p);
+    if (distance <= 0 || distance >= opaque)
+        discard;
+
+    const float3 world = cameraPosition + ray * distance;
+    const float2 halfSize = 0.5 * (boundsMaximum.xz - boundsMinimum.xz);
+    const float2 center = 0.5 * (boundsMaximum.xz + boundsMinimum.xz);
+    const float2 footprint = (world.xz - center) / halfSize;
+    const float outline = wideShape == 2 ? length(footprint) : max(abs(footprint.x), abs(footprint.y));
+    if (outline >= 1)
+        discard;
+
+    // The opaque scene supplies optical path length, including terrain and immersed objects.
+    const float path = min(opaque - distance, 3.0);
+    const float depth = path * abs(ray.y);
+    const float2 advance = float2(0, wideFlow * wideTime);
+    const float2 ripple = world.xz - advance;
+    const float3 normal = normalize(float3(0.035 * sin(dot(ripple, float2(4.8, 2.1))),
+        1, 0.035 * cos(dot(ripple, float2(-2.7, 5.3)))));
+    const float fresnel = 0.02 + 0.98 * pow(1 - saturate(dot(normal, -ray)), 5);
+    const float3 transmission = exp(-float3(1.35, 0.55, 0.28) * path);
+    const float3 base = opaqueColor.Load(int3(p, 0)).rgb;
+    const float3 scatter = float3(0.032, 0.14, 0.18);
+    const float sky = saturate(reflect(ray, normal).y * 0.5 + 0.5);
+    const float3 reflected = lerp(float3(0.10, 0.16, 0.21), float3(0.67, 0.82, 0.96), sky);
+    const float3 water = lerp(base * transmission + scatter * (1 - transmission), reflected, fresnel);
+    const float shore = (1.0 - smoothstep(0.94, 1.0, outline)) * saturate(depth * 10.0);
+    return float4(lerp(base, water, shore), 1);
+}
+
 float4 CompositePS(float4 position : SV_POSITION) : SV_Target
 {
+    if (wideShape != 0)
+        return CompositeWideWater(position.xy);
     int2 p = int2(position.xy);
     float depth = surfaceDepth.Load(int3(p, 0));
     if (depth >= InvalidDepth)
