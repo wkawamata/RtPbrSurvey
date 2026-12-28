@@ -57,7 +57,7 @@ void WaterSurfacePass::Create(ID3D12Device* device, D3D12_SHADER_BYTECODE splatV
     pso.BlendState.IndependentBlendEnable = TRUE;
     pso.NumRenderTargets = 2;
     pso.RTVFormats[0] = DXGI_FORMAT_R32_FLOAT;
-    pso.RTVFormats[1] = DXGI_FORMAT_R16_FLOAT;
+    pso.RTVFormats[1] = DXGI_FORMAT_R16G16_FLOAT;
     for (UINT i = 0; i < 2; ++i)
     {
         auto& blend = pso.BlendState.RenderTarget[i];
@@ -131,7 +131,7 @@ void WaterSurfacePass::Resize(ID3D12Resource* depth, ID3D12Resource* color)
     width_ = static_cast<UINT>(color->GetDesc().Width);
     height_ = color->GetDesc().Height;
     Texture(0, DXGI_FORMAT_R32_FLOAT, true);
-    Texture(1, DXGI_FORMAT_R16_FLOAT, true);
+    Texture(1, DXGI_FORMAT_R16G16_FLOAT, true);
     Texture(2, DXGI_FORMAT_R32_FLOAT, true);
     Texture(3, DXGI_FORMAT_R32_FLOAT, true);
     Texture(4, DXGI_FORMAT_R16G16B16A16_FLOAT, false);

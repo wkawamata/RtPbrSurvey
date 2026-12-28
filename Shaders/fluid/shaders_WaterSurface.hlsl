@@ -26,7 +26,7 @@ struct Particle
 StructuredBuffer<Particle> particles : register(t0);
 Texture2D<float> opaqueDepth : register(t1);
 Texture2D<float> surfaceDepth : register(t2);
-Texture2D<float> thickness : register(t3);
+Texture2D<float2> thickness : register(t3);
 Texture2D<float4> opaqueColor : register(t4);
 SamplerState linearClamp : register(s0);
 static const float InvalidDepth = 10000;
@@ -78,12 +78,14 @@ struct Splat
 {
     float4 position : SV_POSITION;
     nointerpolation float3 center : TEXCOORD0;
+    nointerpolation float foam : TEXCOORD1;
 };
 
 Splat SplatVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
 {
     Splat result;
     result.center = particles[instance].position;
+    result.foam = saturate(particles[instance].padding.x);
     float2 corner = float2(vertex & 1, (vertex >> 1) & 1) * 2 - 1;
     float distance = length(result.center - cameraPosition);
     float extent = radius * 1.5;
@@ -96,7 +98,7 @@ Splat SplatVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
 struct SplatOutput
 {
     float depth : SV_Target0;
-    float thickness : SV_Target1;
+    float2 thickness : SV_Target1;
 };
 SplatOutput SplatPS(Splat input)
 {
@@ -116,7 +118,8 @@ SplatOutput SplatPS(Splat input)
         discard;
     SplatOutput output;
     output.depth = front;
-    output.thickness = back - front;
+    const float segment = back - front;
+    output.thickness = float2(segment, segment * input.foam);
     return output;
 }
 
@@ -166,11 +169,11 @@ float FilterPS(float4 position : SV_POSITION) : SV_Target
     return weightSum > 0.00001 ? total / weightSum : center;
 }
 
-float FilteredThickness(int2 p, float depth, out float coverage)
+float FilteredThickness(int2 p, float depth, out float coverage, out float foam)
 {
     const int2 limit = int2(width, height) - 1;
-    const float raw = thickness.Load(int3(p, 0));
-    float total = 0;
+    const float2 raw = thickness.Load(int3(p, 0));
+    float2 total = 0;
     float weightSum = 0;
     [unroll] for (int y = -1; y <= 1; ++y)
     {
@@ -184,10 +187,12 @@ float FilteredThickness(int2 p, float depth, out float coverage)
             weightSum += weight;
         }
     }
-    const float smoothed = weightSum > 0.001 ? total / weightSum : raw;
+    const float2 smoothed = weightSum > 0.001 ? total / weightSum : raw;
     // Preserve the optical depth of thin sheets while softening subpixel edges.
-    coverage = raw > 0 ? max(0.3, saturate(raw / 0.012)) : 0.35 * saturate(smoothed / 0.012);
-    return lerp(raw, smoothed, 0.55) * 0.22;
+    coverage = raw.x > 0 ? max(0.3, saturate(raw.x / 0.012)) : 0.35 * saturate(smoothed.x / 0.012);
+    const float2 filtered = lerp(raw, smoothed, 0.55);
+    foam = saturate(filtered.y / max(filtered.x, 0.001));
+    return filtered.x * 0.22;
 }
 float3 SurfacePoint(int2 p, float center)
 {
@@ -222,8 +227,9 @@ float4 CompositePS(float4 position : SV_POSITION) : SV_Target
     float3 transmitted = refract(ray, normal, 1.0 / 1.333);
     float3 world = cameraPosition + ray * depth;
     float coverage;
-    const float path = FilteredThickness(p, depth, coverage);
-    const float refractionDistance = min(path, 0.18);
+    float foam;
+    const float path = FilteredThickness(p, depth, coverage, foam);
+    const float refractionDistance = min(path, 0.18) * (1.0 - foam);
     float4 refractedClip = mul(float4(world + transmitted * refractionDistance, 1), viewProjection);
     float2 refractedUV = refractedClip.xy / max(refractedClip.w, 1e-5) * float2(0.5, -0.5) + 0.5;
     float2 originalUV = position.xy / float2(width, height);
@@ -236,8 +242,9 @@ float4 CompositePS(float4 position : SV_POSITION) : SV_Target
     float sky = saturate(reflected.y * 0.5 + 0.5);
     float3 environment = lerp(float3(0.07, 0.1, 0.12), float3(0.65, 0.83, 1.1), sky);
     float highlight = pow(saturate(dot(reflected, normalize(float3(-0.5, 0.8, 0.4)))), 48);
-    environment += 3 * highlight;
+    environment += 3 * highlight * (1.0 - foam);
     float3 scatter = float3(0.025, 0.12, 0.17) * (1 - transmission);
-    const float3 water = lerp(background * transmission + scatter, environment, fresnel);
+    const float3 clearWater = lerp(background * transmission + scatter, environment, fresnel);
+    const float3 water = lerp(clearWater, float3(0.76, 0.82, 0.85), foam);
     return float4(lerp(opaqueColor.Load(int3(p, 0)).rgb, water, coverage), 1);
 }
