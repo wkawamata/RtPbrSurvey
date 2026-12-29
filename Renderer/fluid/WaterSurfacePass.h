@@ -22,6 +22,7 @@ struct WideWaterSurface
     std::array<Wave, 2> waves{};
     static constexpr float WaveSpeed = 2.5f;
     float time = 0;
+    bool overlayPic = false;
 };
 
 class WaterSurfacePass
@@ -29,7 +30,8 @@ class WaterSurfacePass
 public:
     void Create(ID3D12Device* device, D3D12_SHADER_BYTECODE splatVs, D3D12_SHADER_BYTECODE splatPs,
                 D3D12_SHADER_BYTECODE fullscreenVs, D3D12_SHADER_BYTECODE filterPs,
-                D3D12_SHADER_BYTECODE compositePs, D3D12_SHADER_BYTECODE splashVs, D3D12_SHADER_BYTECODE splashPs);
+                D3D12_SHADER_BYTECODE compositePs, D3D12_SHADER_BYTECODE splashVs, D3D12_SHADER_BYTECODE splashPs,
+                D3D12_SHADER_BYTECODE hybridPs);
     void SetEffects(bool foam, bool splash) { foam_ = foam; splashEnabled_ = splash; }
     bool Matches(ID3D12Resource* depth, ID3D12Resource* color, bool wide) const;
     void Resize(ID3D12Resource* depth, ID3D12Resource* color, bool wide);
@@ -66,7 +68,7 @@ private:
     UINT width_ = 0;
     UINT height_ = 0;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> root_;
-    Microsoft::WRL::ComPtr<ID3D12PipelineState> splat_, filter_, composite_, splash_;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> splat_, filter_, composite_, splash_, hybrid_;
     bool wideTargets_ = false;
     bool foam_ = true;
     bool splashEnabled_ = false;

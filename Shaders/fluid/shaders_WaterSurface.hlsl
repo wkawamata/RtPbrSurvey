@@ -285,10 +285,8 @@ float4 CompositeWideWater(float2 pixel)
     return float4(lerp(base, water, shore), 1);
 }
 
-float4 CompositePS(float4 position : SV_POSITION) : SV_Target
+float4 CompositePicWater(float4 position, bool hybrid)
 {
-    if (wideShape != 0)
-        return CompositeWideWater(position.xy);
     int2 p = int2(position.xy);
     float depth = surfaceDepth.Load(int3(p, 0));
     if (depth >= InvalidDepth)
@@ -330,7 +328,25 @@ float4 CompositePS(float4 position : SV_POSITION) : SV_Target
     float3 scatter = float3(0.025, 0.12, 0.17) * (1 - transmission);
     const float3 clearWater = lerp(background * transmission + scatter, environment, fresnel);
     const float3 water = lerp(clearWater, float3(0.76, 0.82, 0.85), foam);
+    if (hybrid)
+    {
+        const float2 edge = min(world.xz - boundsMinimum.xz, boundsMaximum.xz - world.xz);
+        const float fade = smoothstep(0.0, 0.75, min(edge.x, edge.y));
+        return float4(water, coverage * fade);
+    }
     return float4(lerp(opaqueColor.Load(int3(p, 0)).rgb, water, coverage), 1);
+}
+
+float4 CompositePS(float4 position : SV_POSITION) : SV_Target
+{
+    if (wideShape != 0)
+        return CompositeWideWater(position.xy);
+    return CompositePicWater(position, false);
+}
+
+float4 CompositeHybridPS(float4 position : SV_POSITION) : SV_Target
+{
+    return CompositePicWater(position, true);
 }
 
 struct SplashVertex

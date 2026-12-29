@@ -3292,10 +3292,12 @@ void RtPbrSurveyEngine::LoadAssets()
         const auto compositePs = LoadShaderBytecode(L"shaders_WaterSurface_CompositePS.cso");
         const auto splashVs = LoadShaderBytecode(L"shaders_WaterSurface_SplashVS.cso");
         const auto splashPs = LoadShaderBytecode(L"shaders_WaterSurface_SplashPS.cso");
+        const auto hybridPs = LoadShaderBytecode(L"shaders_WaterSurface_CompositeHybridPS.cso");
         m_waterSurface.Create(m_graphicsDevice.Device(),
             {splatVs.data, splatVs.size}, {splatPs.data, splatPs.size},
             {fullscreenVs.data, fullscreenVs.size}, {filterPs.data, filterPs.size},
-            {compositePs.data, compositePs.size}, {splashVs.data, splashVs.size}, {splashPs.data, splashPs.size});
+            {compositePs.data, compositePs.size}, {splashVs.data, splashVs.size}, {splashPs.data, splashPs.size},
+            {hybridPs.data, hybridPs.size});
         const auto clear = LoadShaderBytecode(L"shaders_WaterMesh_Clear.cso");
         const auto deposit = LoadShaderBytecode(L"shaders_WaterMesh_Deposit.cso");
         const auto clearVertices = LoadShaderBytecode(L"shaders_WaterMesh_ClearVertices.cso");
@@ -9605,12 +9607,13 @@ void RtPbrSurveyEngine::ExecuteParticlePass(const RenderPass& pass)
     if ((m_wideWater || (m_waterSurfaceEnabled && m_fluidSnapshotValid)) &&
         m_renderingPath == RenderingPath::Deferred)
     {
-        if (!m_waterSurface.Matches(m_depthStencil.Get(), m_lightPassRenderTarget.Get(), m_wideWater.has_value()))
+        const bool wideOnly = m_wideWater && !(m_wideWater->overlayPic && m_waterSurfaceEnabled && m_fluidSnapshotValid);
+        if (!m_waterSurface.Matches(m_depthStencil.Get(), m_lightPassRenderTarget.Get(), wideOnly))
         {
             WaitForGpu();
-            m_waterSurface.Resize(m_depthStencil.Get(), m_lightPassRenderTarget.Get(), m_wideWater.has_value());
+            m_waterSurface.Resize(m_depthStencil.Get(), m_lightPassRenderTarget.Get(), wideOnly);
         }
-        if (!m_wideWater)
+        if (!wideOnly)
             m_particlePass.PrepareForIndirectDraw(m_commandList.Get());
         const auto& water = m_waterMesh.Settings();
         m_waterSurface.Record(m_commandList.Get(), drawDesc, m_constantBufferData.invViewProjection,

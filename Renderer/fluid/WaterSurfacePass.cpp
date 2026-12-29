@@ -20,7 +20,8 @@ void Transition(ID3D12GraphicsCommandList* commands, ID3D12Resource* resource,
 void WaterSurfacePass::Create(ID3D12Device* device, D3D12_SHADER_BYTECODE splatVs,
                               D3D12_SHADER_BYTECODE splatPs, D3D12_SHADER_BYTECODE fullscreenVs,
                               D3D12_SHADER_BYTECODE filterPs, D3D12_SHADER_BYTECODE compositePs,
-                              D3D12_SHADER_BYTECODE splashVs, D3D12_SHADER_BYTECODE splashPs)
+                              D3D12_SHADER_BYTECODE splashVs, D3D12_SHADER_BYTECODE splashPs,
+                              D3D12_SHADER_BYTECODE hybridPs)
 {
     device_ = device;
     CD3DX12_ROOT_PARAMETER parameters[6];
@@ -77,6 +78,15 @@ void WaterSurfacePass::Create(ID3D12Device* device, D3D12_SHADER_BYTECODE splatV
     pso.PS = compositePs;
     pso.RTVFormats[0] = DXGI_FORMAT_R16G16B16A16_FLOAT;
     ThrowIfFailed(device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&composite_)));
+
+    pso.PS = hybridPs;
+    auto& blendPic = pso.BlendState.RenderTarget[0];
+    blendPic.BlendEnable = TRUE;
+    blendPic.SrcBlend = D3D12_BLEND_SRC_ALPHA;
+    blendPic.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
+    blendPic.SrcBlendAlpha = D3D12_BLEND_ZERO;
+    blendPic.DestBlendAlpha = D3D12_BLEND_ONE;
+    ThrowIfFailed(device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&hybrid_)));
 
     pso.VS = splashVs;
     pso.PS = splashPs;
@@ -191,6 +201,7 @@ void WaterSurfacePass::Record(ID3D12GraphicsCommandList* commands, const Particl
                         camera.cameraRight, float(width_), camera.cameraUp, float(height_), 0,
                         {-offset[0], -offset[1], -offset[2]},
                         {extent[0] - offset[0], extent[1] - offset[1], extent[2] - offset[2]}, foam_ ? 1.0f : 0.0f};
+    const Constants picConstants = constants;
     if (wide)
     {
         constants.wideShape = wide->ellipse ? 2 : 1;
@@ -209,6 +220,7 @@ void WaterSurfacePass::Record(ID3D12GraphicsCommandList* commands, const Particl
     }
     static_assert(sizeof(Constants) == 56 * sizeof(UINT));
     commands->SetGraphicsRoot32BitConstants(0, sizeof(Constants) / sizeof(UINT), &constants, 0);
+    const bool hybrid = wide && wide->overlayPic && !wideTargets_;
     if (wide)
     {
         commands->SetGraphicsRootDescriptorTable(2, Srv(5));
@@ -221,9 +233,14 @@ void WaterSurfacePass::Record(ID3D12GraphicsCommandList* commands, const Particl
         commands->OMSetRenderTargets(1, &target, FALSE, nullptr);
         commands->DrawInstanced(3, 1, 0, 0);
         commands->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
-        Transition(commands, depth_, Read, D3D12_RESOURCE_STATE_DEPTH_READ);
         checkpoint("Wide water");
-        return;
+        if (!hybrid)
+        {
+            Transition(commands, depth_, Read, D3D12_RESOURCE_STATE_DEPTH_READ);
+            return;
+        }
+        constants = picConstants;
+        commands->SetGraphicsRoot32BitConstants(0, sizeof(Constants) / sizeof(UINT), &constants, 0);
     }
     commands->SetGraphicsRootShaderResourceView(1, particles.ParticleBuffer()->GetGPUVirtualAddress());
     commands->SetGraphicsRootDescriptorTable(2, Srv(5));
@@ -266,7 +283,7 @@ void WaterSurfacePass::Record(ID3D12GraphicsCommandList* commands, const Particl
     }
     checkpoint("Water depth filter");
 
-    commands->SetPipelineState(composite_.Get());
+    commands->SetPipelineState(hybrid ? hybrid_.Get() : composite_.Get());
     commands->SetGraphicsRootDescriptorTable(3, Srv(3));
     const auto rtv = Rtv(4);
     commands->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
