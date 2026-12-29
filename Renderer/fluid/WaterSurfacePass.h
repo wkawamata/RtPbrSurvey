@@ -13,6 +13,15 @@ struct WideWaterSurface
     float level = 0;
     float flowSpeed = 0;
     bool ellipse = false;
+    struct Wave
+    {
+        std::array<float, 2> center{};
+        float age = 0;
+        float amplitude = 0;
+    };
+    std::array<Wave, 2> waves{};
+    static constexpr float WaveSpeed = 2.5f;
+    float time = 0;
 };
 
 class WaterSurfacePass

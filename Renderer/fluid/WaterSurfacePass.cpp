@@ -4,7 +4,6 @@
 #include "MyDx12Utils.h"
 #include <d3dx12_core.h>
 #include <d3dx12_root_signature.h>
-#include <chrono>
 
 namespace Engine
 {
@@ -197,8 +196,14 @@ void WaterSurfacePass::Record(ID3D12GraphicsCommandList* commands, const Particl
         constants.wideShape = wide->ellipse ? 2 : 1;
         constants.wideLevel = wide->level;
         constants.wideFlow = wide->flowSpeed;
-        static const auto start = std::chrono::steady_clock::now();
-        constants.wideTime = std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
+        constants.wideTime = wide->time;
+        // The broad surface does not use the billboard axes or particle size.
+        const auto& a = wide->waves[0];
+        const auto& b = wide->waves[1];
+        constants.cameraRight = {a.center[0], a.center[1], a.age};
+        constants.radius = a.amplitude;
+        constants.cameraUp = {b.center[0], b.center[1], b.age};
+        constants.foamEnabled = b.amplitude;
         constants.boundsMinimum = {wide->center[0] - wide->halfSize[0], wide->level, wide->center[1] - wide->halfSize[1]};
         constants.boundsMaximum = {wide->center[0] + wide->halfSize[0], wide->level, wide->center[1] + wide->halfSize[1]};
     }

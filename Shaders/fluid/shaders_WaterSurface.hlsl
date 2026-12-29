@@ -207,12 +207,51 @@ float3 SurfacePoint(int2 p, float center)
     return cameraPosition + Ray(float2(p) + 0.5) * depth;
 }
 
+// The analytic height field is evaluated in world XZ. Each disturbance has
+// a finite-width front that travels at the shallow-water reference speed.
+float3 WideWave(float2 xz, float3 sourceAndAge, float amplitude)
+{
+    if (amplitude <= 0)
+        return 0;
+    const float2 offset = xz - sourceAndAge.xy;
+    const float r = length(offset);
+    const float age = sourceAndAge.z;
+    const float delta = r - 2.5 * age;
+    const float inverseWidth = 1.0 / 0.85;
+    const float u = delta * inverseWidth;
+    if (abs(u) >= 1)
+        return 0;
+    const float envelope = 1 - u * u;
+    const float phase = 7.0 * delta;
+    const float faded = amplitude * (1 - exp(-8 * age)) * exp(-0.36 * age) / sqrt(1 + r);
+    const float slope = faded * (-4 * u * inverseWidth * envelope * cos(phase) -
+                                  7 * envelope * envelope * sin(phase));
+    return float3(slope * offset / max(r, 0.05), faded * envelope * envelope * cos(phase));
+}
+
+float3 WideHeightAndSlope(float2 xz)
+{
+    return WideWave(xz, cameraRight, radius) + WideWave(xz, cameraUp, foamEnabled);
+}
+
 float4 CompositeWideWater(float2 pixel)
 {
     const float3 ray = Ray(pixel);
     if (abs(ray.y) < 1e-6)
         discard;
-    const float distance = (wideLevel - cameraPosition.y) / ray.y;
+    const float planeDistance = (wideLevel - cameraPosition.y) / ray.y;
+    if (planeDistance <= 0)
+        discard;
+    float distance = planeDistance;
+    if (abs(ray.y) > 0.04)
+    {
+        // Refine the ray hit around the horizontal reference plane.
+        [unroll] for (int step = 0; step < 2; ++step)
+        {
+            const float2 xz = (cameraPosition + ray * distance).xz;
+            distance = planeDistance + WideHeightAndSlope(xz).z / ray.y;
+        }
+    }
     const int2 p = int2(pixel);
     const float opaque = SceneDistance(p);
     if (distance <= 0 || distance >= opaque)
@@ -231,15 +270,17 @@ float4 CompositeWideWater(float2 pixel)
     const float depth = path * abs(ray.y);
     const float2 advance = float2(0, wideFlow * wideTime);
     const float2 ripple = world.xz - advance;
-    const float3 normal = normalize(float3(0.035 * sin(dot(ripple, float2(4.8, 2.1))),
-        1, 0.035 * cos(dot(ripple, float2(-2.7, 5.3)))));
+    const float3 wave = WideHeightAndSlope(world.xz);
+    const float3 normal = normalize(float3(0.035 * sin(dot(ripple, float2(4.8, 2.1))) - wave.x,
+        1, 0.035 * cos(dot(ripple, float2(-2.7, 5.3))) - wave.y));
     const float fresnel = 0.02 + 0.98 * pow(1 - saturate(dot(normal, -ray)), 5);
     const float3 transmission = exp(-float3(1.35, 0.55, 0.28) * path);
     const float3 base = opaqueColor.Load(int3(p, 0)).rgb;
     const float3 scatter = float3(0.032, 0.14, 0.18);
     const float sky = saturate(reflect(ray, normal).y * 0.5 + 0.5);
     const float3 reflected = lerp(float3(0.10, 0.16, 0.21), float3(0.67, 0.82, 0.96), sky);
-    const float3 water = lerp(base * transmission + scatter * (1 - transmission), reflected, fresnel);
+    const float3 water = lerp(base * transmission + scatter * (1 - transmission), reflected, fresnel)
+        + float3(0.32, 0.46, 0.54) * saturate(4.0 * wave.z);
     const float shore = (1.0 - smoothstep(0.94, 1.0, outline)) * saturate(depth * 10.0);
     return float4(lerp(base, water, shore), 1);
 }
