@@ -23,6 +23,7 @@ struct WideWaterSurface
     static constexpr float WaveSpeed = 2.5f;
     float time = 0;
     bool overlayPic = false;
+    bool outletWave = false;
 };
 
 class WaterSurfacePass

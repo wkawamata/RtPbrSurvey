@@ -204,7 +204,7 @@ void WaterSurfacePass::Record(ID3D12GraphicsCommandList* commands, const Particl
     const Constants picConstants = constants;
     if (wide)
     {
-        constants.wideShape = wide->ellipse ? 2 : 1;
+        constants.wideShape = (wide->ellipse ? 2u : 1u) | (wide->outletWave ? 4u : 0u);
         constants.wideLevel = wide->level;
         constants.wideFlow = wide->flowSpeed;
         constants.wideTime = wide->time;

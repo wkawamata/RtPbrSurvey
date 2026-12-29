@@ -231,7 +231,8 @@ float3 WideWave(float2 xz, float3 sourceAndAge, float amplitude)
 
 float3 WideHeightAndSlope(float2 xz)
 {
-    return WideWave(xz, cameraRight, radius) + WideWave(xz, cameraUp, foamEnabled);
+    const float outgoing = (wideShape & 4) != 0 ? smoothstep(0, 0.5, xz.y - cameraUp.y) : 1;
+    return WideWave(xz, cameraRight, radius) + WideWave(xz, cameraUp, foamEnabled) * outgoing;
 }
 
 float4 CompositeWideWater(float2 pixel)
@@ -261,7 +262,7 @@ float4 CompositeWideWater(float2 pixel)
     const float2 halfSize = 0.5 * (boundsMaximum.xz - boundsMinimum.xz);
     const float2 center = 0.5 * (boundsMaximum.xz + boundsMinimum.xz);
     const float2 footprint = (world.xz - center) / halfSize;
-    const float outline = wideShape == 2 ? length(footprint) : max(abs(footprint.x), abs(footprint.y));
+    const float outline = (wideShape & 3) == 2 ? length(footprint) : max(abs(footprint.x), abs(footprint.y));
     if (outline >= 1)
         discard;
 
