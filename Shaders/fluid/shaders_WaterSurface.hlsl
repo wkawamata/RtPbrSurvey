@@ -32,6 +32,7 @@ Texture2D<float> opaqueDepth : register(t1);
 Texture2D<float> surfaceDepth : register(t2);
 Texture2D<float2> thickness : register(t3);
 Texture2D<float4> opaqueColor : register(t4);
+StructuredBuffer<float4> riverSamples : register(t5);
 SamplerState linearClamp : register(s0);
 static const float InvalidDepth = 10000;
 
@@ -235,6 +236,36 @@ float3 WideHeightAndSlope(float2 xz)
     return WideWave(xz, cameraRight, radius) + WideWave(xz, cameraUp, foamEnabled) * outgoing;
 }
 
+float RiverFootprint(float2 worldXZ, uint sampleCount, out float2 riverCoordinates)
+{
+    float closest = 3.402823e38;
+    float outline = 2.0;
+    riverCoordinates = 0;
+    float4 a = riverSamples[0];
+    [loop] for (uint i = 1; i < sampleCount; ++i)
+    {
+        const float4 b = riverSamples[i];
+        const float2 segment = b.xy - a.xy;
+        const float2 offset = worldXZ - a.xy;
+        const float lengthSquared = dot(segment, segment);
+        if (lengthSquared > 0)
+        {
+            const float t = saturate(dot(offset, segment) / lengthSquared);
+            const float2 separation = offset - t * segment;
+            const float distanceSquared = dot(separation, separation);
+            if (distanceSquared < closest)
+            {
+                closest = distanceSquared;
+                outline = sqrt(distanceSquared) / lerp(a.z, b.z, t);
+                riverCoordinates = float2((segment.x * offset.y - segment.y * offset.x) * rsqrt(lengthSquared),
+                    lerp(a.w, b.w, t));
+            }
+        }
+        a = b;
+    }
+    return outline;
+}
+
 float4 CompositeWideWater(float2 pixel)
 {
     const float3 ray = Ray(pixel);
@@ -262,7 +293,16 @@ float4 CompositeWideWater(float2 pixel)
     const float2 halfSize = 0.5 * (boundsMaximum.xz - boundsMinimum.xz);
     const float2 center = 0.5 * (boundsMaximum.xz + boundsMinimum.xz);
     const float2 footprint = (world.xz - center) / halfSize;
-    const float outline = (wideShape & 3) == 2 ? length(footprint) : max(abs(footprint.x), abs(footprint.y));
+    const uint shape = wideShape & 3;
+    const float boundsDistance = max(abs(footprint.x), abs(footprint.y));
+    float2 ripplePosition = world.xz;
+    float outline = shape == 2 ? length(footprint) : boundsDistance;
+    if (shape == 3)
+    {
+        if (boundsDistance > 1)
+            discard;
+        outline = RiverFootprint(world.xz, wideShape >> 8, ripplePosition);
+    }
     if (outline >= 1)
         discard;
 
@@ -270,7 +310,7 @@ float4 CompositeWideWater(float2 pixel)
     const float path = min(opaque - distance, 3.0);
     const float depth = path * abs(ray.y);
     const float2 advance = float2(0, wideFlow * wideTime);
-    const float2 ripple = world.xz - advance;
+    const float2 ripple = ripplePosition - advance;
     const float3 wave = WideHeightAndSlope(world.xz);
     const float3 normal = normalize(float3(0.035 * sin(dot(ripple, float2(4.8, 2.1))) - wave.x,
         1, 0.035 * cos(dot(ripple, float2(-2.7, 5.3))) - wave.y));

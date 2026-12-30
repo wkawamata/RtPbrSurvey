@@ -3,6 +3,8 @@
 #include "Renderer/ParticleRenderPass.h"
 #include <array>
 #include <functional>
+#include <memory>
+#include <vector>
 
 namespace Engine
 {
@@ -24,6 +26,8 @@ struct WideWaterSurface
     float time = 0;
     bool overlayPic = false;
     bool outletWave = false;
+    // Each sample stores XZ, half width, and distance along the river.
+    std::shared_ptr<const std::vector<std::array<float, 4>>> riverSamples;
 };
 
 class WaterSurfacePass
@@ -33,6 +37,7 @@ public:
                 D3D12_SHADER_BYTECODE fullscreenVs, D3D12_SHADER_BYTECODE filterPs,
                 D3D12_SHADER_BYTECODE compositePs, D3D12_SHADER_BYTECODE splashVs, D3D12_SHADER_BYTECODE splashPs,
                 D3D12_SHADER_BYTECODE hybridPs);
+    void SetRiverSamples(ID3D12Device* device, const std::vector<std::array<float, 4>>* samples);
     void SetEffects(bool foam, bool splash) { foam_ = foam; splashEnabled_ = splash; }
     bool Matches(ID3D12Resource* depth, ID3D12Resource* color, bool wide) const;
     void Resize(ID3D12Resource* depth, ID3D12Resource* color, bool wide);
@@ -70,6 +75,7 @@ private:
     UINT height_ = 0;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> root_;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> splat_, filter_, composite_, splash_, hybrid_;
+    Microsoft::WRL::ComPtr<ID3D12Resource> riverSamples_;
     bool wideTargets_ = false;
     bool foam_ = true;
     bool splashEnabled_ = false;

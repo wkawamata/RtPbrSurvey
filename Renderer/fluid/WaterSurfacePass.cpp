@@ -4,6 +4,7 @@
 #include "MyDx12Utils.h"
 #include <d3dx12_core.h>
 #include <d3dx12_root_signature.h>
+#include <cstring>
 
 namespace Engine
 {
@@ -24,7 +25,9 @@ void WaterSurfacePass::Create(ID3D12Device* device, D3D12_SHADER_BYTECODE splatV
                               D3D12_SHADER_BYTECODE hybridPs)
 {
     device_ = device;
-    CD3DX12_ROOT_PARAMETER parameters[6];
+    if (!riverSamples_) SetRiverSamples(device, nullptr);
+    CD3DX12_ROOT_PARAMETER parameters[7];
+    parameters[6].InitAsShaderResourceView(5, 0, D3D12_SHADER_VISIBILITY_PIXEL);
     parameters[0].InitAsConstants(sizeof(Constants) / sizeof(UINT), 0);
     parameters[1].InitAsShaderResourceView(0, 0, D3D12_SHADER_VISIBILITY_VERTEX);
     CD3DX12_DESCRIPTOR_RANGE ranges[4];
@@ -38,7 +41,7 @@ void WaterSurfacePass::Create(ID3D12Device* device, D3D12_SHADER_BYTECODE splatV
                                        D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
                                        D3D12_TEXTURE_ADDRESS_MODE_CLAMP);
     CD3DX12_ROOT_SIGNATURE_DESC desc;
-    desc.Init(6, parameters, 1, &sampler);
+    desc.Init(7, parameters, 1, &sampler);
     ComPtr<ID3DBlob> signature;
     ThrowIfFailed(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &signature, nullptr));
     ThrowIfFailed(device->CreateRootSignature(0, signature->GetBufferPointer(), signature->GetBufferSize(),
@@ -105,6 +108,26 @@ void WaterSurfacePass::Create(ID3D12Device* device, D3D12_SHADER_BYTECODE splatV
     heap.NumDescriptors = 5;
     heap.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
     ThrowIfFailed(device->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&rtvHeap_)));
+}
+
+void WaterSurfacePass::SetRiverSamples(
+    ID3D12Device* device, const std::vector<std::array<float, 4>>* samples)
+{
+    const std::array<float, 4> zero{};
+    const bool hasSamples = samples && !samples->empty();
+    const void* data = hasSamples ? samples->data() : &zero;
+    const size_t bytes = sizeof(zero) * (hasSamples ? samples->size() : 1);
+    const CD3DX12_HEAP_PROPERTIES upload(D3D12_HEAP_TYPE_UPLOAD);
+    const auto buffer = CD3DX12_RESOURCE_DESC::Buffer(bytes);
+    ComPtr<ID3D12Resource> resource;
+    ThrowIfFailed(device->CreateCommittedResource(&upload, D3D12_HEAP_FLAG_NONE, &buffer,
+        D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&resource)));
+    void* mapped = nullptr;
+    const D3D12_RANGE readRange{0, 0};
+    ThrowIfFailed(resource->Map(0, &readRange, &mapped));
+    std::memcpy(mapped, data, bytes);
+    resource->Unmap(0, nullptr);
+    riverSamples_ = std::move(resource);
 }
 
 D3D12_CPU_DESCRIPTOR_HANDLE WaterSurfacePass::Rtv(UINT i) const
@@ -197,6 +220,7 @@ void WaterSurfacePass::Record(ID3D12GraphicsCommandList* commands, const Particl
     ID3D12DescriptorHeap* heaps[] = {srvHeap_.Get()};
     commands->SetDescriptorHeaps(1, heaps);
     commands->SetGraphicsRootSignature(root_.Get());
+    commands->SetGraphicsRootShaderResourceView(6, riverSamples_->GetGPUVirtualAddress());
     Constants constants{camera.viewProjection, inverseViewProjection, camera.cameraPosition, radius,
                         camera.cameraRight, float(width_), camera.cameraUp, float(height_), 0,
                         {-offset[0], -offset[1], -offset[2]},
@@ -204,7 +228,9 @@ void WaterSurfacePass::Record(ID3D12GraphicsCommandList* commands, const Particl
     const Constants picConstants = constants;
     if (wide)
     {
-        constants.wideShape = (wide->ellipse ? 2u : 1u) | (wide->outletWave ? 4u : 0u);
+        const UINT sampleCount = wide->riverSamples ? static_cast<UINT>(wide->riverSamples->size()) : 0u;
+        const UINT shape = sampleCount >= 2 ? 3u : (wide->ellipse ? 2u : 1u);
+        constants.wideShape = shape | (wide->outletWave ? 4u : 0u) | (sampleCount << 8);
         constants.wideLevel = wide->level;
         constants.wideFlow = wide->flowSpeed;
         constants.wideTime = wide->time;

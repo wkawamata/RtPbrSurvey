@@ -572,7 +572,7 @@ public:
         m_waterDensityGrid = grid;
     }
     void SetWaterSurfaceEnabled(bool enabled) { m_waterSurfaceEnabled = enabled; }
-    void SetWideWater(const std::optional<Engine::WideWaterSurface>& surface) { m_wideWater = surface; }
+    void SetWideWater(const std::optional<Engine::WideWaterSurface>& surface);
     void SetWaterPathTracingEnabled(bool enabled, bool dirty)
     {
         m_waterMeshDirty |= dirty || enabled != m_waterPathTracingEnabled;

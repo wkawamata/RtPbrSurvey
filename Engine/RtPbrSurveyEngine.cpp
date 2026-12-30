@@ -10983,3 +10983,18 @@ UINT64 RtPbrSurveyEngine::MoveToNextFrame()
 
     return currentFenceValue;
 }
+
+#if defined(RTPBRSURVEY_WATER_SURFACE)
+void RtPbrSurveyEngine::SetWideWater(const std::optional<Engine::WideWaterSurface>& surface)
+{
+    const auto previous = m_wideWater ? m_wideWater->riverSamples : nullptr;
+    const auto next = surface ? surface->riverSamples : nullptr;
+    if (previous != next)
+    {
+        // Geometry changes on scene selection, while waves only change per-frame constants.
+        WaitForGpu();
+        m_waterSurface.SetRiverSamples(m_graphicsDevice.Device(), next.get());
+    }
+    m_wideWater = surface;
+}
+#endif
