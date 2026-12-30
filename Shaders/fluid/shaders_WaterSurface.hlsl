@@ -266,6 +266,11 @@ float RiverFootprint(float2 worldXZ, uint sampleCount, out float2 riverCoordinat
     return outline;
 }
 
+static const float3 WideWaterAbsorption = float3(1.35, 0.55, 0.28);
+static const float3 WideWaterScatter = float3(0.032, 0.14, 0.18);
+static const float3 WideWaterHorizon = float3(0.10, 0.16, 0.21);
+static const float3 WideWaterSky = float3(0.67, 0.82, 0.96);
+
 float4 CompositeWideWater(float2 pixel)
 {
     const float3 ray = Ray(pixel);
@@ -315,11 +320,11 @@ float4 CompositeWideWater(float2 pixel)
     const float3 normal = normalize(float3(0.035 * sin(dot(ripple, float2(4.8, 2.1))) - wave.x,
         1, 0.035 * cos(dot(ripple, float2(-2.7, 5.3))) - wave.y));
     const float fresnel = 0.02 + 0.98 * pow(1 - saturate(dot(normal, -ray)), 5);
-    const float3 transmission = exp(-float3(1.35, 0.55, 0.28) * path);
+    const float3 transmission = exp(-WideWaterAbsorption * path);
     const float3 base = opaqueColor.Load(int3(p, 0)).rgb;
-    const float3 scatter = float3(0.032, 0.14, 0.18);
+    const float3 scatter = WideWaterScatter;
     const float sky = saturate(reflect(ray, normal).y * 0.5 + 0.5);
-    const float3 reflected = lerp(float3(0.10, 0.16, 0.21), float3(0.67, 0.82, 0.96), sky);
+    const float3 reflected = lerp(WideWaterHorizon, WideWaterSky, sky);
     const float3 water = lerp(base * transmission + scatter * (1 - transmission), reflected, fresnel)
         + float3(0.32, 0.46, 0.54) * saturate(4.0 * wave.z);
     const float shore = (1.0 - smoothstep(0.94, 1.0, outline)) * saturate(depth * 10.0);
@@ -370,7 +375,7 @@ float4 CompositePicWater(float4 position, bool hybrid)
     const float path = FilteredThickness(p, depth, coverage, foam);
     if (splineHybrid)
         foam *= blend;
-    const float refractionDistance = min(path, 0.18) * (1.0 - foam);
+    const float refractionDistance = min(path, 0.18) * (1.0 - foam) * (splineHybrid ? blend : 1.0);
     float4 refractedClip = mul(float4(world + transmitted * refractionDistance, 1), viewProjection);
     float2 refractedUV = refractedClip.xy / max(refractedClip.w, 1e-5) * float2(0.5, -0.5) + 0.5;
     float2 originalUV = position.xy / float2(width, height);
@@ -378,13 +383,23 @@ float4 CompositePicWater(float4 position, bool hybrid)
         SceneDistance(clamp(int2(refractedUV * float2(width, height)), int2(0, 0), int2(width, height) - 1)) < depth)
         refractedUV = originalUV;
     float3 background = opaqueColor.SampleLevel(linearClamp, refractedUV, 0).rgb;
-    float3 transmission = exp(-float3(2.6, 0.85, 0.32) * path);
+    float opticalPath = path;
+    if (splineHybrid && abs(ray.y) > 1e-6)
+    {
+        const float referenceDepth = (wideLevel - cameraPosition.y) / ray.y;
+        const float opaqueDepthAlongRay = SceneDistance(p);
+        if (referenceDepth > 0 && referenceDepth < opaqueDepthAlongRay)
+            opticalPath = lerp(min(opaqueDepthAlongRay - referenceDepth, 3.0), path, blend);
+    }
+    const float3 absorption = splineHybrid ? WideWaterAbsorption : float3(2.6, 0.85, 0.32);
+    float3 transmission = exp(-absorption * opticalPath);
     float3 reflected = reflect(ray, normal);
     float sky = saturate(reflected.y * 0.5 + 0.5);
-    float3 environment = lerp(float3(0.07, 0.1, 0.12), float3(0.65, 0.83, 1.1), sky);
+    float3 environment = splineHybrid ? lerp(WideWaterHorizon, WideWaterSky, sky)
+        : lerp(float3(0.07, 0.1, 0.12), float3(0.65, 0.83, 1.1), sky);
     float highlight = pow(saturate(dot(reflected, normalize(float3(-0.5, 0.8, 0.4)))), 48);
-    environment += 3 * highlight * (1.0 - foam);
-    float3 scatter = float3(0.025, 0.12, 0.17) * (1 - transmission);
+    environment += 3 * highlight * (1.0 - foam) * (splineHybrid ? blend : 1.0);
+    float3 scatter = (splineHybrid ? WideWaterScatter : float3(0.025, 0.12, 0.17)) * (1 - transmission);
     const float3 clearWater = lerp(background * transmission + scatter, environment, fresnel);
     const float3 water = lerp(clearWater, float3(0.76, 0.82, 0.85), foam);
     if (hybrid)
