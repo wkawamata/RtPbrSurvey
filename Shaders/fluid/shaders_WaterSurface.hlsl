@@ -403,7 +403,7 @@ float4 CompositePicWater(float4 position, bool hybrid)
     const float3 clearWater = lerp(background * transmission + scatter, environment, fresnel);
     const float3 water = lerp(clearWater, float3(0.76, 0.82, 0.85), foam);
     if (hybrid)
-        return float4(water, coverage * blend);
+        return float4(water, coverage * blend * (splineHybrid ? 0.75 : 1.0));
     return float4(lerp(opaqueColor.Load(int3(p, 0)).rgb, water, coverage), 1);
 }
 
