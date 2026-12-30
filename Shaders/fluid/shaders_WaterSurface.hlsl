@@ -339,6 +339,18 @@ float4 CompositePicWater(float4 position, bool hybrid)
     depth = max(depth, domainNear);
     if (depth >= InvalidDepth || depth >= SceneDistance(p))
         discard;
+    const float3 world = cameraPosition + ray * depth;
+    float blend = 1.0;
+    const bool splineHybrid = hybrid && (wideShape & 3) == 3;
+    if (hybrid)
+    {
+        const float2 edge = min(world.xz - boundsMinimum.xz, boundsMaximum.xz - world.xz);
+        const float2 span = boundsMaximum.xz - boundsMinimum.xz;
+        const float transition = splineHybrid ? clamp(0.25 * min(span.x, span.y), 0.75, 2.5) : 0.75;
+        blend = smoothstep(0.0, transition, min(edge.x, edge.y));
+        if (blend <= 0.0)
+            discard;
+    }
     const int normalStep = int(clamp(round(PixelRadius(position.xy, depth) / 3.0), 1, 4));
     float3 dx = SurfacePoint(p + int2(normalStep, 0), depth) - SurfacePoint(p - int2(normalStep, 0), depth);
     float3 dy = SurfacePoint(p + int2(0, normalStep), depth) - SurfacePoint(p - int2(0, normalStep), depth);
@@ -346,12 +358,18 @@ float4 CompositePicWater(float4 position, bool hybrid)
     normal = dot(normal, normal) > 1e-12 ? normalize(normal) : -ray;
     if (dot(normal, ray) > 0)
         normal = -normal;
+    if (splineHybrid)
+    {
+        const float3 flatNormal = ray.y <= 0.0 ? float3(0, 1, 0) : float3(0, -1, 0);
+        normal = normalize(lerp(flatNormal, normal, blend));
+    }
     float fresnel = 0.0204 + (1 - 0.0204) * pow(1 - saturate(dot(-ray, normal)), 5);
     float3 transmitted = refract(ray, normal, 1.0 / 1.333);
-    float3 world = cameraPosition + ray * depth;
     float coverage;
     float foam;
     const float path = FilteredThickness(p, depth, coverage, foam);
+    if (splineHybrid)
+        foam *= blend;
     const float refractionDistance = min(path, 0.18) * (1.0 - foam);
     float4 refractedClip = mul(float4(world + transmitted * refractionDistance, 1), viewProjection);
     float2 refractedUV = refractedClip.xy / max(refractedClip.w, 1e-5) * float2(0.5, -0.5) + 0.5;
@@ -370,11 +388,7 @@ float4 CompositePicWater(float4 position, bool hybrid)
     const float3 clearWater = lerp(background * transmission + scatter, environment, fresnel);
     const float3 water = lerp(clearWater, float3(0.76, 0.82, 0.85), foam);
     if (hybrid)
-    {
-        const float2 edge = min(world.xz - boundsMinimum.xz, boundsMaximum.xz - world.xz);
-        const float fade = smoothstep(0.0, 0.75, min(edge.x, edge.y));
-        return float4(water, coverage * fade);
-    }
+        return float4(water, coverage * blend);
     return float4(lerp(opaqueColor.Load(int3(p, 0)).rgb, water, coverage), 1);
 }
 

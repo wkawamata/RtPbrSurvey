@@ -266,6 +266,7 @@ void WaterSurfacePass::Record(ID3D12GraphicsCommandList* commands, const Particl
             return;
         }
         constants = picConstants;
+        constants.wideShape = wide->riverSamples ? 3u : 0u;
         commands->SetGraphicsRoot32BitConstants(0, sizeof(Constants) / sizeof(UINT), &constants, 0);
     }
     commands->SetGraphicsRootShaderResourceView(1, particles.ParticleBuffer()->GetGPUVirtualAddress());
