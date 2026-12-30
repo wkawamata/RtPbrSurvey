@@ -553,6 +553,7 @@ public:
         UINT capacity = 0;
         std::uint64_t dataVersion = 0;
         Engine::ParticleDrawDesc draw;
+        DirectX::XMFLOAT3 worldOffset{};
     };
     static constexpr UINT FluidDebugGlyphCount = 9;
     using FluidStepProducer = std::function<bool(ID3D12GraphicsCommandList&)>;

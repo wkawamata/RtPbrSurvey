@@ -9708,7 +9708,19 @@ void RtPbrSurveyEngine::ExecuteFluidDebugPresentationPass(const RenderPass& pass
             m_fluidDebugVersions[field] = settings.dataVersion;
             checkpoint(exportNames[field]);
         }
-        glyph.RecordDraw(m_commandList.Get(), cameraDraw(settings.draw));
+        auto draw = cameraDraw(settings.draw);
+        const auto& offset = settings.worldOffset;
+        if (offset.x != 0.0f || offset.y != 0.0f || offset.z != 0.0f)
+        {
+            using namespace DirectX;
+            const auto viewProjection = XMMatrixTranspose(XMLoadFloat4x4(&draw.viewProjection));
+            XMStoreFloat4x4(&draw.viewProjection, XMMatrixTranspose(
+                XMMatrixTranslation(offset.x, offset.y, offset.z) * viewProjection));
+            draw.cameraPosition.x -= offset.x;
+            draw.cameraPosition.y -= offset.y;
+            draw.cameraPosition.z -= offset.z;
+        }
+        glyph.RecordDraw(m_commandList.Get(), draw);
         checkpoint(drawNames[field]);
     }
     if (m_waterDensityDebug.enabled && m_waterDensityDebug.showNodes && m_fluidSnapshotValid)
