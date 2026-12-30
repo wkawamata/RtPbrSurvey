@@ -241,8 +241,11 @@ void WaterSurfacePass::Record(ID3D12GraphicsCommandList* commands, const Particl
         constants.radius = a.amplitude;
         constants.cameraUp = {b.center[0], b.center[1], b.age};
         constants.foamEnabled = b.amplitude;
-        constants.boundsMinimum = {wide->center[0] - wide->halfSize[0], wide->level, wide->center[1] - wide->halfSize[1]};
-        constants.boundsMaximum = {wide->center[0] + wide->halfSize[0], wide->level, wide->center[1] + wide->halfSize[1]};
+        // Wide water intersects its own level plane and only reads XZ bounds.
+        constants.boundsMinimum = {wide->center[0] - wide->halfSize[0], wide->outletDirectionXZ[0],
+                                   wide->center[1] - wide->halfSize[1]};
+        constants.boundsMaximum = {wide->center[0] + wide->halfSize[0], wide->outletDirectionXZ[1],
+                                   wide->center[1] + wide->halfSize[1]};
     }
     static_assert(sizeof(Constants) == 56 * sizeof(UINT));
     commands->SetGraphicsRoot32BitConstants(0, sizeof(Constants) / sizeof(UINT), &constants, 0);

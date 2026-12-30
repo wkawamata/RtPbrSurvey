@@ -232,7 +232,9 @@ float3 WideWave(float2 xz, float3 sourceAndAge, float amplitude)
 
 float3 WideHeightAndSlope(float2 xz)
 {
-    const float outgoing = (wideShape & 4) != 0 ? smoothstep(0, 0.5, xz.y - cameraUp.y) : 1;
+    const float2 outletDirection = float2(boundsMinimum.y, boundsMaximum.y);
+    const float outgoing = (wideShape & 4) != 0
+        ? smoothstep(0, 0.5, dot(xz - cameraUp.xy, outletDirection)) : 1;
     return WideWave(xz, cameraRight, radius) + WideWave(xz, cameraUp, foamEnabled) * outgoing;
 }
 

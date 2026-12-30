@@ -26,6 +26,7 @@ struct WideWaterSurface
     float time = 0;
     bool overlayPic = false;
     bool outletWave = false;
+    std::array<float, 2> outletDirectionXZ{0.0f, 1.0f};
     // Each sample stores XZ, half width, and distance along the river.
     std::shared_ptr<const std::vector<std::array<float, 4>>> riverSamples;
 };
