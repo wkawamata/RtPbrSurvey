@@ -4,12 +4,34 @@
 #include "SurfaceTransform.hlsli"
 #include "AlphaMaskCoverage.hlsli"
 
+#if defined(RTPBRSURVEY_PT_VERTEX_LAYOUT) && RTPBRSURVEY_PT_VERTEX_FORMAT == RTPBRSURVEY_PT_VERTEX_SNORM8
+static const uint kSceneVertexStride = RTPBRSURVEY_PT_SNORM8_STRIDE;
+static const uint kSceneVertexTangentOffset = RTPBRSURVEY_PT_SNORM8_TANGENT_OFFSET;
+static const uint kSceneVertexMaterialIdOffset = RTPBRSURVEY_PT_SNORM8_MATERIAL_OFFSET;
+
+float4 UnpackPathTracingSnorm8(uint packed)
+{
+    const int4 channels = asint(uint4(packed << 24, packed << 16, packed << 8, packed)) >> 24;
+    return max(float4(channels) * (1.0 / 127.0), -1.0);
+}
+#elif defined(RTPBRSURVEY_PT_VERTEX_LAYOUT) && RTPBRSURVEY_PT_VERTEX_FORMAT == RTPBRSURVEY_PT_VERTEX_SNORM16
+static const uint kSceneVertexStride = RTPBRSURVEY_PT_SNORM16_STRIDE;
+static const uint kSceneVertexTangentOffset = RTPBRSURVEY_PT_SNORM16_TANGENT_OFFSET;
+static const uint kSceneVertexMaterialIdOffset = RTPBRSURVEY_PT_SNORM16_MATERIAL_OFFSET;
+
+float4 UnpackPathTracingSnorm16(uint2 packed)
+{
+    const int4 channels = asint(uint4(packed.x << 16, packed.x, packed.y << 16, packed.y)) >> 16;
+    return max(float4(channels) * (1.0 / 32767.0), -1.0);
+}
+#else
 static const uint kSceneVertexStride = 52;
+static const uint kSceneVertexTangentOffset = 32;
+static const uint kSceneVertexMaterialIdOffset = 48;
+#endif
 static const uint kSceneVertexPositionOffset = 0;
 static const uint kSceneVertexUvOffset = 12;
 static const uint kSceneVertexNormalOffset = 20;
-static const uint kSceneVertexTangentOffset = 32;
-static const uint kSceneVertexMaterialIdOffset = 48;
 static const uint kInstanceDataStride = 144;
 static const uint kInstanceDataMaterialIdOffset = 128;
 static const uint kInstanceDataMeshIdOffset = 132;
@@ -52,7 +74,13 @@ float3 LoadSceneVertexNormal(uint vertexIndex)
     }
 
     uint normalOffset = vertexIndex * kSceneVertexStride + kSceneVertexNormalOffset;
+#if defined(RTPBRSURVEY_PT_VERTEX_LAYOUT) && RTPBRSURVEY_PT_VERTEX_FORMAT == RTPBRSURVEY_PT_VERTEX_SNORM8
+    return normalize(UnpackPathTracingSnorm8(g_sceneVertices.Load(normalOffset)).xyz);
+#elif defined(RTPBRSURVEY_PT_VERTEX_LAYOUT) && RTPBRSURVEY_PT_VERTEX_FORMAT == RTPBRSURVEY_PT_VERTEX_SNORM16
+    return normalize(UnpackPathTracingSnorm16(g_sceneVertices.Load2(normalOffset)).xyz);
+#else
     return normalize(asfloat(g_sceneVertices.Load3(normalOffset)));
+#endif
 }
 
 float4 LoadSceneVertexTangent(uint vertexIndex)
@@ -63,7 +91,13 @@ float4 LoadSceneVertexTangent(uint vertexIndex)
     }
 
     uint tangentOffset = vertexIndex * kSceneVertexStride + kSceneVertexTangentOffset;
+#if defined(RTPBRSURVEY_PT_VERTEX_LAYOUT) && RTPBRSURVEY_PT_VERTEX_FORMAT == RTPBRSURVEY_PT_VERTEX_SNORM8
+    return UnpackPathTracingSnorm8(g_sceneVertices.Load(tangentOffset));
+#elif defined(RTPBRSURVEY_PT_VERTEX_LAYOUT) && RTPBRSURVEY_PT_VERTEX_FORMAT == RTPBRSURVEY_PT_VERTEX_SNORM16
+    return UnpackPathTracingSnorm16(g_sceneVertices.Load2(tangentOffset));
+#else
     return asfloat(g_sceneVertices.Load4(tangentOffset));
+#endif
 }
 
 float2 LoadSceneVertexUv(uint vertexIndex)
