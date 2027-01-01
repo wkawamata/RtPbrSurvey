@@ -43,35 +43,63 @@ float3 Unproject(float2 pixel, float depth)
     return world.xyz / world.w;
 }
 
-float3 Ray(float2 pixel)
+bool OrthographicView()
 {
-    return normalize(Unproject(pixel, 0.5) - cameraPosition);
+    return (filterAxis & 2u) != 0;
+}
+
+struct WaterRay
+{
+    float3 origin;
+    float3 direction;
+};
+
+WaterRay ViewRay(float2 pixel)
+{
+    WaterRay ray;
+    if (OrthographicView())
+    {
+        ray.origin = Unproject(pixel, 0.0);
+        ray.direction = normalize(Unproject(pixel, 1.0) - ray.origin);
+    }
+    else
+    {
+        ray.origin = cameraPosition;
+        ray.direction = normalize(Unproject(pixel, 0.5) - cameraPosition);
+    }
+    return ray;
 }
 
 float SceneDistance(int2 pixel)
 {
-    float depth = opaqueDepth.Load(int3(pixel, 0));
-    return depth >= 0.999999 ? InvalidDepth :
-        length(Unproject(float2(pixel) + 0.5, depth) - cameraPosition);
+    const float depth = opaqueDepth.Load(int3(pixel, 0));
+    if (depth >= 0.999999)
+        return InvalidDepth;
+    const float2 center = float2(pixel) + 0.5;
+    const float3 world = Unproject(center, depth);
+    if (!OrthographicView())
+        return length(world - cameraPosition);
+    const WaterRay ray = ViewRay(center);
+    return dot(world - ray.origin, ray.direction);
 }
 
 // Restrict the splat ray segment to the fluid domain. Handle parallel rays
 // explicitly to avoid NaNs when a ray lies on a box face.
-bool WaterBounds(float3 ray, out float nearDistance, out float farDistance)
+bool WaterBounds(WaterRay ray, out float nearDistance, out float farDistance)
 {
     nearDistance = 0.001;
     farDistance = InvalidDepth;
     [unroll] for (uint axis = 0; axis < 3; ++axis)
     {
-        if (abs(ray[axis]) < 1e-7)
+        if (abs(ray.direction[axis]) < 1e-7)
         {
-            if (cameraPosition[axis] < boundsMinimum[axis] || cameraPosition[axis] > boundsMaximum[axis])
+            if (ray.origin[axis] < boundsMinimum[axis] || ray.origin[axis] > boundsMaximum[axis])
                 return false;
         }
         else
         {
-            const float a = (boundsMinimum[axis] - cameraPosition[axis]) / ray[axis];
-            const float b = (boundsMaximum[axis] - cameraPosition[axis]) / ray[axis];
+            const float a = (boundsMinimum[axis] - ray.origin[axis]) / ray.direction[axis];
+            const float b = (boundsMaximum[axis] - ray.origin[axis]) / ray.direction[axis];
             nearDistance = max(nearDistance, min(a, b));
             farDistance = min(farDistance, max(a, b));
         }
@@ -107,9 +135,9 @@ struct SplatOutput
 };
 SplatOutput SplatPS(Splat input)
 {
-    float3 ray = Ray(input.position.xy);
-    float3 offset = input.center - cameraPosition;
-    float b = dot(ray, offset);
+    const WaterRay ray = ViewRay(input.position.xy);
+    float3 offset = input.center - ray.origin;
+    float b = dot(ray.direction, offset);
     float discriminant = b * b - dot(offset, offset) + radius * radius;
     if (discriminant <= 0)
         discard;
@@ -136,7 +164,8 @@ float4 FullscreenVS(uint id : SV_VertexID) : SV_POSITION
 
 float PixelRadius(float2 pixel, float depth)
 {
-    float3 world = cameraPosition + Ray(pixel) * depth;
+    const WaterRay ray = ViewRay(pixel);
+    float3 world = ray.origin + ray.direction * depth;
     float4 clip = mul(float4(world + cameraRight * radius, 1), viewProjection);
     float2 projected = (clip.xy / max(clip.w, 1e-5) * float2(0.5, -0.5) + 0.5) * float2(width, height);
     return max(length(projected - pixel), 1.0);
@@ -146,7 +175,7 @@ float FilterPS(float4 position : SV_POSITION) : SV_Target
 {
     const int2 p = int2(position.xy);
     const int2 limit = int2(width, height) - 1;
-    const int2 direction = filterAxis == 0 ? int2(1, 0) : int2(0, 1);
+    const int2 direction = (filterAxis & 1u) == 0 ? int2(1, 0) : int2(0, 1);
     float center = surfaceDepth.Load(int3(p, 0));
     const float opaque = SceneDistance(p);
     if (center >= InvalidDepth)
@@ -205,7 +234,8 @@ float3 SurfacePoint(int2 p, float center)
     float depth = surfaceDepth.Load(int3(p, 0));
     if (depth >= InvalidDepth || abs(depth - center) > radius * 3)
         depth = center;
-    return cameraPosition + Ray(float2(p) + 0.5) * depth;
+    const WaterRay ray = ViewRay(float2(p) + 0.5);
+    return ray.origin + ray.direction * depth;
 }
 
 // The analytic height field is evaluated in world XZ. Each disturbance has
@@ -275,10 +305,11 @@ static const float3 WideWaterSky = float3(0.67, 0.82, 0.96);
 
 float4 CompositeWideWater(float2 pixel)
 {
-    const float3 ray = Ray(pixel);
+    const WaterRay viewRay = ViewRay(pixel);
+    const float3 ray = viewRay.direction;
     if (abs(ray.y) < 1e-6)
         discard;
-    const float planeDistance = (wideLevel - cameraPosition.y) / ray.y;
+    const float planeDistance = (wideLevel - viewRay.origin.y) / ray.y;
     if (planeDistance <= 0)
         discard;
     float distance = planeDistance;
@@ -287,7 +318,7 @@ float4 CompositeWideWater(float2 pixel)
         // Refine the ray hit around the horizontal reference plane.
         [unroll] for (int step = 0; step < 2; ++step)
         {
-            const float2 xz = (cameraPosition + ray * distance).xz;
+            const float2 xz = (viewRay.origin + ray * distance).xz;
             distance = planeDistance + WideHeightAndSlope(xz).z / ray.y;
         }
     }
@@ -296,7 +327,7 @@ float4 CompositeWideWater(float2 pixel)
     if (distance <= 0 || distance >= opaque)
         discard;
 
-    const float3 world = cameraPosition + ray * distance;
+    const float3 world = viewRay.origin + ray * distance;
     const float2 halfSize = 0.5 * (boundsMaximum.xz - boundsMinimum.xz);
     const float2 center = 0.5 * (boundsMaximum.xz + boundsMinimum.xz);
     const float2 footprint = (world.xz - center) / halfSize;
@@ -339,14 +370,15 @@ float4 CompositePicWater(float4 position, bool hybrid)
     float depth = surfaceDepth.Load(int3(p, 0));
     if (depth >= InvalidDepth)
         discard;
-    float3 ray = Ray(position.xy);
+    const WaterRay viewRay = ViewRay(position.xy);
+    const float3 ray = viewRay.direction;
     float domainNear, domainFar;
-    if (!WaterBounds(ray, domainNear, domainFar) || depth >= domainFar)
+    if (!WaterBounds(viewRay, domainNear, domainFar) || depth >= domainFar)
         discard;
     depth = max(depth, domainNear);
     if (depth >= InvalidDepth || depth >= SceneDistance(p))
         discard;
-    const float3 world = cameraPosition + ray * depth;
+    const float3 world = viewRay.origin + ray * depth;
     float blend = 1.0;
     const bool splineHybrid = hybrid && (wideShape & 3) == 3;
     if (hybrid)
@@ -388,7 +420,7 @@ float4 CompositePicWater(float4 position, bool hybrid)
     float opticalPath = path;
     if (splineHybrid && abs(ray.y) > 1e-6)
     {
-        const float referenceDepth = (wideLevel - cameraPosition.y) / ray.y;
+        const float referenceDepth = (wideLevel - viewRay.origin.y) / ray.y;
         const float opaqueDepthAlongRay = SceneDistance(p);
         if (referenceDepth > 0 && referenceDepth < opaqueDepthAlongRay)
             opticalPath = lerp(min(opaqueDepthAlongRay - referenceDepth, 3.0), path, blend);
@@ -454,7 +486,9 @@ float4 SplashPS(SplashVertex input) : SV_Target
 {
     const float radiusSquared = dot(input.corner, input.corner);
     const int2 p = int2(input.position.xy);
-    const float distance = length(input.world - cameraPosition);
+    const WaterRay ray = ViewRay(input.position.xy);
+    const float distance = OrthographicView() ? dot(input.world - ray.origin, ray.direction)
+        : length(input.world - cameraPosition);
     const float water = surfaceDepth.Load(int3(p, 0));
     if (radiusSquared >= 1 || distance >= min(water, SceneDistance(p)))
         discard;

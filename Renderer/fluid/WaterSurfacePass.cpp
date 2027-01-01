@@ -201,7 +201,8 @@ void WaterSurfacePass::Record(ID3D12GraphicsCommandList* commands, const Particl
                               const DirectX::XMFLOAT4X4& inverseViewProjection,
                               const ParticleRenderPass& particles,
                               float radius, const std::array<float, 3>& extent, const std::array<float, 3>& offset,
-                              const std::function<void(const char*)>& checkpoint, const WideWaterSurface* wide)
+                              const std::function<void(const char*)>& checkpoint, const WideWaterSurface* wide,
+                              bool orthographic)
 {
     constexpr auto Read = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
     constexpr auto Write = D3D12_RESOURCE_STATE_RENDER_TARGET;
@@ -225,6 +226,9 @@ void WaterSurfacePass::Record(ID3D12GraphicsCommandList* commands, const Particl
                         camera.cameraRight, float(width_), camera.cameraUp, float(height_), 0,
                         {-offset[0], -offset[1], -offset[2]},
                         {extent[0] - offset[0], extent[1] - offset[1], extent[2] - offset[2]}, foam_ ? 1.0f : 0.0f};
+    constexpr UINT OrthographicFlag = 2u;
+    const UINT viewFlags = orthographic ? OrthographicFlag : 0u;
+    constants.filterAxis = viewFlags;
     const Constants picConstants = constants;
     if (wide)
     {
@@ -302,7 +306,7 @@ void WaterSurfacePass::Record(ID3D12GraphicsCommandList* commands, const Particl
         const UINT axis = pass % 2;
         const UINT source = pass == 0 ? 0 : (axis == 0 ? 3 : 2);
         const UINT target = 2 + axis;
-        constants.filterAxis = axis;
+        constants.filterAxis = viewFlags | axis;
         commands->SetGraphicsRoot32BitConstants(0, sizeof(Constants) / sizeof(UINT), &constants, 0);
         commands->SetGraphicsRootDescriptorTable(3, Srv(source));
         Transition(commands, textures_[target].Get(), Read, Write);

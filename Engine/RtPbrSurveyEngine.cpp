@@ -9619,7 +9619,8 @@ void RtPbrSurveyEngine::ExecuteParticlePass(const RenderPass& pass)
         m_waterSurface.Record(m_commandList.Get(), drawDesc, m_constantBufferData.invViewProjection,
             m_particlePass, water.splatRadius, water.extent, water.offset,
             [this](const char* name) { m_gpuWorkMeter.SetCheckPoint(m_commandList.Get(), name); },
-            m_wideWater ? &*m_wideWater : nullptr);
+            m_wideWater ? &*m_wideWater : nullptr,
+            m_scene.camera.projection == Engine::CameraProjection::Orthographic);
     }
     else
 #endif

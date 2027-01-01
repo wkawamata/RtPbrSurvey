@@ -45,7 +45,8 @@ public:
     void Record(ID3D12GraphicsCommandList* commands, const ParticleDrawDesc& camera,
                 const DirectX::XMFLOAT4X4& inverseViewProjection, const ParticleRenderPass& particles,
                 float radius, const std::array<float, 3>& extent, const std::array<float, 3>& offset,
-                const std::function<void(const char*)>& checkpoint, const WideWaterSurface* wide = nullptr);
+                const std::function<void(const char*)>& checkpoint, const WideWaterSurface* wide = nullptr,
+                bool orthographic = false);
 private:
     struct Constants
     {
