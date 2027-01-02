@@ -149,6 +149,8 @@ struct CommandLineOptions
     bool pathTracingRrSmoothVolumeExperiment = false;
     bool pathTracingRrRoughVolumeExperiment = false;
     bool pathTracingRrTransmissionMotionExperiment = false;
+    bool pathTracingRrPlanarReflectionPsr = false;
+    UINT pathTracingRrGlassGuideMode = 0;
     std::filesystem::path pathTracingRrLifecycleValidationDirectory;
     std::filesystem::path pathTracingRrRecoveryValidationDirectory;
     std::filesystem::path pathTracingRrRegressionValidationDirectory;
