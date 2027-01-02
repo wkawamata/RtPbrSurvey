@@ -96,6 +96,11 @@ void ProceduralGridPass::RecordDraw(
         cells[axis] = rectangular ? (std::min)(desc.cells[axis], 37836u) : 2u * halfExtent;
         minimum[axis] = desc.origin[axis] - (rectangular ? 0.0f : halfExtent * desc.spacing);
     }
+    if (desc.xzPlane)
+    {
+        cells[1] = 0;
+        minimum[1] = desc.origin[1];
+    }
     const UINT stride = std::clamp(desc.lineStride, 1u, 37836u);
     const UINT64 nx = (UINT64(cells[0]) + stride - 1) / stride + 1;
     const UINT64 ny = (UINT64(cells[1]) + stride - 1) / stride + 1;

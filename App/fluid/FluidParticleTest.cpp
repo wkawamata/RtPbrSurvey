@@ -8,6 +8,8 @@
 #include "imgui.h"
 
 #include <algorithm>
+#include <cmath>
+#include <dxgi1_6.h>
 
 namespace App
 {
@@ -95,22 +97,70 @@ void FluidParticleTest::BuildScene(Engine::SceneBuilder& builder, const RtFluid:
     }
 }
 
-Engine::WaterMeshSettings FluidParticleTest::WaterSettings() const
+Engine::WaterMeshSettings FluidParticleTest::WaterSettings(const RtFluid::PicSimulationSettings& configuration)
 {
     Engine::WaterMeshSettings settings;
-    settings.particleCount = m_settings.particleCount;
-    settings.spacing = m_settings.cellSpacing / 1.5f;
+    settings.particleCount = configuration.particleCount;
+    settings.splatRadius = configuration.InitialParticleSpacing() * 1.4f;
+    settings.spacing = configuration.cellSpacing / 1.5f;
     settings.support = settings.spacing * 2.25f;
-    settings.extent = m_settings.Extent();
+    settings.extent = configuration.Extent();
     for (unsigned int axis = 0; axis < 3; ++axis)
-        settings.nodes[axis] = (m_settings.cells[axis] * 3 + 1) / 2 + 3;
+        settings.nodes[axis] = (configuration.cells[axis] * 3 + 1) / 2 + 3;
     settings.offset = {settings.extent[0] / 2, 0, settings.extent[2] / 2};
     // Normalize the kernel sum to the reference water column's particle density.
-    const float volume = settings.extent[0] * settings.extent[1] * settings.extent[2];
+    const float volume = configuration.InitialWaterVolume();
+    const RtFluid::PicSimulationSettings reference;
     const float supportRatio = WATER_RECONSTRUCTION_SUPPORT / settings.support;
-    settings.densityScale = (6144.0f / settings.particleCount) * (volume / (1.6f * 1.2f * 1.0f)) *
+    settings.densityScale = (float(reference.particleCount) / settings.particleCount) *
+                            (volume / reference.InitialWaterVolume()) *
                             supportRatio * supportRatio * supportRatio;
     return settings;
+}
+
+std::string FluidParticleTest::CheckMemoryBudget(ID3D12Device* device, IDXGIFactory4* factory,
+                                                  const RtFluid::PicSimulationSettings& settings)
+{
+    if (const char* error = settings.ValidationError())
+        return error;
+    const auto water = WaterSettings(settings);
+
+    // Include the worst-case debug displays and PT buffers even when SSFR is selected.
+    const UINT64 particles = settings.particleCount;
+    const UINT64 cells = settings.CellCount();
+    const UINT64 faces = settings.FaceStride();
+    const UINT64 nodes = water.NodeCount();
+    UINT64 bytes = 36 * particles + 28 * cells + 48 * faces + settings.BoundaryBytes() + settings.FlipHistoryBytes() + settings.ApicAffineBytes();
+    bytes += sizeof(RtPbrSurvey::ParticleGpuData) * (3 * particles + 7 * cells + nodes);
+    bytes += 4 * (nodes + WATER_DENSITY_HEADER_UINTS) + water.CounterBytes();
+    // Committed buffer alignment and miscellaneous small buffers.
+    bytes += 64ull * D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+
+    Microsoft::WRL::ComPtr<ID3D12Device5> rayDevice;
+    if (SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&rayDevice))))
+    {
+        D3D12_FEATURE_DATA_D3D12_OPTIONS5 options{};
+        if (SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options, sizeof(options))) &&
+            options.RaytracingTier != D3D12_RAYTRACING_TIER_NOT_SUPPORTED)
+        {
+            const UINT64 geometryBytes = Engine::WaterMeshPass::GeometryMemoryBytes(rayDevice.Get(), water);
+            if (!geometryBytes)
+                return "Unable to estimate water acceleration structure memory.";
+            bytes += geometryBytes;
+        }
+    }
+
+    Microsoft::WRL::ComPtr<IDXGIAdapter3> adapter;
+    DXGI_QUERY_VIDEO_MEMORY_INFO memory{};
+    if (FAILED(factory->EnumAdapterByLuid(device->GetAdapterLuid(), IID_PPV_ARGS(&adapter))) ||
+        FAILED(adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &memory)))
+        return "Unable to query the GPU memory budget. Apply cancelled.";
+    const UINT64 available = memory.Budget > memory.CurrentUsage ? memory.Budget - memory.CurrentUsage : 0;
+    // Reserve headroom for other renderer allocations and budget fluctuations.
+    if (bytes > available - available / 5)
+        return "Insufficient GPU memory budget (estimated " + std::to_string((bytes + 1048575) / 1048576) +
+               " MiB, available " + std::to_string(available / 1048576) + " MiB). Reduce grid resolution or particles.";
+    return {};
 }
 
 void FluidParticleTest::SetConfiguration(const RtFluid::PicSimulationSettings& settings)
@@ -137,6 +187,24 @@ std::optional<RtFluid::PicSimulationSettings> FluidParticleTest::DrawConfigurati
     if (!ImGui::TreeNode("Simulation settings"))
         return std::nullopt;
     auto& settings = m_draftSettings;
+    const RtFluid::PicTransfer transfers[] = {RtFluid::PicTransfer::Pic, RtFluid::PicTransfer::Flip, RtFluid::PicTransfer::Apic};
+    if (ImGui::BeginCombo("Velocity transfer", RtFluid::PicTransferName(settings.transfer)))
+    {
+        for (const auto transfer : transfers)
+        {
+            const bool selected = settings.transfer == transfer;
+            if (ImGui::Selectable(RtFluid::PicTransferName(transfer), selected))
+                settings.transfer = transfer;
+            if (selected)
+                ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+    }
+    if (settings.transfer == RtFluid::PicTransfer::Flip)
+    {
+        ImGui::SliderFloat("FLIP ratio", &settings.flipRatio, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::TextUnformatted("0 = PIC, 1 = pure FLIP");
+    }
     int count = static_cast<int>(settings.particleCount);
     int cells[] = {int(settings.cells[0]), int(settings.cells[1]), int(settings.cells[2])};
     ImGui::DragInt("Particles", &count, 64, 1, 262144, "%d", ImGuiSliderFlags_AlwaysClamp);
@@ -147,11 +215,42 @@ std::optional<RtFluid::PicSimulationSettings> FluidParticleTest::DrawConfigurati
     settings.particleCount = static_cast<unsigned int>(count);
     for (unsigned int axis = 0; axis < 3; ++axis)
         settings.cells[axis] = static_cast<unsigned int>(cells[axis]);
+    int obstacle = static_cast<int>(settings.obstacle.type);
+    if (ImGui::Combo("Fixed demo obstacle", &obstacle, "None\0Sphere\0Box\0"))
+        settings.obstacle = DemoObstacle(settings, static_cast<RtFluid::PicObstacleType>(obstacle));
     if (ImGui::Button("Restore defaults"))
         settings = {};
     const auto extent = settings.Extent();
     ImGui::Text("Domain: %.3f x %.3f x %.3f m", extent[0], extent[1], extent[2]);
-    ImGui::BeginDisabled(!allowApply || !settings.IsValid());
+    const char* validationError = settings.ValidationError();
+    if (validationError)
+        ImGui::TextWrapped("%s", validationError);
+    else
+    {
+        ImGui::Text("Cells: %u", settings.CellCount());
+        const auto water = settings.InitialWaterExtent();
+        ImGui::Text("Initial water: %.3f x %.3f x %.3f m", water[0], water[1], water[2]);
+        ImGui::Text("Initial spacing: %.4f m", settings.InitialParticleSpacing());
+        const auto reconstruction = WaterSettings(settings);
+        ImGui::Text("SSFR particle radius: %.4f m", reconstruction.splatRadius);
+        ImGui::Text("PT density grid: %u x %u x %u (%u BLAS)", reconstruction.nodes[0],
+                    reconstruction.nodes[1], reconstruction.nodes[2], reconstruction.ChunkCount());
+        ImGui::Text("PT triangle budget: %u (fallback stride %u)",
+                    reconstruction.VertexCount() / 3, reconstruction.FallbackStride());
+        ImGui::Text("Particles per liquid cell (avg): %.2f", settings.InitialParticlesPerCell());
+        ImGui::Text("Internal substeps: %u (%.6f s)", settings.SubstepCount(), settings.SubstepSeconds());
+        ImGui::Text("Pressure sweeps per substep: %u", RtFluid::PicSimulationSettings::PressureSweeps);
+        if (settings.SubstepCount() == RtFluid::PicSimulationSettings::MaxSubsteps)
+            ImGui::TextWrapped("Warning: internal substep limit reached. Consider reducing time step.");
+        if (settings.InitialParticlesPerCell() < 1.0f)
+            ImGui::TextWrapped("Warning: sparse initial particles may leave empty liquid cells.");
+        const float gravity = std::sqrt(settings.gravity[0] * settings.gravity[0] +
+                                        settings.gravity[1] * settings.gravity[1] +
+                                        settings.gravity[2] * settings.gravity[2]);
+        if (gravity * settings.timeStep * settings.timeStep > settings.cellSpacing)
+            ImGui::TextWrapped("Warning: gravity alone can move a particle more than one cell per step. Reduce the time step.");
+    }
+    ImGui::BeginDisabled(!allowApply || validationError != nullptr);
     const bool apply = ImGui::Button("Apply");
     ImGui::EndDisabled();
     if (!status.empty())
@@ -165,8 +264,12 @@ std::optional<RtFluid::PicSimulationSettings> FluidParticleTest::DrawConfigurati
 
 void FluidParticleTest::DrawControls(const std::function<std::optional<std::uint64_t>()>& startCapture)
 {
-    ImGui::Text("GPU PIC: %u particles, %.0f steps/s", m_settings.particleCount,
-                1.0 / m_settings.timeStep);
+    if (m_settings.transfer == RtFluid::PicTransfer::Flip)
+        ImGui::Text("GPU FLIP (%.2f): %u particles, %.0f steps/s", m_settings.flipRatio,
+                    m_settings.particleCount, 1.0 / m_settings.timeStep);
+    else
+        ImGui::Text("GPU %s: %u particles, %.0f steps/s", RtFluid::PicTransferName(m_settings.transfer),
+                    m_settings.particleCount, 1.0 / m_settings.timeStep);
 
     const float playPauseWidth = ImGui::CalcTextSize("Wait for start").x + 2.0f * ImGui::GetStyle().FramePadding.x;
     const char* playbackLabel = m_waitingToStart ? "Wait for start###SimulationPlayback" :
@@ -225,7 +328,8 @@ void FluidParticleTest::DrawControls(const std::function<std::optional<std::uint
     ImGui::Checkbox("Depth test (opaque scene)", &m_debugDepthTest);
     if (!m_overlaySupported)
         ImGui::TextUnformatted("Debug overlays require native full-viewport rendering.");
-    const char* names[] = {"Particles", "Grid velocity", "Pressure", "Divergence", "Liquid cells", "Particle velocity"};
+    const char* names[] = {"Particles", "Grid velocity", "Pressure", "Divergence", "Liquid cells", "Particle velocity",
+                           "Solid cells", "Solid distance (SDF)", "Boundary speed"};
     for (unsigned int index = 0; index < m_debugEnabled.size(); ++index)
         ImGui::Checkbox(names[index], &m_debugEnabled[index]);
     ImGui::Checkbox("PIC grid", &m_picGridVisible);
@@ -298,6 +402,25 @@ void FluidParticleTest::DrawControls(const std::function<std::optional<std::uint
         ImGui::SliderFloat("Cell size (m)", &m_liquidStyle.size, 0.005f, m_settings.cellSpacing, "%.3f");
         ImGui::TreePop();
     }
+    if (m_debugEnabled[6] && ImGui::TreeNode("Solid cell settings"))
+    {
+        ImGui::ColorEdit4("Solid RGBA", m_solidStyle.positive.data());
+        ImGui::SliderFloat("Cell size (m)", &m_solidStyle.size, 0.005f, m_settings.cellSpacing, "%.3f");
+        ImGui::TreePop();
+    }
+    if (m_debugEnabled[7] && ImGui::TreeNode("Solid distance settings"))
+    {
+        float band = m_sdfStyle.maximum;
+        if (ImGui::SliderFloat("Distance band (m)", &band, 0.005f, 0.25f, "%.3f"))
+        {
+            m_sdfStyle.minimum = -band;
+            m_sdfStyle.maximum = band;
+        }
+        ImGui::TextUnformatted("Blue: inside. Red: outside.");
+        ImGui::TreePop();
+    }
+    if (m_debugEnabled[8])
+        ImGui::TextUnformatted("Boundary speed: green = stationary, red = 1 m/s or more.");
     if (m_picGridVisible && ImGui::TreeNode("PIC grid settings"))
     {
         ImGui::Text("MAC grid: %u x %u x %u cells; spacing %.3f m", m_settings.cells[0],
@@ -339,6 +462,14 @@ void FluidParticleTest::ArrowControls::Draw()
     ImGui::SliderFloat("Arrow max length (m)", &maxLength, 0.01f, 0.25f, "%.3f");
 }
 
+RtFluid::PicObstacle FluidParticleTest::DemoObstacle(const RtFluid::PicSimulationSettings& settings,
+                                                     RtFluid::PicObstacleType type)
+{
+    const auto domain = settings.Extent();
+    const float size = 0.12f * (std::min)({domain[0], domain[1], domain[2]});
+    return {type, {0.40f * domain[0], 0.19f * domain[1], 0.53f * domain[2]}, {size, size, size}};
+}
+
 void FluidParticleTest::SetDisplay(int display)
 {
     // Compatibility with existing -FluidField automation.
@@ -350,12 +481,14 @@ void FluidParticleTest::SetDisplay(int display)
         m_debugEnabled[5] = true;
     else if (display == 8)
         m_densityDebug.showNodes = true;
+    else if (display >= 9 && display <= 11)
+        m_debugEnabled[display - 3] = true;
 }
 
 void FluidParticleTest::SetDebugMask(unsigned int mask)
 {
     for (unsigned int index = 0; index < m_debugEnabled.size(); ++index)
-        m_debugEnabled[index] = (mask & (1u << index)) != 0;
+        m_debugEnabled[index] = (mask & (1u << (index < 6 ? index : index + 3))) != 0;
     m_picGridVisible = (mask & 64u) != 0;
     m_densityDebug.showNodes = (mask & 128u) != 0;
     m_densityGridVisible = (mask & 256u) != 0;
@@ -367,7 +500,7 @@ unsigned int FluidParticleTest::DebugMask() const
         (m_densityDebug.showNodes ? 128u : 0u) | (m_densityGridVisible ? 256u : 0u);
     for (unsigned int index = 0; index < m_debugEnabled.size(); ++index)
         if (m_debugEnabled[index])
-            mask |= 1u << index;
+            mask |= 1u << (index < 6 ? index : index + 3);
     return mask;
 }
 
@@ -642,8 +775,9 @@ bool FluidParticleTest::Update(RtPbrSurveyEngine& renderer, ID3D12Device* device
     std::copy_n(m_densityGridColor, 4, densityGrid.color);
     renderer.SetWaterDensityDebug(m_densityDebug, densityGrid);
     const auto region = m_picRegion.Resolve(m_settings.cells);
-    const std::array<RtFluid::PicFieldStyle, 6> styles = {
-        m_particleStyle, m_gridVelocityStyle, m_pressureStyle, m_divergenceStyle, m_liquidStyle, {}};
+    const std::array<RtFluid::PicFieldStyle, 9> styles = {
+        m_particleStyle, m_gridVelocityStyle, m_pressureStyle, m_divergenceStyle, m_liquidStyle, {},
+        m_solidStyle, m_sdfStyle, m_boundarySpeedStyle};
     if (region != m_renderRegion || styles != m_renderStyles || m_particleArrowColor != m_renderParticleArrowColor)
     {
         m_renderRegion = region;
@@ -658,7 +792,7 @@ bool FluidParticleTest::Update(RtPbrSurveyEngine& renderer, ID3D12Device* device
         glyph.enabled = active && m_debugEnabled[field];
         glyph.capacity = field == 0 || field == 5 ? m_settings.particleCount : m_settings.CellCount();
         glyph.dataVersion = m_debugDataVersion;
-        glyph.draw.cells = field == 4;
+        glyph.draw.cells = field == 4 || field == 6;
         glyph.draw.arrows = field == 1 || field == 5;
         const auto& arrow = field == 5 ? m_particleArrow : m_gridArrow;
         glyph.draw.arrowWidth = arrow.width;
@@ -717,7 +851,8 @@ void FluidParticleTest::RecordDebugOutput(UINT field, ID3D12GraphicsCommandList&
                                          ID3D12Resource& args, UINT capacity)
 {
     static constexpr RtFluid::PicDisplay displays[] = {RtFluid::PicDisplay::ParticleMarkers, RtFluid::PicDisplay::Velocity,
-        RtFluid::PicDisplay::Pressure, RtFluid::PicDisplay::Divergence, RtFluid::PicDisplay::Liquid, RtFluid::PicDisplay::ParticleVelocity};
+        RtFluid::PicDisplay::Pressure, RtFluid::PicDisplay::Divergence, RtFluid::PicDisplay::Liquid, RtFluid::PicDisplay::ParticleVelocity,
+        RtFluid::PicDisplay::SolidCells, RtFluid::PicDisplay::SolidDistance, RtFluid::PicDisplay::BoundarySpeed};
     m_simulation.RecordRenderOutput(commands, particles, args, capacity, displays[field],
                                     m_renderRegion, m_renderParticleArrowColor, m_renderStyles[field]);
 }

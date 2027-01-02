@@ -3292,10 +3292,14 @@ void RtPbrSurveyEngine::LoadAssets()
         const auto fullscreenVs = LoadShaderBytecode(L"shaders_WaterSurface_FullscreenVS.cso");
         const auto filterPs = LoadShaderBytecode(L"shaders_WaterSurface_FilterPS.cso");
         const auto compositePs = LoadShaderBytecode(L"shaders_WaterSurface_CompositePS.cso");
+        const auto splashVs = LoadShaderBytecode(L"shaders_WaterSurface_SplashVS.cso");
+        const auto splashPs = LoadShaderBytecode(L"shaders_WaterSurface_SplashPS.cso");
+        const auto hybridPs = LoadShaderBytecode(L"shaders_WaterSurface_CompositeHybridPS.cso");
         m_waterSurface.Create(m_graphicsDevice.Device(),
             {splatVs.data, splatVs.size}, {splatPs.data, splatPs.size},
             {fullscreenVs.data, fullscreenVs.size}, {filterPs.data, filterPs.size},
-            {compositePs.data, compositePs.size});
+            {compositePs.data, compositePs.size}, {splashVs.data, splashVs.size}, {splashPs.data, splashPs.size},
+            {hybridPs.data, hybridPs.size});
         const auto clear = LoadShaderBytecode(L"shaders_WaterMesh_Clear.cso");
         const auto deposit = LoadShaderBytecode(L"shaders_WaterMesh_Deposit.cso");
         const auto clearVertices = LoadShaderBytecode(L"shaders_WaterMesh_ClearVertices.cso");
@@ -6956,6 +6960,36 @@ std::optional<UINT> RtPbrSurveyEngine::ReadFluidDebugInstanceCount(UINT field)
     readback->Unmap(0, &noWrites);
     return count;
 }
+
+std::optional<Engine::WaterMeshValidation> RtPbrSurveyEngine::ReadWaterMeshValidation()
+{
+    if (!m_waterMesh.Ready())
+        return std::nullopt;
+    auto* device = m_graphicsDevice.Device();
+    ComPtr<ID3D12CommandAllocator> allocator;
+    ComPtr<ID3D12GraphicsCommandList> commands;
+    ComPtr<ID3D12Resource> readback;
+    ThrowIfFailed(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator)));
+    ThrowIfFailed(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                          allocator.Get(), nullptr, IID_PPV_ARGS(&commands)));
+    const UINT64 bytes = m_waterMesh.ValidationBytes();
+    const CD3DX12_HEAP_PROPERTIES heap(D3D12_HEAP_TYPE_READBACK);
+    const auto desc = CD3DX12_RESOURCE_DESC::Buffer(bytes);
+    ThrowIfFailed(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+        D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&readback)));
+    m_waterMesh.RecordValidationCopy(commands.Get(), readback.Get());
+    ThrowIfFailed(commands->Close());
+    ID3D12CommandList* lists[] = {commands.Get()};
+    m_graphicsDevice.ExecuteCommandLists(1, lists);
+    WaitForGpu();
+    const D3D12_RANGE range{0, static_cast<SIZE_T>(bytes)};
+    void* mapped = nullptr;
+    ThrowIfFailed(readback->Map(0, &range, &mapped));
+    const auto stats = m_waterMesh.ValidateReadback(mapped);
+    const D3D12_RANGE noWrites{0, 0};
+    readback->Unmap(0, &noWrites);
+    return stats;
+}
 #endif
 
 void RtPbrSurveyEngine::ApplyPendingParticleSettings()
@@ -9539,7 +9573,11 @@ void RtPbrSurveyEngine::ExecuteParticlePass(const RenderPass& pass)
 {
     UNREFERENCED_PARAMETER(pass);
 
-    if (!m_particlePass.HasBuffers())
+    if (!m_particlePass.HasBuffers()
+#ifdef RTPBRSURVEY_WATER_SURFACE
+        && !m_wideWater
+#endif
+        )
     {
         return;
     }
@@ -9573,16 +9611,23 @@ void RtPbrSurveyEngine::ExecuteParticlePass(const RenderPass& pass)
                               m_particlePass.Capacity());
     }
 #ifdef RTPBRSURVEY_WATER_SURFACE
-    if (m_waterSurfaceEnabled && m_fluidSnapshotValid && m_renderingPath == RenderingPath::Deferred)
+    if ((m_wideWater || (m_waterSurfaceEnabled && m_fluidSnapshotValid)) &&
+        m_renderingPath == RenderingPath::Deferred)
     {
-        if (!m_waterSurface.Matches(m_depthStencil.Get(), m_lightPassRenderTarget.Get()))
+        const bool wideOnly = m_wideWater && !(m_wideWater->overlayPic && m_waterSurfaceEnabled && m_fluidSnapshotValid);
+        if (!m_waterSurface.Matches(m_depthStencil.Get(), m_lightPassRenderTarget.Get(), wideOnly))
         {
             WaitForGpu();
-            m_waterSurface.Resize(m_depthStencil.Get(), m_lightPassRenderTarget.Get());
+            m_waterSurface.Resize(m_depthStencil.Get(), m_lightPassRenderTarget.Get(), wideOnly);
         }
-        m_particlePass.PrepareForIndirectDraw(m_commandList.Get());
+        if (!wideOnly)
+            m_particlePass.PrepareForIndirectDraw(m_commandList.Get());
+        const auto& water = m_waterMesh.Settings();
         m_waterSurface.Record(m_commandList.Get(), drawDesc, m_constantBufferData.invViewProjection,
-            m_particlePass, [this](const char* name) { m_gpuWorkMeter.SetCheckPoint(m_commandList.Get(), name); });
+            m_particlePass, water.splatRadius, water.extent, water.offset,
+            [this](const char* name) { m_gpuWorkMeter.SetCheckPoint(m_commandList.Get(), name); },
+            m_wideWater ? &*m_wideWater : nullptr,
+            m_scene.camera.projection == Engine::CameraProjection::Orthographic);
     }
     else
 #endif
@@ -9640,11 +9685,16 @@ void RtPbrSurveyEngine::ExecuteFluidDebugPresentationPass(const RenderPass& pass
     const auto defaultDraw = cameraDraw({});
     auto checkpoint = [this](const char* name) { m_gpuWorkMeter.SetCheckPoint(m_commandList.Get(), name); };
     static constexpr const char* exportNames[] = {"Fluid particle export", "Fluid grid velocity export",
-        "Fluid pressure export", "Fluid divergence export", "Fluid liquid cell export", "Fluid particle velocity export"};
+        "Fluid pressure export", "Fluid divergence export", "Fluid liquid cell export", "Fluid particle velocity export",
+        "Fluid solid cell export", "Fluid solid distance export", "Fluid boundary speed export"};
     static constexpr const char* drawNames[] = {"Fluid particle draw", "Fluid grid velocity draw",
-        "Fluid pressure draw", "Fluid divergence draw", "Fluid liquid cell draw", "Fluid particle velocity draw"};
+        "Fluid pressure draw", "Fluid divergence draw", "Fluid liquid cell draw", "Fluid particle velocity draw",
+        "Fluid solid cell draw", "Fluid solid distance draw", "Fluid boundary speed draw"};
     // Draw filled cells first, then scalar and particle glyphs, then vectors for readability.
-    static constexpr UINT order[] = {4, 2, 3, 0, 1, 5};
+    static constexpr UINT order[] = {4, 6, 2, 3, 7, 8, 0, 1, 5};
+    static_assert(std::size(exportNames) == FluidDebugGlyphCount);
+    static_assert(std::size(drawNames) == FluidDebugGlyphCount);
+    static_assert(std::size(order) == FluidDebugGlyphCount);
     for (UINT field : order)
     {
         const auto& settings = m_fluidDebugGlyphs[field];
@@ -9666,7 +9716,19 @@ void RtPbrSurveyEngine::ExecuteFluidDebugPresentationPass(const RenderPass& pass
             m_fluidDebugVersions[field] = settings.dataVersion;
             checkpoint(exportNames[field]);
         }
-        glyph.RecordDraw(m_commandList.Get(), cameraDraw(settings.draw));
+        auto draw = cameraDraw(settings.draw);
+        const auto& offset = settings.worldOffset;
+        if (offset.x != 0.0f || offset.y != 0.0f || offset.z != 0.0f)
+        {
+            using namespace DirectX;
+            const auto viewProjection = XMMatrixTranspose(XMLoadFloat4x4(&draw.viewProjection));
+            XMStoreFloat4x4(&draw.viewProjection, XMMatrixTranspose(
+                XMMatrixTranslation(offset.x, offset.y, offset.z) * viewProjection));
+            draw.cameraPosition.x -= offset.x;
+            draw.cameraPosition.y -= offset.y;
+            draw.cameraPosition.z -= offset.z;
+        }
+        glyph.RecordDraw(m_commandList.Get(), draw);
         checkpoint(drawNames[field]);
     }
     if (m_waterDensityDebug.enabled && m_waterDensityDebug.showNodes && m_fluidSnapshotValid)
@@ -10941,3 +11003,18 @@ UINT64 RtPbrSurveyEngine::MoveToNextFrame()
 
     return currentFenceValue;
 }
+
+#if defined(RTPBRSURVEY_WATER_SURFACE)
+void RtPbrSurveyEngine::SetWideWater(const std::optional<Engine::WideWaterSurface>& surface)
+{
+    const auto previous = m_wideWater ? m_wideWater->riverSamples : nullptr;
+    const auto next = surface ? surface->riverSamples : nullptr;
+    if (previous != next)
+    {
+        // Geometry changes on scene selection, while waves only change per-frame constants.
+        WaitForGpu();
+        m_waterSurface.SetRiverSamples(m_graphicsDevice.Device(), next.get());
+    }
+    m_wideWater = surface;
+}
+#endif

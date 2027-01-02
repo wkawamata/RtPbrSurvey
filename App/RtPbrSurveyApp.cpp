@@ -485,6 +485,15 @@ void RtPbrSurveyApp::OnInit()
     crashLog.Record("graphics.init.begin");
     m_graphicsDevice.Initialize(deviceDesc);
     crashLog.Record("graphics.init.end");
+#ifdef RTPBRSURVEY_WITH_RTFLUID
+    if (m_commandLineOptions.fluidConfiguration || m_commandLineOptions.fluidTransfer || m_commandLineOptions.fluidFlipRatio)
+    {
+        const std::string error = App::FluidParticleTest::CheckMemoryBudget(
+            m_graphicsDevice.Device(), m_graphicsDevice.DxgiFactory(), m_fluidParticleTest.Configuration());
+        if (!error.empty())
+            throw std::invalid_argument(error);
+    }
+#endif
 
     // Open debug log file and query ID3D12InfoQueue for D3D12 message capture.
     if (!m_commandLineOptions.logFilePath.empty())
@@ -1650,14 +1659,31 @@ void RtPbrSurveyApp::OnIdle()
         m_imguiSystem.Render(commandList, m_sceneRenderer.EngineForDebugTools().IsHdr10OutputActive());
     }, advanceFrame);
 #ifdef RTPBRSURVEY_WITH_RTFLUID
+    if (m_commandLineOptions.checkFluidWaterMesh &&
+        (m_automationFrameCounter == 4 || m_automationFrameCounter == 40 || m_automationFrameCounter == 100))
+    {
+        const auto stats = m_sceneRenderer.EngineForDebugTools().ReadWaterMeshValidation();
+        if (stats && m_logFile)
+        {
+            fprintf(m_logFile, "[FLUID_WATER_MESH] frame=%llu chunks=%u capacity=%u active=%u invalid=%u clearedTail=%u fallback=%u\n",
+                    static_cast<unsigned long long>(m_automationFrameCounter), stats->chunks, stats->capacity,
+                    stats->active, stats->invalid, stats->clearedTail, stats->fallback ? 1u : 0u);
+            fflush(m_logFile);
+        }
+        if (!stats || stats->invalid != 0)
+            FailAutomatedCapture("Water mesh chunk validation failed.");
+    }
     if (m_commandLineOptions.checkFluidDebugCounts &&
         (m_automationFrameCounter == 4 || m_automationFrameCounter == 8 || m_automationFrameCounter == 22))
     {
         auto& engine = m_sceneRenderer.EngineForDebugTools();
         const auto& settings = m_fluidParticleTest.Configuration();
         bool match = true;
+        const UINT mask = m_fluidParticleTest.DebugMask();
         for (UINT field = 0; field < RtPbrSurveyEngine::FluidDebugGlyphCount; ++field)
         {
+            if ((mask & (1u << (field < 6 ? field : field + 3))) == 0)
+                continue;
             const UINT expected = field == 0 || field == 5 ? settings.particleCount : settings.CellCount();
             match &= engine.FluidDebugGlyphCapacity(field) == expected;
         }
@@ -3353,6 +3379,25 @@ void RtPbrSurveyApp::LogFpsToFile(float cpuFrameTimeMs)
         }
         observation["rendererCpuPhaseMs"] = std::move(phases);
     }
+#ifdef RTPBRSURVEY_WITH_RTFLUID
+    if (m_loadedScene == m_fluidParticleTestScene && m_fluidParticleTest.Active())
+    {
+        Microsoft::WRL::ComPtr<IDXGIAdapter3> adapter;
+        DXGI_QUERY_VIDEO_MEMORY_INFO local{};
+        if (SUCCEEDED(m_graphicsDevice.DxgiFactory()->EnumAdapterByLuid(
+                m_graphicsDevice.Device()->GetAdapterLuid(), IID_PPV_ARGS(&adapter))) &&
+            SUCCEEDED(adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &local)))
+        {
+            const auto& settings = m_fluidParticleTest.Configuration();
+            observation["fluidMemory"] = {
+                {"particles", settings.particleCount}, {"cells", settings.cells},
+                {"transfer", RtFluid::PicTransferName(settings.transfer)},
+                {"flipRatio", settings.flipRatio}, {"flipHistoryBytes", settings.FlipHistoryBytes()},
+                {"apicAffineBytes", settings.ApicAffineBytes()},
+                {"localUsageBytes", local.CurrentUsage}, {"localBudgetBytes", local.Budget}};
+        }
+    }
+#endif
     fprintf(m_logFile, "[RenderGraphFrame] %s\n", observation.dump().c_str());
     if (checkPoints.size() >= 2)
     {
@@ -3624,19 +3669,28 @@ void RtPbrSurveyApp::CreateSampleScenes()
     m_sampleScenes.push_back(std::make_unique<ParticleTestScene>());
     m_particleTestScene = m_sampleScenes.back().get();
 #ifdef RTPBRSURVEY_WITH_RTFLUID
+    RtFluid::PicSimulationSettings settings;
     if (m_commandLineOptions.fluidConfiguration)
     {
         const auto& values = *m_commandLineOptions.fluidConfiguration;
-        RtFluid::PicSimulationSettings settings;
         settings.particleCount = static_cast<unsigned int>(values[0]);
         settings.cells = {static_cast<unsigned int>(values[1]), static_cast<unsigned int>(values[2]), static_cast<unsigned int>(values[3])};
         settings.cellSpacing = values[4];
         settings.gravity = {values[5], values[6], values[7]};
         settings.timeStep = values[8];
-        if (!settings.IsValid())
-            throw std::invalid_argument("Invalid -FluidConfig settings.");
-        m_fluidParticleTest.SetConfiguration(settings);
     }
+    if (m_commandLineOptions.fluidDemoObstacle)
+        settings.obstacle = App::FluidParticleTest::DemoObstacle(
+            settings, static_cast<RtFluid::PicObstacleType>(m_commandLineOptions.fluidDemoObstacle));
+    using Transfer = decltype(m_commandLineOptions)::FluidTransferMode;
+    if (m_commandLineOptions.fluidTransfer == Transfer::Flip)
+        settings.transfer = RtFluid::PicTransfer::Flip;
+    else if (m_commandLineOptions.fluidTransfer == Transfer::Apic)
+        settings.transfer = RtFluid::PicTransfer::Apic;
+    settings.flipRatio = m_commandLineOptions.fluidFlipRatio.value_or(settings.flipRatio);
+    if (const char* error = settings.ValidationError())
+        throw std::invalid_argument(error);
+    m_fluidParticleTest.SetConfiguration(settings);
     m_sampleScenes.push_back(std::make_unique<ParticleTestScene>(m_fluidParticleTest.Configuration()));
     m_fluidParticleTestScene = m_sampleScenes.back().get();
 #endif
@@ -5010,10 +5064,20 @@ bool RtPbrSurveyApp::ApplyFluidConfiguration(const RtFluid::PicSimulationSetting
         !settings.IsValid())
         return false;
 
+    m_fluidConfigurationStatus = App::FluidParticleTest::CheckMemoryBudget(
+        m_graphicsDevice.Device(), m_graphicsDevice.DxgiFactory(), settings);
+    if (!m_fluidConfigurationStatus.empty())
+        return false;
+
     // Allocate before mutating the current scene, so allocation failure leaves it usable.
     RtFluid::PicSimulation simulation;
-    if (FAILED(simulation.Initialize(m_graphicsDevice.Device(), settings)))
+    const HRESULT result = simulation.Initialize(m_graphicsDevice.Device(), settings);
+    if (FAILED(result))
+    {
+        m_fluidConfigurationStatus = result == E_OUTOFMEMORY ?
+            "GPU allocation failed. Reduce grid resolution or particles." : "Failed to initialize GPU simulation.";
         return false;
+    }
     const Engine::CameraState camera = LoadedScene().GetScene().camera;
     m_fluidParticleTest.SetConfiguration(settings);
     LoadedScene().Load();
@@ -5043,6 +5107,13 @@ void RtPbrSurveyApp::UpdateUiFrame()
         applyCheckSettings.cellSpacing = 0.06f;
         applyCheckSettings.gravity = {0.0f, -6.0f, 0.0f};
         applyCheckSettings.timeStep = 1.0f / 180.0f;
+        // Exercise a transfer change through the normal Apply path.
+        using Transfer = decltype(m_commandLineOptions)::FluidTransferMode;
+        if (m_commandLineOptions.fluidTransfer == Transfer::Pic ||
+            m_commandLineOptions.fluidTransfer == Transfer::Apic)
+            applyCheckSettings.transfer = RtFluid::PicTransfer::Flip;
+        else if (m_commandLineOptions.fluidTransfer == Transfer::Flip)
+            applyCheckSettings.transfer = RtFluid::PicTransfer::Apic;
         if (m_commandLineOptions.checkFluidDebugCounts || m_commandLineOptions.checkFluidWaterApply)
         {
             applyCheckSettings.particleCount = 12289;
@@ -5069,6 +5140,7 @@ void RtPbrSurveyApp::UpdateUiFrame()
             (!IsCaptureWorkPending() && m_captureRequestGate.GetPendingAction() == RtPbrSurvey::PendingHostAction::None);
         const Engine::CameraState previousCamera = m_loadedScene ? m_loadedScene->GetScene().camera : Engine::CameraState{};
         const auto previousCameraMode = m_debugCamera.GetMode();
+        m_fluidConfigurationStatus.clear();
         const bool applied = canApply && ApplyFluidConfiguration(*m_pendingFluidConfiguration);
         if (applied && m_commandLineOptions.checkFluidApply)
         {
@@ -5090,7 +5162,10 @@ void RtPbrSurveyApp::UpdateUiFrame()
                 FailAutomatedCapture("Fluid configuration apply changed the camera.");
         }
         m_pendingFluidConfiguration.reset();
-        m_fluidConfigurationStatus = applied ? "Applied. Simulation paused." : "Apply failed.";
+        if (applied)
+            m_fluidConfigurationStatus = "Applied. Simulation paused.";
+        else if (m_fluidConfigurationStatus.empty())
+            m_fluidConfigurationStatus = "Apply unavailable. Current simulation retained.";
         if (!applied && m_commandLineOptions.checkFluidApply)
             FailAutomatedCapture("Fluid configuration apply failed.");
     }
@@ -5213,6 +5288,8 @@ void RtPbrSurveyApp::UpdateUiFrame()
                 m_fluidParticleTest.SetDisplay(6);
             if (m_commandLineOptions.fluidWaterMode >= 0)
                 m_fluidParticleTest.SetWaterMode(m_commandLineOptions.fluidWaterMode);
+            if (m_commandLineOptions.fluidMeshTriangleBudget != 0)
+                m_fluidParticleTest.SetWaterMeshBudget(m_commandLineOptions.fluidMeshTriangleBudget);
             if (m_commandLineOptions.fluidDebugMask >= 0)
                 m_fluidParticleTest.SetDebugMask(m_commandLineOptions.fluidDebugMask);
             if (m_commandLineOptions.showFluidGrid)

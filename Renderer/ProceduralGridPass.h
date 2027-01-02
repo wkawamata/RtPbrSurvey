@@ -10,6 +10,7 @@ namespace Engine
 struct ProceduralGridDesc
 {
     bool enabled = false;
+    bool xzPlane = false;
     float origin[3] = {0.0f, 0.0f, 0.0f};
     float spacing = 1.0f;
     unsigned int halfExtent = 10;

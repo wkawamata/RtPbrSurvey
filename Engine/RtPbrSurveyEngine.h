@@ -558,23 +558,27 @@ public:
         UINT capacity = 0;
         std::uint64_t dataVersion = 0;
         Engine::ParticleDrawDesc draw;
+        DirectX::XMFLOAT3 worldOffset{};
     };
-    static constexpr UINT FluidDebugGlyphCount = 6;
+    static constexpr UINT FluidDebugGlyphCount = 9;
     using FluidStepProducer = std::function<bool(ID3D12GraphicsCommandList&)>;
     using FluidDebugProducer = std::function<void(UINT, ID3D12GraphicsCommandList&, ID3D12Resource&, ID3D12Resource&, UINT)>;
     void SetFluidGpuProducers(FluidStepProducer step, FluidDebugProducer debug);
     void SetFluidDebugGlyphs(const std::array<FluidDebugGlyph, FluidDebugGlyphCount>& glyphs, bool depthTest);
     // Blocking readback for CLI validation only. No readback in normal rendering.
     std::optional<UINT> ReadFluidDebugInstanceCount(UINT field);
+    std::optional<Engine::WaterMeshValidation> ReadWaterMeshValidation();
     UINT FluidDebugGlyphCapacity(UINT field) const { return m_fluidDebugPasses.at(field).Capacity(); }
     bool SupportsFluidDebugPresentation() const;
     void SetWaterMeshSettings(const Engine::WaterMeshSettings& settings);
+    void SetWaterEffects(bool foam, bool splash) { m_waterSurface.SetEffects(foam, splash); }
     void SetWaterDensityDebug(const Engine::WaterDensityDebugDesc& desc, const Engine::ProceduralGridDesc& grid)
     {
         m_waterDensityDebug = desc;
         m_waterDensityGrid = grid;
     }
     void SetWaterSurfaceEnabled(bool enabled) { m_waterSurfaceEnabled = enabled; }
+    void SetWideWater(const std::optional<Engine::WideWaterSurface>& surface);
     void SetWaterPathTracingEnabled(bool enabled, bool dirty)
     {
         m_waterMeshDirty |= dirty || enabled != m_waterPathTracingEnabled;
@@ -1565,6 +1569,7 @@ private:
 #ifdef RTPBRSURVEY_WATER_SURFACE
     Engine::WaterSurfacePass m_waterSurface;
     bool m_waterSurfaceEnabled = false;
+    std::optional<Engine::WideWaterSurface> m_wideWater;
     Engine::WaterMeshPass m_waterMesh;
     Engine::ParticleRenderPass m_waterDensityPass;
     Engine::WaterDensityDebugDesc m_waterDensityDebug;

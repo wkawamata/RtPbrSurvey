@@ -179,6 +179,7 @@ void RtPbrSurveyEngine::AddFrameScenePasses(const Engine::PathTracingReconstruct
             if (m_particleSettings.enabled
 #ifdef RTPBRSURVEY_WATER_SURFACE
                 && (!m_fluidStepProducer || m_waterSurfaceEnabled)
+                || (m_wideWater && m_renderingPath == RenderingPath::Deferred)
 #endif
                 )
             {

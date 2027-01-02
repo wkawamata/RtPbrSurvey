@@ -36,11 +36,15 @@ cbuffer MeshPreparation : register(b0)
     float reconstructionSpacing;
     float reconstructionSupport;
     float reconstructionDensityScale;
-    uint reconstructionPadding;
+    uint meshCellOffset;
     float3 reconstructionOffset;
-    uint reconstructionPadding2;
+    uint meshCellCount;
     float3 reconstructionExtent;
-    uint reconstructionPadding3;
+    uint meshCounterOffset;
+    uint meshTriangleOffset;
+    uint meshTriangleCapacity;
+    uint meshLatticeStride;
+    uint meshPadding;
 };
 
 #include "WaterReconstruction.hlsli"
@@ -105,10 +109,64 @@ void SmoothDensityPass(uint3 tid : SV_DispatchThreadID)
 void ClearVertices(uint3 tid : SV_DispatchThreadID)
 {
     const uint id = LinearThreadId(tid);
-    if (id < MaxTriangles * 3)
+    if (preparationPhase == 4 || preparationPhase == 5)
     {
-        // DXR ignores a triangle with NaN in a vertex's X coordinate.
-        vertices[id] = float3(asfloat(0x7fc00000), 0, 0);
+        if (counter.Load(0) == 0)
+            return;
+        const int3 coarseCells = CoarseCells();
+        const int3 coarseNodes = coarseCells + 1;
+        if (preparationPhase == 4)
+        {
+            if (id < coarseNodes.x * coarseNodes.y * coarseNodes.z)
+                counter.Store(4 + id * 4, 0);
+        }
+        else if (id < nodes.x * nodes.y * nodes.z)
+        {
+            const int3 p = Coord(id, nodes);
+            if (all(p > 0) && all(p < nodes - 1))
+            {
+                const int3 q = clamp(int3(round(float3(p) * coarseCells / cells)), 1, coarseCells - 1);
+                uint ignored;
+                counter.InterlockedMax(4 + Index(q, coarseNodes) * 4, density[densityBase + id], ignored);
+            }
+        }
+        return;
+    }
+    const uint capacity = meshTriangleCapacity;
+    if (preparationPhase != 1)
+    {
+        if (id == 0)
+        {
+            const uint current = preparationPhase == 2 ? 0 : min(counter.Load(meshCounterOffset), capacity);
+            if (preparationPhase == 3)
+            {
+                if (counter.Load(0) != 0)
+                {
+                    // The rejected fine mesh may have written beyond last frame's prefix.
+                    counter.Store(meshCounterOffset + 4, max(counter.Load(meshCounterOffset + 4), current));
+                    counter.Store(meshCounterOffset, 0);
+                }
+            }
+            else
+            {
+                counter.Store(meshCounterOffset + 4, preparationPhase == 2 ? capacity : current);
+                counter.Store(meshCounterOffset, 0);
+            }
+        }
+        return;
+    }
+
+    const uint current = min(counter.Load(meshCounterOffset), capacity);
+    const uint previous = min(counter.Load(meshCounterOffset + 4), capacity);
+    // Entries beyond the previous count are already inactive. New triangles overwrite
+    // the active prefix, so only the newly unused tail needs to be invalidated.
+    if (previous > current && id < previous - current)
+    {
+        const uint vertex = (meshTriangleOffset + current + id) * 3;
+        const float3 inactive = float3(asfloat(0x7fc00000), 0, 0);
+        vertices[vertex] = inactive;
+        vertices[vertex + 1] = inactive;
+        vertices[vertex + 2] = inactive;
     }
 }
 

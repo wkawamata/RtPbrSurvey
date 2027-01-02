@@ -319,6 +319,20 @@ bool TryParseParticleTestOption(WCHAR* argv[], int argc, int& i, CommandLineOpti
         options.checkFluidSimulationControls = IsCommandLineArg(argv[i], L"-CheckFluidSimulationControls");
         options.checkFluidPlaybackSpeed = !options.checkFluidSimulationControls;
     }
+    else if (IsCommandLineArg(argv[i], L"-CheckFluidWaterMesh"))
+    {
+        options.autoSelectParticleTest = true;
+        options.checkFluidWaterMesh = true;
+        options.fluidWaterMode = 2;
+    }
+    else if (IsCommandLineArg(argv[i], L"-FluidMeshBudget"))
+    {
+        UINT value = 0;
+        if (i + 1 >= argc || !TryParseUint(argv[++i], true, value) || value < 80 || value > 65536)
+            throw std::invalid_argument("-FluidMeshBudget expects 80..65536 triangles per chunk.");
+        options.autoSelectParticleTest = true;
+        options.fluidMeshTriangleBudget = value;
+    }
     else if (IsCommandLineArg(argv[i], L"-CheckFluidWaterApply"))
     {
         options.autoSelectParticleTest = true;
@@ -342,6 +356,44 @@ bool TryParseParticleTestOption(WCHAR* argv[], int argc, int& i, CommandLineOpti
     {
         options.autoSelectParticleTest = true;
         options.checkFluidCaptureWait = true;
+    }
+    else if (IsCommandLineArg(argv[i], L"-FluidTransfer"))
+    {
+        if (++i >= argc)
+            throw std::invalid_argument("-FluidTransfer expects pic, flip, or apic.");
+        if (IsCommandLineArg(argv[i], L"pic"))
+            options.fluidTransfer = CommandLineOptions::FluidTransferMode::Pic;
+        else if (IsCommandLineArg(argv[i], L"flip"))
+            options.fluidTransfer = CommandLineOptions::FluidTransferMode::Flip;
+        else if (IsCommandLineArg(argv[i], L"apic"))
+            options.fluidTransfer = CommandLineOptions::FluidTransferMode::Apic;
+        else
+            throw std::invalid_argument("-FluidTransfer expects pic, flip, or apic.");
+        options.autoSelectParticleTest = true;
+    }
+    else if (IsCommandLineArg(argv[i], L"-FluidFlipRatio"))
+    {
+        if (++i >= argc)
+            throw std::invalid_argument("-FluidFlipRatio expects a number between 0 and 1.");
+        const std::wstring literal = argv[i];
+        size_t end = 0;
+        const float ratio = std::stof(literal, &end);
+        if (end != literal.size() || !std::isfinite(ratio) || ratio < 0 || ratio > 1)
+            throw std::invalid_argument("-FluidFlipRatio expects a finite number between 0 and 1.");
+        options.fluidFlipRatio = ratio;
+        options.autoSelectParticleTest = true;
+    }
+    else if (IsCommandLineArg(argv[i], L"-FluidObstacle"))
+    {
+        if (++i >= argc)
+            throw std::invalid_argument("-FluidObstacle expects sphere or box.");
+        if (IsCommandLineArg(argv[i], L"sphere"))
+            options.fluidDemoObstacle = 1;
+        else if (IsCommandLineArg(argv[i], L"box"))
+            options.fluidDemoObstacle = 2;
+        else
+            throw std::invalid_argument("-FluidObstacle expects sphere or box.");
+        options.autoSelectParticleTest = true;
     }
     else if (IsCommandLineArg(argv[i], L"-FluidConfig"))
     {
@@ -374,7 +426,7 @@ bool TryParseParticleTestOption(WCHAR* argv[], int argc, int& i, CommandLineOpti
         const bool playback = IsCommandLineArg(argv[i], L"-FluidPlaybackDivisor");
         UINT value = 0;
         if (i + 1 >= argc || !TryParseUint(argv[++i], true, value) ||
-            value > (field ? 8u : water ? 2u : playback ? 16u : 511u) || (playback && value == 0))
+            value > (field ? 11u : water ? 2u : playback ? 16u : 4095u) || (playback && value == 0))
             throw std::invalid_argument("Invalid fluid field, water mode, debug mask, or playback divisor (1..16).");
         if (field)
             options.fluidField = static_cast<int>(value);

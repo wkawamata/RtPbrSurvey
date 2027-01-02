@@ -9,6 +9,11 @@
 #define WATER_RECONSTRUCTION_ISO 3.5f
 #define WATER_RECONSTRUCTION_SUPPORT 0.075f
 #define WATER_RECONSTRUCTION_QUALITY 1
+#define WATER_MESH_TRIANGLES_PER_CELL 10
+#define WATER_MESH_CELLS_PER_CHUNK 65536
+// Conventional DXR requires a CPU-provided primitive count. Bound each BLAS
+// independently; the GPU regenerates a coarser complete mesh on overflow.
+#define WATER_MESH_TRIANGLES_PER_CHUNK 65536
 #define WATER_RECONSTRUCTION_OFFSET_X 0.8f
 #define WATER_RECONSTRUCTION_OFFSET_Z 0.5f
 

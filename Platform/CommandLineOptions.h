@@ -86,6 +86,10 @@ struct CommandLineOptions
     bool autoSelectHybridReflectionEstimatorTest = false;
     bool autoSelectParticleTest = false;
     std::optional<std::array<float, 9>> fluidConfiguration;
+    int fluidDemoObstacle = 0;
+    enum class FluidTransferMode { Pic, Flip, Apic };
+    std::optional<FluidTransferMode> fluidTransfer;
+    std::optional<float> fluidFlipRatio;
     int fluidField = -1;
     int fluidWaterMode = -1;
     int fluidDebugMask = -1;
@@ -100,6 +104,8 @@ struct CommandLineOptions
     bool checkFluidApply = false;
     bool checkFluidDebugCounts = false;
     bool checkFluidWaterApply = false;
+    bool checkFluidWaterMesh = false;
+    UINT fluidMeshTriangleBudget = 0;
     int fluidPlaybackDivisor = 0;
     std::wstring evaluationCaseName;
     std::filesystem::path sceneFilePath;
